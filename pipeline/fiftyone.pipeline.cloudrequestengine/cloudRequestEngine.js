@@ -35,17 +35,22 @@ const CloudRequestError = require('./cloudRequestError');
 const CloudDiscoveryState = require('./cloudDiscoveryState');
 const humanConfidence = require('./humanConfidence');
 
-// Names the cloud service reads its credentials, property list, sealed
-// Human Confidence result and transaction from, which Evidence must not
-// supply under any prefix or in any letter case. challenge is the older
-// name of transaction. The engine sends the sealed result itself, and only
-// from query.humanconfidence, so a value under a header, a cookie, another
-// prefix or none is never sent. The page a sealed result came from is only
-// for the engine, so it is not sent either.
+// Names the cloud service reads its credentials, property list and sealed
+// Human Confidence result from, which Evidence must not supply under any
+// prefix or in any letter case. The engine sends the sealed result itself,
+// and only from query.humanconfidence, so a value under a header, a cookie,
+// another prefix or none is never sent. The page a sealed result came from
+// is only for the engine, so it is not sent either.
 const reservedFields = [
-  'resource', 'license', 'licence', 'values', 'transaction', 'challenge',
+  'resource', 'license', 'licence', 'values',
   'humanconfidence', 'humanconfidencepage'
 ];
+
+// The transaction and its older name challenge, which Evidence must not
+// supply where the request holds a humanconfidence value. Any other request
+// sends them, as the cloud service reads a transaction the caller issued on
+// an ordinary call.
+const transactionFields = ['transaction', 'challenge'];
 
 // Names whose values are never written to a log entry: the sealed Human
 // Confidence result, the transaction and the License Key.
@@ -993,14 +998,23 @@ class CloudRequestEngine extends Engine {
 
     const evidence = this.sendableEvidence(flowData.evidence);
 
+    // A transaction or challenge from the request is left out only where
+    // the request carries a sealed result, or a value named humanconfidence
+    // under another key.
+    const dropTransactions =
+      humanConfidence.sealedResult(flowData.evidence) !== undefined ||
+      Object.keys(evidence).some((key) =>
+        fieldName(key) === 'humanconfidence' &&
+        key.toLowerCase() !== 'query.humanconfidence');
+
     // Add the other evidence lowest precedence first.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'), dropTransactions);
     // Add cookie evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'), dropTransactions);
     // Add header evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'), dropTransactions);
     // Add query evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'), dropTransactions);
 
     return queryData;
   }
@@ -1052,8 +1066,12 @@ class CloudRequestEngine extends Engine {
    * @param {Evidence} allEvidence All evidence in the flow data. This is used to
    * report which evidence keys are conflicting.
    * @param {object} evidence Evidence to add to the query Data.
+   * @param {boolean} [dropTransactions] true where a transaction or
+   * challenge from the request is left out, being where the request holds a
+   * humanconfidence value
    */
-  addQueryData (flowData, queryData, allEvidence, evidence) {
+  addQueryData (flowData, queryData, allEvidence, evidence,
+    dropTransactions = false) {
     // The names already added, by their lower case form, so a name in other
     // letters is found with one read.
     const added = new Map();
@@ -1074,7 +1092,9 @@ class CloudRequestEngine extends Engine {
         : evidenceKey;
 
       // Evidence never supplies the request's own fields.
-      if (reservedFields.includes(suffix.toLowerCase())) {
+      if (reservedFields.includes(suffix.toLowerCase()) ||
+        (dropTransactions &&
+          transactionFields.includes(suffix.toLowerCase()))) {
         continue;
       }
 
@@ -1187,10 +1207,20 @@ class CloudRequestEngine extends Engine {
  * @returns {*} the value, or a placeholder for one that is never shown
  */
 function shownValue (key, value) {
+  return secretFields.includes(fieldName(key)) ? humanConfidence.hidden : value;
+}
+
+/**
+ * The name an evidence key sends, being the text after its first dot, or
+ * the whole key where there is no dot, in lower case.
+ *
+ * @param {string} key the evidence key
+ * @returns {string} the name
+ */
+function fieldName (key) {
   const separatorIndex = key.indexOf('.');
-  const name = (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
+  return (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
     .toLowerCase();
-  return secretFields.includes(name) ? humanConfidence.hidden : value;
 }
 
 /**

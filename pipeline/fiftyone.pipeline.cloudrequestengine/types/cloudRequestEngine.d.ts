@@ -282,8 +282,11 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {Evidence} allEvidence All evidence in the flow data. This is used to
      * report which evidence keys are conflicting.
      * @param {object} evidence Evidence to add to the query Data.
+     * @param {boolean} [dropTransactions] true where a transaction or
+     * challenge from the request is left out, being where the request holds a
+     * humanconfidence value
      */
-    addQueryData(flowData: FlowData, queryData: object, allEvidence: Evidence, evidence: object): void;
+    addQueryData(flowData: FlowData, queryData: object, allEvidence: Evidence, evidence: object, dropTransactions?: boolean): void;
     /**
      * Get evidence with specified prefix.
      *
