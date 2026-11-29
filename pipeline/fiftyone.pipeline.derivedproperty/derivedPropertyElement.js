@@ -51,6 +51,11 @@ const NOT_PRESENT = 'property not present on this request';
 // The Evidence that carries a sealed Human Confidence result, and the two
 // Properties a request that carries one gives, in lower case.
 const SEALED_RESULT_EVIDENCE = 'query.humanconfidence';
+// A value that is empty or only white space, as .NET's
+// String.IsNullOrWhiteSpace has it, is not a sealed result: U+0009 to
+// U+000D, U+0085 and the Zs, Zl and Zp categories. JavaScript's \s and
+// trim() also count U+FEFF, which .NET does not.
+const BLANK = /^[\t-\r\u0085\p{Zs}\p{Zl}\p{Zp}]*$/u;
 const HUMAN_CONFIDENCE = 'humanconfidence';
 const HUMAN_CONFIDENCE_SOURCE = 'humanconfidencesource';
 
@@ -633,7 +638,8 @@ function notRedeemed (flowData, data) {
 
 /**
  * Whether the evidence holds query.humanconfidence, in any letter case,
- * with a value that is not empty, whether an element accepts it or not.
+ * with a value that is not empty or only white space, whether an element
+ * accepts it or not.
  *
  * @param {object} evidence the flow data's evidence.
  * @returns {boolean} true for a request that carries a sealed result.
@@ -645,7 +651,8 @@ function carriesSealedResult (evidence) {
   for (const store of [evidence.getAll(), unaccepted]) {
     for (const [key, value] of Object.entries(store)) {
       if (key.toLowerCase() === SEALED_RESULT_EVIDENCE &&
-        value !== undefined && value !== null && String(value) !== '') {
+        value !== undefined && value !== null &&
+        BLANK.test(String(value)) === false) {
         return true;
       }
     }

@@ -131,4 +131,34 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     const flowData = await run(evidence);
     expect(flowData.derived.humanconfidence.value).toBe('Low');
   });
+
+  // Empty or only white space, as .NET's String.IsNullOrWhiteSpace has it,
+  // is not a sealed result.
+  test.each([
+    ['one space', ' '],
+    ['a tab and a space', '\t '],
+    ['.NET white space only',
+      String.fromCharCode(0x85, 0xA0, 0x2028, 0x3000)]
+  ])('is worked out as with no sealed result for %s', async (name, blank) => {
+    const shown = (flowData) => Object.fromEntries(
+      ['humanconfidence', 'humanconfidencesource'].map((key) => {
+        try {
+          return [key, flowData.derived[key].value];
+        } catch (error) {
+          return [key, { error: error.message }];
+        }
+      }));
+    const none = await run({});
+    const flowData = await run({ 'query.humanconfidence': blank });
+    expect(shown(flowData)).toEqual(shown(none));
+    expect(flowData.derived.humanconfidence.value).toBe('Low');
+  });
+
+  test('is Medium and Active for a value .NET does not count as white ' +
+    'space', async () => {
+    const flowData = await run(
+      { 'query.humanconfidence': String.fromCharCode(0xFEFF) });
+    expect(flowData.derived.humanconfidence.value).toBe('Medium');
+    expect(flowData.derived.humanconfidencesource.value).toBe('Active');
+  });
 });

@@ -30,6 +30,7 @@ const { LruCache, MissingPropertyService } = require('fiftyone.pipeline.engines'
 const CloudRequestEngine = require('../cloudRequestEngine');
 const DerivedCloudEngine = require('../derivedCloudEngine');
 const errorMessages = require('../errorMessages');
+const humanConfidence = require('../humanConfidence');
 
 const RESOURCE = 'AQTestResourceKey';
 const LICENSE = 'TESTLICENSEKEYNOTREAL1234';
@@ -369,7 +370,7 @@ describe('a sealed Human Confidence result', () => {
   });
 });
 
-// Only a query.humanconfidence that is not empty is a sealed result. A value
+// Only a query.humanconfidence that is not blank is a sealed result. A value
 // anywhere else is neither sent nor redeemed, and the request's own
 // transaction and challenge stay out of the call.
 describe('a sealed result under another key', () => {
@@ -413,6 +414,116 @@ describe('a sealed result under another key', () => {
     expect(cloud.posts).toHaveLength(1);
     expect(read(after)).toEqual(
       { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
+  });
+});
+
+// A query.humanconfidence that is empty or only white space, as .NET's
+// String.IsNullOrWhiteSpace has it, is not a sealed result, as for the
+// cloud service.
+describe('a blank query.humanconfidence', () => {
+  // The stand-in redeems whatever it is sent as humanconfidence, and gives
+  // the Passive value otherwise.
+  const passiveOrRedeemed = () => new Cloud({
+    answer: (content) => content.humanconfidence === undefined
+      ? { derived: { humanconfidence: 'Low', humanconfidencesource: 'Passive' } }
+      : REDEEMED
+  });
+  const plain = { 'header.user-agent': 'Mozilla/5.0 (test)' };
+
+  test.each([
+    ['one space', ' '],
+    ['a tab and a space', '\t ']
+  ])('of %s is not sent, uses no transaction, and reads as a request with ' +
+    'no sealed result', async (name, blank) => {
+    const cloud = passiveOrRedeemed();
+    const { engine, pipeline } = build({ cloud });
+    const { page, script } = engine.newHumanConfidencePage();
+    const transaction = new URL(script).searchParams.get('transaction');
+
+    const { flowData: none } = await run(pipeline, plain);
+    const { flowData, rejection } = await run(pipeline, Object.assign({
+      'query.humanconfidence': blank,
+      'query.humanconfidencepage': page
+    }, plain));
+
+    expect(rejection).toBeUndefined();
+    expect(cloud.posts).toHaveLength(2);
+    const sent = Object.keys(cloud.posts[1].content).filter((key) =>
+      /^(humanconfidence|transaction|challenge)$/i.test(key));
+    expect(sent).toEqual([]);
+    expect(cloud.posts[1].content).toEqual(cloud.posts[0].content);
+    expect(read(flowData)).toEqual(read(none));
+    expect(read(flowData)).toEqual(
+      { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
+
+    // The page's transaction is still there for its sealed result.
+    const { flowData: sealed } = await run(pipeline, Object.assign({
+      'query.humanconfidence': SEALED,
+      'query.humanconfidencepage': page
+    }, plain));
+    expect(cloud.posts).toHaveLength(3);
+    expect(cloud.posts[2].content).toMatchObject(
+      { humanconfidence: SEALED, transaction });
+    expect(read(sealed)).toEqual(
+      { HumanConfidence: 'High', HumanConfidenceSource: 'Active' });
+  });
+
+  test('is not a real-looking sealed value, which is sent and redeemed',
+    async () => {
+      const cloud = passiveOrRedeemed();
+      const { engine, pipeline } = build({ cloud });
+      const { evidence, transaction } = sealedRequest(engine);
+      const { flowData } = await run(pipeline, evidence);
+
+      expect(cloud.posts).toHaveLength(1);
+      expect(cloud.posts[0].content).toMatchObject(
+        { humanconfidence: SEALED, transaction, license: LICENSE });
+      expect(read(flowData)).toEqual(
+        { HumanConfidence: 'High', HumanConfidenceSource: 'Active' });
+    });
+
+  test.each([
+    ['one space', ' '],
+    ['a tab and a space', '\t ']
+  ])('of %s, with no Cloud Request Engine, gives no value and the reason',
+    async (name, blank) => {
+      const { flowData, rejection } = await run(withoutRequestEngine(),
+        Object.assign({ 'query.humanconfidence': blank }, plain));
+
+      expect(rejection).toBeUndefined();
+      for (const wanted of ['HumanConfidence', 'HumanConfidenceSource']) {
+        const property = flowData.derived[wanted.toLowerCase()];
+        expect(property.hasValue).toBe(false);
+        expect(property.noValueMessage).toBe(util.format(
+          errorMessages.missingPropertyNoCloudRequestEngine, wanted, 'derived'));
+      }
+    });
+
+  // Every character .NET's Char.IsWhiteSpace counts, and some it doesn't.
+  const evidenceOf = (value) => ({
+    getAll: () => ({ 'query.humanconfidence': value })
+  });
+  const dotNetWhiteSpace = [
+    0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006,
+    0x2007, 0x2008, 0x2009, 0x200A, 0x2028, 0x2029, 0x202F,
+    0x205F, 0x3000
+  ].map((code) => String.fromCharCode(code));
+
+  test('is any run of the characters .NET counts as white space', () => {
+    expect(dotNetWhiteSpace.filter((space) =>
+      humanConfidence.sealedResult(evidenceOf(space + space)) !== undefined))
+      .toEqual([]);
+    expect(humanConfidence.sealedResult(evidenceOf(dotNetWhiteSpace.join(''))))
+      .toBeUndefined();
+  });
+
+  test.each([
+    ['a zero width no-break space', String.fromCharCode(0xFEFF)],
+    ['a zero width space', String.fromCharCode(0x200B)],
+    ['a sealed value with spaces round it', ' ' + SEALED + ' ']
+  ])('is not %s, which is sent as it arrived', (name, value) => {
+    expect(humanConfidence.sealedResult(evidenceOf(value))).toBe(value);
   });
 });
 

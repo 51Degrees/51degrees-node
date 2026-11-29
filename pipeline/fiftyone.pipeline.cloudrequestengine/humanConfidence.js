@@ -87,9 +87,15 @@ function evidenceValue (evidence, key) {
   return undefined;
 }
 
+// Text that is empty or only white space, as .NET's String.IsNullOrWhiteSpace
+// has it, which the cloud service uses: U+0009 to U+000D, U+0085 and the Zs,
+// Zl and Zp categories, which hold U+0020 and U+00A0. JavaScript's \s and
+// trim() also count U+FEFF, which .NET does not.
+const blank = /^[\t-\r\u0085\p{Zs}\p{Zl}\p{Zp}]*$/u;
+
 /**
  * The sealed result a request carries, being the value of
- * query.humanconfidence where it is not empty.
+ * query.humanconfidence where it is not empty or only white space.
  *
  * @param {Evidence} evidence the Flow Data's evidence
  * @returns {string|undefined} the sealed result, or undefined for none
@@ -100,7 +106,7 @@ function sealedResult (evidence) {
     return undefined;
   }
   const text = String(value);
-  return text === '' ? undefined : text;
+  return blank.test(text) ? undefined : text;
 }
 
 /**
