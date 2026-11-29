@@ -51,6 +51,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The example builds its pipeline with fiftyone.pipeline.core, whose
+      # JavaScript builder reads its template from this submodule.
+      - name: Check out the JavaScript templates
+        run: git submodule update --init --depth 1 pipeline/fiftyone.pipeline.core/javascript-templates
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
