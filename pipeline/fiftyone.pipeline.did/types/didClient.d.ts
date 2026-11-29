@@ -307,8 +307,8 @@ export class DidClient {
      * A client without one sends the same GET as {@link DidClient#verify},
      * and the answer to a valid signature then carries
      * `humanConfidenceNullReason`. One use against the resource key either
-     * way. The licence key is shown only by its last 4 characters in the
-     * message and body of each error.
+     * way. The licence key reads as `(hidden)` in the message and body of
+     * each error.
      * @param {FodId | string} fodId the identifier, or its base64 in either
      * alphabet
      * @returns {Promise<CloudVerification>} whether the cloud found the
@@ -344,8 +344,8 @@ export class DidClient {
      * A 200 and a 503 both produce a result, the 503 being the `unconfirmed`
      * outcome the caller may retry. Every cryptographic failure comes back as
      * the one word `unreadable` by design, so the client does not try to
-     * tell them apart either. The licence key is shown only by its last 4
-     * characters in the message and body of each error.
+     * tell them apart either. The licence key, the sealed result and the
+     * transaction read as `(hidden)` in the message and body of each error.
      *
      * The sealed result and the transaction are sent as `sealedResult` and
      * `transaction`, and with the same values under `result` and `challenge`,
@@ -732,7 +732,8 @@ export const SignatureReason: Readonly<{
 /**
  * An answer from the cloud that was not the one asked for. Carries the HTTP
  * status and the response body so a caller can relay or log what the cloud
- * said.
+ * said. Any licence key, sealed result or transaction the call sent reads
+ * as `(hidden)` in both the message and the body.
  */
 export class DidClientError extends Error {
     /**

@@ -293,7 +293,8 @@ const SignatureReason = Object.freeze({
 /**
  * An answer from the cloud that was not the one asked for. Carries the HTTP
  * status and the response body so a caller can relay or log what the cloud
- * said.
+ * said. Any licence key, sealed result or transaction the call sent reads
+ * as `(hidden)` in both the message and the body.
  */
 class DidClientError extends Error {
   /**
@@ -828,8 +829,8 @@ class DidClient {
    * A client without one sends the same GET as {@link DidClient#verify},
    * and the answer to a valid signature then carries
    * `humanConfidenceNullReason`. One use against the resource key either
-   * way. The licence key is shown only by its last 4 characters in the
-   * message and body of each error.
+   * way. The licence key reads as `(hidden)` in the message and body of
+   * each error.
    *
    * @param {FodId | string} fodId the identifier, or its base64 in either
    * alphabet
@@ -892,9 +893,9 @@ class DidClient {
         headers: requestHeaders()
       });
     }
-    const licence = withLicence ? this._licenceKey : null;
+    const hidden = [withLicence ? this._licenceKey : null];
     const body = await response.text();
-    const shown = maskLicence(body, licence);
+    const shown = hideValues(body, hidden);
     const parsed = tryParseJson(body);
     if (parsed && typeof parsed === 'object') {
       // Only a 200 answers whether the signature is valid. The cloud
@@ -911,7 +912,7 @@ class DidClient {
       }
       if (response.status === 400 && Array.isArray(parsed.errors)) {
         throw new DidArgumentError(
-          maskLicence(parsed.errors.join(' '), licence),
+          hideValues(parsed.errors.join(' '), hidden),
           response.status, shown);
       }
     }
@@ -933,8 +934,8 @@ class DidClient {
    * A 200 and a 503 both produce a result, the 503 being the `unconfirmed`
    * outcome the caller may retry. Every cryptographic failure comes back as
    * the one word `unreadable` by design, so the client does not try to
-   * tell them apart either. The licence key is shown only by its last 4
-   * characters in the message and body of each error.
+   * tell them apart either. The licence key, the sealed result and the
+   * transaction read as `(hidden)` in the message and body of each error.
    *
    * The sealed result and the transaction are sent as `sealedResult` and
    * `transaction`, and with the same values under `result` and `challenge`,
@@ -992,15 +993,16 @@ class DidClient {
     if (response.status === 200 || response.status === 503) {
       return RedeemResult.fromResponse(response.status, body);
     }
-    // The cloud's answer can name the licence key the request sent, for
-    // example when it refuses the key, so the key is masked in the message
-    // and the body of each error made from the answer.
-    const licence = this._licenceKey;
-    const shown = maskLicence(body, licence);
+    // The cloud's answer can repeat the licence key, the sealed result or
+    // the transaction the request sent, for example when it refuses the
+    // key, so each is left out of the message and the body of each error
+    // made from the answer.
+    const hidden = [this._licenceKey, sealed, bound];
+    const shown = hideValues(body, hidden);
     if (response.status === 400) {
       const parsed = tryParseJson(body);
       const message = parsed && Array.isArray(parsed.errors)
-        ? maskLicence(parsed.errors.join(' '), licence)
+        ? hideValues(parsed.errors.join(' '), hidden)
         : shown;
       throw new DidArgumentError(message, response.status, shown);
     }
@@ -1350,29 +1352,79 @@ function isNode () {
     typeof process.versions.node === 'string';
 }
 
+/** What a value the client never shows reads as in an error. */
+const HIDDEN = '(hidden)';
+
 /**
- * The text with the licence key shown only by its last 4 characters, each
- * character before them replaced by '*', or replaced in full when it has 4
- * characters or fewer. Every 51Degrees package writes a licence key this
- * way in an error message. This package depends on nothing in the Pipeline,
- * so it does not use the Pipeline's mask.
+ * The text with each of the values left out whole. Used for every message
+ * and body the client puts into an error, so no licence key, sealed result
+ * or transaction reaches one, as the specification asks:
+ * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+ *
+ * The longest value goes first, so a short one that is part of a longer
+ * one can't break it up before it's found. A JSON body can hold a value
+ * escaped, so a body that changes once decoded is written again from the
+ * decoded form. A value is also found in its URL encoded forms.
  *
  * @param {string} text the text
- * @param {string|null} licence the licence key, or null when none was sent
- * @returns {string} the text with the key masked
+ * @param {Array<string|null>} values the values the call sent, null where
+ * one was not sent
+ * @returns {string} the text with the values left out
  */
-function maskLicence (text, licence) {
-  if (typeof text !== 'string' || licence === null) {
+function hideValues (text, values) {
+  const hidden = [...new Set(values.filter((value) =>
+    typeof value === 'string' && value.length > 0))]
+    .sort((a, b) => b.length - a.length);
+  if (typeof text !== 'string' || hidden.length === 0) {
     return text;
   }
-  const hidden = licence.length > 4 ? licence.length - 4 : licence.length;
-  const masked = '*'.repeat(hidden) + licence.slice(hidden);
-  let result = text.split(licence).join(masked);
-  const encoded = encodeURIComponent(licence);
-  if (encoded !== licence) {
-    result = result.split(encoded).join(encodeURIComponent(masked));
+  let result = text;
+  const parsed = tryParseJson(result);
+  if (parsed !== null && typeof parsed === 'object') {
+    const cleaned = hideInJson(parsed, hidden);
+    if (JSON.stringify(cleaned) !== JSON.stringify(parsed)) {
+      result = JSON.stringify(cleaned);
+    }
+  } else if (typeof parsed === 'string') {
+    const cleaned = hideInJson(parsed, hidden);
+    if (cleaned !== parsed) {
+      result = JSON.stringify(cleaned);
+    }
+  }
+  for (const value of hidden) {
+    const forms = new Set([
+      value,
+      encodeURIComponent(value),
+      new URLSearchParams({ v: value }).toString().slice(2)
+    ]);
+    for (const form of forms) {
+      result = result.split(form).join(HIDDEN);
+    }
   }
   return result;
+}
+
+/**
+ * Decoded JSON with each value left out of every string in it, names
+ * included.
+ *
+ * @param {*} parsed the decoded JSON
+ * @param {string[]} hidden the values, longest first
+ * @returns {*} the decoded JSON with the values left out
+ */
+function hideInJson (parsed, hidden) {
+  if (typeof parsed === 'string') {
+    return hidden.reduce(
+      (text, value) => text.split(value).join(HIDDEN), parsed);
+  }
+  if (Array.isArray(parsed)) {
+    return parsed.map((item) => hideInJson(item, hidden));
+  }
+  if (parsed !== null && typeof parsed === 'object') {
+    return Object.fromEntries(Object.entries(parsed).map(
+      ([name, item]) => [hideInJson(name, hidden), hideInJson(item, hidden)]));
+  }
+  return parsed;
 }
 
 /**

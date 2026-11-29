@@ -1570,8 +1570,8 @@ describe('DidClient verifyDetailed', () => {
     }
   });
 
-  test('400 errors raises DidArgumentError with the licence key masked', async () => {
-    const masked = '*'.repeat(LICENCE.length - 4) + LICENCE.slice(-4);
+  test('400 errors raises DidArgumentError with the licence key hidden', async () => {
+    const masked = '(hidden)';
     const { client } = verifyClient(400, {
       errors: ['Invalid license key(s) supplied: \'' + LICENCE + '\'']
     }, { licenceKey: LICENCE });
@@ -1585,8 +1585,8 @@ describe('DidClient verifyDetailed', () => {
       .not.toContain(LICENCE);
   });
 
-  test('another status raises DidClientError with the licence key masked', async () => {
-    const masked = '*'.repeat(LICENCE.length - 4) + LICENCE.slice(-4);
+  test('another status raises DidClientError with the licence key hidden', async () => {
+    const masked = '(hidden)';
     const { client } = verifyClient(401, 'Refused ' + LICENCE, {
       licenceKey: LICENCE
     });
@@ -2156,16 +2156,16 @@ describe('DidClient redeem', () => {
     await expect(client.redeem(fod, RESULT, TRANSACTION)).rejects.toThrow('fetch failed');
   });
 
-  // The cloud refuses a licence key with an error that names it. Only the
-  // key's last 4 characters may reach an error's message or body.
+  // The cloud refuses a licence key with an error that names it. No part of
+  // the key may reach an error's message or body.
   test.each([
     [401, '{ "status":"401", "errors": ["Invalid license key(s) supplied: ' +
       '\\u0027' + LICENCE + '\\u0027"] }', 'DidClientError'],
     [400, { errors: ['Invalid license key(s) supplied: \'' + LICENCE + '\''] },
       'DidArgumentError'],
     [404, 'Nothing here for ' + LICENCE, 'DidNotSupportedError']
-  ])('a licence key named in a %s answer is masked', async (status, body, name) => {
-    const masked = '*'.repeat(LICENCE.length - 4) + LICENCE.slice(-4);
+  ])('a licence key named in a %s answer is hidden', async (status, body, name) => {
+    const masked = '(hidden)';
     const { client } = redeemClient(status, body);
     const error = await client.redeem(fod, RESULT, TRANSACTION)
       .then(() => undefined, (e) => e);
@@ -2617,5 +2617,154 @@ describe('RedeemResult.fromResponse', () => {
     }));
     expect(result.toJSON().verifiedAt).toBe('2026-08-07T09:15:32Z');
     expect(JSON.parse(JSON.stringify(result))).toEqual(result.toJSON());
+  });
+});
+
+// A stand-in cloud that repeats the licence key, the sealed result and the
+// transaction it was sent back in an error answer. No part of any of them
+// is in the error the client raises, its body included, or in anything
+// written to the console or given as a warning, as the specification asks
+// of every message:
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+describe('DidClient errors hold no licence key, sealed result or transaction', () => {
+  const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
+  const LICENCE_KEY = 'LK7q9ZxW2mVb4Rt8';
+  // With the two characters a .NET JSON writer escapes by default, so a
+  // body can hold the value in a form other than its own.
+  const SEALED = 'Sx3+Jd/Wq8Np5Lk=';
+  const TRANSACTION_VALUE = 'Tz6Hc1Ye0Gu9Fo2P';
+  const STATUSES = [400, 401, 404, 500];
+  const SHAPES = ['errors', 'escaped', 'other json', 'text'];
+
+  /**
+   * The licence key, sealed result and transaction a request carried, in
+   * that order, leaving out any it did not carry.
+   *
+   * @param {object} init the request options
+   * @returns {string[]} the values sent
+   */
+  function sent (init) {
+    const form = new URLSearchParams(init.body || '');
+    return [form.get('license'), form.get('sealedResult'),
+      form.get('transaction')].filter((value) => value);
+  }
+
+  /**
+   * A client whose fetch answers with the status and a body of the given
+   * shape that repeats every value the request sent.
+   *
+   * @param {number} status the HTTP status
+   * @param {string} shape one of SHAPES
+   * @returns {object} the client and its fake fetch
+   */
+  function echoClient (status, shape) {
+    const fetch = fakeFetch((url, init) => {
+      const values = sent(init);
+      let body;
+      if (shape === 'errors') {
+        body = JSON.stringify({
+          errors: values.map((value) =>
+            'Invalid license key(s) supplied: \'' + value + '\'')
+        });
+      } else if (shape === 'escaped') {
+        body = JSON.stringify({ errors: values })
+          .split('+').join('\\u002B').split('/').join('\\u002F');
+      } else if (shape === 'other json') {
+        body = JSON.stringify({ message: values.join(' '), values });
+      } else {
+        body = 'Refused ' + values.join(' ');
+      }
+      return response(status, body);
+    });
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenceKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+    });
+    return { client, fetch };
+  }
+
+  /**
+   * Runs the call, which must fail, and gathers every text a caller or a
+   * log could see: the error in each form it prints in, its body, and
+   * anything written to the console or given as a warning meanwhile.
+   *
+   * @param {function(): Promise} call the call to make
+   * @returns {Promise<object>} the error and the texts
+   */
+  async function raised (call) {
+    const written = [];
+    const spies = ['log', 'info', 'warn', 'error', 'debug', 'trace']
+      .map((name) => jest.spyOn(console, name)
+        .mockImplementation((...args) => written.push(args.join(' '))));
+    spies.push(jest.spyOn(process, 'emitWarning')
+      .mockImplementation((...args) => written.push(args.join(' '))));
+    let error;
+    try {
+      error = await call().then(() => undefined, (e) => e);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    const util = require('util');
+    const texts = [
+      String(error), error.message, error.stack, String(error.body),
+      util.inspect(error, { showHidden: true, depth: null }),
+      ...written
+    ];
+    return { error, texts };
+  }
+
+  /**
+   * Fails where any run of four characters of a value, the last four
+   * included, is in any of the texts.
+   *
+   * @param {string[]} texts the texts to search
+   * @param {string[]} values the values that must not appear
+   */
+  function expectNoPart (texts, values) {
+    for (const value of values) {
+      for (let start = 0; start + 4 <= value.length; start++) {
+        const part = value.slice(start, start + 4);
+        for (const text of texts) {
+          expect(text).not.toContain(part);
+        }
+      }
+    }
+  }
+
+  test.each(STATUSES.flatMap((status) =>
+    SHAPES.map((shape) => [status, shape])))(
+    'redeem answered %s with a %s body', async (status, shape) => {
+      const { client, fetch } = echoClient(status, shape);
+      const { error, texts } = await raised(
+        () => client.redeem(fod, SEALED, TRANSACTION_VALUE));
+      expect(sent(fetch.calls[0].init))
+        .toEqual([LICENCE_KEY, SEALED, TRANSACTION_VALUE]);
+      expect(error).toBeInstanceOf(DidClientError);
+      expect(error.statusCode).toBe(status);
+      expectNoPart(texts, [LICENCE_KEY, SEALED, TRANSACTION_VALUE]);
+    });
+
+  test.each(STATUSES.flatMap((status) =>
+    SHAPES.map((shape) => [status, shape])))(
+    'verifyDetailed answered %s with a %s body', async (status, shape) => {
+      const { client, fetch } = echoClient(status, shape);
+      const { error, texts } = await raised(() => client.verifyDetailed(fod));
+      expect(sent(fetch.calls[0].init)).toEqual([LICENCE_KEY]);
+      expect(error).toBeInstanceOf(DidClientError);
+      expect(error.statusCode).toBe(status);
+      expectNoPart(texts, [LICENCE_KEY]);
+    });
+
+  test('a message without the values is kept as the cloud wrote it', async () => {
+    const body = '{"errors":["\'zzz\' is not a valid Base64-encoded 51Did."]}';
+    const fetch = fakeFetch(() => response(400, body));
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenceKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+    });
+    await expect(client.redeem(fod, SEALED, TRANSACTION_VALUE))
+      .rejects.toMatchObject({
+        name: 'DidArgumentError',
+        message: '\'zzz\' is not a valid Base64-encoded 51Did.',
+        body
+      });
   });
 });
