@@ -86,11 +86,17 @@ export type DidClientOptions = {
      */
     resourceKey?: string;
     /**
-     * a licence key of the same account. Server
-     * side only. Needed to redeem where the account holds licence keys, and to
+     * a License Key of the same account. Server
+     * side only. Needed to redeem where the account holds License Keys, and to
      * read the Human Confidence Value a 51Did carries, which needs one valid for
      * Human Confidence. Sent only in the body of the redeem request and of the
      * {@link DidClient#verifyDetailed} request, never in a URL.
+     */
+    licenseKey?: string;
+    /**
+     * the same License Key under its obsolete name, used only where
+     * licenseKey is not given.
+     * @deprecated Use licenseKey.
      */
     licenceKey?: string;
     /**
@@ -165,11 +171,14 @@ export type DidClientOptions = {
  * the form body of the redeem request. Required for the public cloud. A
  * private cloud serves those routes with no resource key, so a client for
  * one is built without it.
- * @property {string} [licenceKey] a licence key of the same account. Server
- * side only. Needed to redeem where the account holds licence keys, and to
+ * @property {string} [licenseKey] a License Key of the same account. Server
+ * side only. Needed to redeem where the account holds License Keys, and to
  * read the Human Confidence Value a 51Did carries, which needs one valid for
  * Human Confidence. Sent only in the body of the redeem request and of the
  * {@link DidClient#verifyDetailed} request, never in a URL.
+ * @property {string} [licenceKey] deprecated, use licenseKey. The same
+ * License Key under its obsolete name, used only where licenseKey is not
+ * given. The type definitions mark it deprecated.
  * @property {string} [endpoint] the API base including the `/api/v4/`
  * segment. Defaults to the _51DEGREES_CLOUD_ENDPOINT environment variable where
  * the runtime has environment variables, then to the public cloud. A value
@@ -556,6 +565,93 @@ export class RedeemResult {
      * @returns {object} the plain object for JSON.stringify
      */
     toJSON(): object;
+}
+/**
+ * Options for {@link HumanConfidenceClient}.
+ */
+export type HumanConfidenceClientOptions = {
+    /**
+     * a License Key of the account the sealed result was made for. Server
+     * side only, and sent only in the form body.
+     */
+    licenseKey?: string;
+    /**
+     * the API base including the `/api/v4/` segment. Defaults to the
+     * _51DEGREES_CLOUD_ENDPOINT environment variable where the runtime has
+     * environment variables, then to the public cloud. A value without a
+     * trailing slash gains one.
+     */
+    endpoint?: string;
+    /**
+     * the HTTP transport. Defaults to the global `fetch`.
+     */
+    fetch?: FetchFunction;
+};
+/**
+ * The Human Confidence class library. Redeems a sealed Human Confidence
+ * result outside a Pipeline, as {@link DidClient#redeem} redeems a sealed
+ * creator context result, with the same Redemption outcome, transport and
+ * errors.
+ */
+export class HumanConfidenceClient {
+    /**
+     * Builds a client for one cloud endpoint.
+     *
+     * @param {HumanConfidenceClientOptions} [options] the License Key, and
+     * optionally the endpoint and transport
+     */
+    constructor(options?: HumanConfidenceClientOptions);
+    /** @returns {string} the API base the request is built on */
+    get endpoint(): string;
+    /**
+     * Redeems a sealed result with one POST to `hc/redeem`, with every input
+     * in the form body. It never repeats the request and never follows a
+     * redirect. A 200 and a 503 give a result, a 503 being `unconfirmed`.
+     *
+     * @param {string} sealedResult the sealed result exactly as the page
+     * received it
+     * @param {string} [transaction] the transaction the page was given
+     * @returns {Promise<HumanConfidenceRedeemResult>} the typed outcome
+     * @throws {DidClientError} for any other status, a redirect included, or
+     * where the request does not complete
+     */
+    redeem(sealedResult: string, transaction?: string): Promise<HumanConfidenceRedeemResult>;
+}
+/**
+ * The typed answer to a redemption of a sealed Human Confidence result.
+ */
+export class HumanConfidenceRedeemResult {
+    /**
+     * Builds a result from an `hc/redeem` answer with the status 200 or 503.
+     *
+     * @param {number} statusCode the HTTP status
+     * @param {string} raw the response body
+     * @returns {HumanConfidenceRedeemResult} the typed result
+     */
+    static fromResponse(statusCode: number, raw: string): HumanConfidenceRedeemResult;
+    /**
+     * Reads the answer.
+     *
+     * @param {number} statusCode the HTTP status, 200 or 503
+     * @param {string} raw the response body as received
+     */
+    constructor(statusCode: number, raw: string);
+    /** @type {number} the HTTP status the cloud answered with */
+    statusCode: number;
+    /** @type {string} the response body exactly as received */
+    raw: string;
+    /** @type {string | undefined} the `status` exactly as the cloud sent it */
+    statusRaw: string | undefined;
+    /** @type {string} one of {@link RedeemStatus} */
+    status: string;
+    /** @type {string} `High`, `Medium` or `Low`, being `Medium` wherever the outcome is not `success` */
+    humanConfidence: string;
+    /** @type {string | undefined} `Passive` or `Active` where the outcome is `success` */
+    humanConfidenceSource: string | undefined;
+    /** @type {Date | undefined} when the cloud made the check */
+    verifiedAt: Date | undefined;
+    /** @type {number | undefined} the seconds since the check */
+    secondsSinceVerified: number | undefined;
 }
 /**
  * What happened at a redemption, as the cloud reports it in the `status`

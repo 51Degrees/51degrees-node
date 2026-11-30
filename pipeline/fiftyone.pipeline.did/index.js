@@ -27,6 +27,8 @@ const Usage = require('./usage');
 const PublicKeys = require('./publicKeys');
 const {
   DidClient,
+  HumanConfidenceClient,
+  HumanConfidenceRedeemResult,
   RedeemResult,
   RedeemStatus,
   HumanConfidence,
@@ -47,6 +49,8 @@ module.exports = {
   Usage,
   PublicKeys,
   DidClient,
+  HumanConfidenceClient,
+  HumanConfidenceRedeemResult,
   RedeemResult,
   RedeemStatus,
   HumanConfidence,

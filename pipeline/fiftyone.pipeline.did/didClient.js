@@ -535,9 +535,11 @@ class RedeemResult {
 
 /**
  * A function with the shape of the global `fetch`, taking a URL and an
- * options object with `method`, `headers` and `body`, and resolving to a
- * response with `status` and a `text()` method. Node 18 and later and
- * browsers provide it globally, and tests inject one.
+ * options object with `method`, `headers`, `body` and `redirect`, and
+ * resolving to a response with `status`, `type` where it has one, and a
+ * `text()` method. Every request sets `redirect` to `manual`, and a redirect
+ * answer is an error. Node 18 and later and browsers provide it globally,
+ * and tests inject one.
  *
  * @callback FetchFunction
  * @param {string} url the absolute URL to request
@@ -596,11 +598,14 @@ class RedeemResult {
  * the form body of the redeem request. Required for the public cloud. A
  * private cloud serves those routes with no resource key, so a client for
  * one is built without it.
- * @property {string} [licenceKey] a licence key of the same account. Server
- * side only. Needed to redeem where the account holds licence keys, and to
+ * @property {string} [licenseKey] a License Key of the same account. Server
+ * side only. Needed to redeem where the account holds License Keys, and to
  * read the Human Confidence Value a 51Did carries, which needs one valid for
  * Human Confidence. Sent only in the body of the redeem request and of the
  * {@link DidClient#verifyDetailed} request, never in a URL.
+ * @property {string} [licenceKey] deprecated, use licenseKey. The same
+ * License Key under its obsolete name, used only where licenseKey is not
+ * given. The type definitions mark it deprecated.
  * @property {string} [endpoint] the API base including the `/api/v4/`
  * segment. Defaults to the _51DEGREES_CLOUD_ENDPOINT environment variable where
  * the runtime has environment variables, then to the public cloud. A value
@@ -662,10 +667,10 @@ class DidClient {
      * for a private cloud, whose routes take none
      */
     this._resourceKey = resourceKey;
-    this._licenceKey = typeof options.licenceKey === 'string' &&
-      options.licenceKey.length > 0
-      ? options.licenceKey
-      : null;
+    // licenceKey is the obsolete name, kept so older callers still work.
+    const licenseKey = [options.licenseKey, options.licenceKey].find(
+      (key) => typeof key === 'string' && key.length > 0);
+    this._licenceKey = licenseKey === undefined ? null : licenseKey;
     const fetchFunction = options.fetch || globalThis.fetch;
     if (typeof fetchFunction !== 'function') {
       throw new TypeError('No fetch function is available. Run on Node 18 ' +
@@ -882,7 +887,8 @@ class DidClient {
         headers: requestHeaders({
           'Content-Type': 'application/x-www-form-urlencoded'
         }),
-        body: form.toString()
+        body: form.toString(),
+        redirect: 'manual'
       });
     } else {
       const url = this._endpoint + this._route('id/verify') +
@@ -890,9 +896,11 @@ class DidClient {
         '&owid=' + encodeURIComponent(id);
       response = await this._fetch(url, {
         method: 'GET',
-        headers: requestHeaders()
+        headers: requestHeaders(),
+        redirect: 'manual'
       });
     }
+    refuseRedirect(this._endpoint + 'id/verify', response);
     const hidden = [withLicence ? this._licenceKey : null];
     const body = await response.text();
     const shown = hideValues(body, hidden);
@@ -987,8 +995,10 @@ class DidClient {
       headers: requestHeaders({
         'Content-Type': 'application/x-www-form-urlencoded'
       }),
-      body: form.toString()
+      body: form.toString(),
+      redirect: 'manual'
     });
+    refuseRedirect(url, response);
     const body = await response.text();
     if (response.status === 200 || response.status === 503) {
       return RedeemResult.fromResponse(response.status, body);
@@ -1141,8 +1151,10 @@ class DidClient {
     }
     const response = await this._fetch(url, {
       method: 'GET',
-      headers: requestHeaders()
+      headers: requestHeaders(),
+      redirect: 'manual'
     });
+    refuseRedirect(this._endpoint + 'id/key', response);
     const body = await response.text();
     if (response.status !== 200) {
       throw new DidClientError(
@@ -1352,6 +1364,28 @@ function isNode () {
     typeof process.versions.node === 'string';
 }
 
+/**
+ * Throws where the answer is a redirect, which the client does not follow.
+ * Every request is made with `redirect: 'manual'`, so on Node a redirect
+ * arrives as its 3xx status, and in a browser as a response of type
+ * `opaqueredirect` with status 0. The message names the endpoint without
+ * the resource key, the query or the body, and the status.
+ *
+ * @param {string} endpoint the endpoint called, without any key
+ * @param {{status: number, type?: string}} response the answer
+ */
+function refuseRedirect (endpoint, response) {
+  const opaque = response.type === 'opaqueredirect' || response.status === 0;
+  if (!opaque && (response.status < 300 || response.status > 399)) {
+    return;
+  }
+  const status = opaque ? 0 : response.status;
+  throw new DidClientError(
+    `${endpoint} answered with a redirect (HTTP ${status}` +
+    `${opaque ? ', opaqueredirect' : ''}), which is not followed.`,
+    status);
+}
+
 /** What a value the client never shows reads as in an error. */
 const HIDDEN = '(hidden)';
 
@@ -1475,9 +1509,9 @@ function readHumanConfidence (word) {
  * `humanConfidenceNullReason`, as from a remote server that does not
  * return the Value.
  */
-const HUMAN_CONFIDENCE_NOT_RETURNED = 'The remote server did not return ' +
-  'humanConfidence or humanConfidenceNullReason, so it gives no Human ' +
-  'Confidence Value.';
+const HUMAN_CONFIDENCE_NOT_RETURNED = 'No value: the remote server ' +
+  'returned no Human Confidence Value. Check that the cloud endpoint ' +
+  'supports Human Confidence.';
 
 /**
  * Reads the Human Confidence fields of a verify or redeem answer. Both
@@ -1534,8 +1568,230 @@ function tryParseJson (text) {
   }
 }
 
+/**
+ * The Values a sealed Human Confidence result redeems to, and the sources
+ * it carries, exactly as `hc/redeem` writes them.
+ */
+const HUMAN_CONFIDENCE_VALUES = [
+  HumanConfidence.HIGH, HumanConfidence.MEDIUM, HumanConfidence.LOW
+];
+const HUMAN_CONFIDENCE_SOURCES = ['Passive', 'Active'];
+
+/**
+ * The License Key each {@link HumanConfidenceClient} was given, kept where
+ * nothing that shows the client can reach it.
+ */
+const humanConfidenceLicenseKeys = new WeakMap();
+
+/**
+ * The typed answer to a redemption of a sealed Human Confidence result, as
+ * the Human Confidence class library gives it. See
+ * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#the-human-confidence-class-library
+ */
+class HumanConfidenceRedeemResult {
+  /**
+   * Reads the answer. Build a result with
+   * {@link HumanConfidenceRedeemResult.fromResponse}.
+   *
+   * @param {number} statusCode the HTTP status, 200 or 503
+   * @param {string} raw the response body as received
+   */
+  constructor (statusCode, raw) {
+    const parsed = tryParseJson(raw);
+    const body = parsed !== null && typeof parsed === 'object' &&
+      !Array.isArray(parsed)
+      ? parsed
+      : {};
+    const word = typeof body.status === 'string' ? body.status : undefined;
+    /** @type {number} the HTTP status the cloud answered with */
+    this.statusCode = statusCode;
+    /** @type {string} the response body exactly as received */
+    this.raw = raw;
+    /**
+     * @type {string | undefined} the `status` exactly as the cloud sent it,
+     * so a word this package does not know is still visible
+     */
+    this.statusRaw = word;
+    let status;
+    if (statusCode === 503) {
+      status = RedeemStatus.UNCONFIRMED;
+    } else if (KNOWN_STATUSES.has(word)) {
+      status = word;
+    } else {
+      status = RedeemStatus.UNREADABLE;
+    }
+    // A success whose Value or source this package does not know is never
+    // read as a pass.
+    if (status === RedeemStatus.SUCCESS &&
+      (!HUMAN_CONFIDENCE_VALUES.includes(body.humanConfidence) ||
+        !HUMAN_CONFIDENCE_SOURCES.includes(body.humanConfidenceSource))) {
+      status = RedeemStatus.UNREADABLE;
+    }
+    /**
+     * @type {string} one of {@link RedeemStatus}. An HTTP 503 is always
+     * `unconfirmed`. A 200 whose body is not a JSON object, holds no
+     * `status`, holds a word this package does not know, or is a `success`
+     * whose Value or source this package does not know, is `unreadable`.
+     */
+    this.status = status;
+    const success = status === RedeemStatus.SUCCESS;
+    /**
+     * @type {string} `High`, `Medium` or `Low`, being `Medium` wherever the
+     * outcome is not `success`
+     */
+    this.humanConfidence = success
+      ? body.humanConfidence
+      : HumanConfidence.MEDIUM;
+    /**
+     * @type {string | undefined} `Passive` or `Active` where the outcome is
+     * `success`, and undefined otherwise
+     */
+    this.humanConfidenceSource = success
+      ? body.humanConfidenceSource
+      : undefined;
+    const verifiedAt = typeof body.verifiedAt === 'string'
+      ? new Date(body.verifiedAt)
+      : null;
+    /**
+     * @type {Date | undefined} when the cloud made the check, where the
+     * answer gives it
+     */
+    this.verifiedAt = verifiedAt && !isNaN(verifiedAt.getTime())
+      ? verifiedAt
+      : undefined;
+    /**
+     * @type {number | undefined} the seconds since the check, where the
+     * answer gives them
+     */
+    this.secondsSinceVerified = Number.isFinite(body.secondsSinceVerified)
+      ? body.secondsSinceVerified
+      : undefined;
+  }
+
+  /**
+   * Builds a result from an `hc/redeem` answer with the status 200 or 503.
+   *
+   * @param {number} statusCode the HTTP status
+   * @param {string} raw the response body
+   * @returns {HumanConfidenceRedeemResult} the typed result
+   */
+  static fromResponse (statusCode, raw) {
+    return new HumanConfidenceRedeemResult(statusCode, raw);
+  }
+}
+
+/**
+ * Options for {@link HumanConfidenceClient}.
+ *
+ * @typedef {object} HumanConfidenceClientOptions
+ * @property {string} [licenseKey] a License Key of the account the sealed
+ * result was made for. Server side only, and sent only in the form body.
+ * @property {string} [endpoint] the API base including the `/api/v4/`
+ * segment. Defaults to the _51DEGREES_CLOUD_ENDPOINT environment variable
+ * where the runtime has environment variables, then to the public cloud. A
+ * value without a trailing slash gains one.
+ * @property {FetchFunction} [fetch] the HTTP transport. Defaults to the
+ * global `fetch`.
+ */
+
+/**
+ * The Human Confidence class library. Redeems a sealed Human Confidence
+ * result outside a Pipeline, as {@link DidClient#redeem} redeems a sealed
+ * creator context result, with the same Redemption outcome, transport and
+ * errors. A server that uses a Pipeline doesn't need it, as the Pipeline
+ * redeems in its own call. See
+ * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#the-human-confidence-class-library
+ */
+class HumanConfidenceClient {
+  /**
+   * Builds a client for one cloud endpoint.
+   *
+   * @param {HumanConfidenceClientOptions} [options] the License Key, and
+   * optionally the endpoint and transport
+   */
+  constructor (options = {}) {
+    const endpoint = options.endpoint || environmentEndpoint() ||
+      DEFAULT_ENDPOINT;
+    this._endpoint = endpoint.replace(/\/*$/, '/');
+    humanConfidenceLicenseKeys.set(this,
+      typeof options.licenseKey === 'string' && options.licenseKey.length > 0
+        ? options.licenseKey
+        : null);
+    const fetchFunction = options.fetch || globalThis.fetch;
+    if (typeof fetchFunction !== 'function') {
+      throw new TypeError('No fetch function is available. Run on Node 18 ' +
+        'or later or in a browser, or pass one as options.fetch.');
+    }
+    this._fetch = (url, init) => fetchFunction(url, init);
+  }
+
+  /** @returns {string} the API base the request is built on */
+  get endpoint () {
+    return this._endpoint;
+  }
+
+  /**
+   * Redeems a sealed result with one POST to `hc/redeem`, with the sealed
+   * result, the transaction and the License Key in the form body and
+   * nothing in the URL. It never repeats the request, as a sealed result
+   * redeems once, and never follows a redirect. A 200 and a 503 give a
+   * result, a 503 being `unconfirmed` whatever its body holds. The sealed
+   * result, the transaction and the License Key read as `(hidden)` in the
+   * message and body of each error.
+   *
+   * @param {string} sealedResult the sealed result exactly as the page
+   * received it
+   * @param {string} [transaction] the transaction the page was given, or
+   * none, which sends it empty
+   * @returns {Promise<HumanConfidenceRedeemResult>} the typed outcome
+   * @throws {DidClientError} for any other status, a redirect included, or
+   * where the request does not complete
+   */
+  async redeem (sealedResult, transaction) {
+    const sealed = typeof sealedResult === 'string' ? sealedResult : '';
+    const bound = typeof transaction === 'string' ? transaction : '';
+    const license = humanConfidenceLicenseKeys.get(this);
+    const form = new URLSearchParams();
+    form.set('sealedResult', sealed);
+    form.set('transaction', bound);
+    if (license !== null) {
+      form.set('license', license);
+    }
+    const url = this._endpoint + 'hc/redeem';
+    const hidden = [license, sealed, bound];
+    let response;
+    try {
+      response = await this._fetch(url, {
+        method: 'POST',
+        headers: requestHeaders({
+          'Content-Type': 'application/x-www-form-urlencoded'
+        }),
+        body: form.toString(),
+        redirect: 'manual'
+      });
+    } catch (error) {
+      const reason = error && error.cause && error.cause.message
+        ? error.cause.message
+        : error && error.message ? error.message : String(error);
+      throw new DidClientError(hideValues(
+        `${url} could not be reached: ${reason}`, hidden));
+    }
+    refuseRedirect(url, response);
+    const body = await response.text();
+    if (response.status === 200 || response.status === 503) {
+      return HumanConfidenceRedeemResult.fromResponse(response.status, body);
+    }
+    const shown = hideValues(body, hidden);
+    throw new DidClientError(
+      `${url} answered HTTP ${response.status}: ${shown}`,
+      response.status, shown);
+  }
+}
+
 module.exports = {
   DidClient,
+  HumanConfidenceClient,
+  HumanConfidenceRedeemResult,
   RedeemResult,
   RedeemStatus,
   HumanConfidence,

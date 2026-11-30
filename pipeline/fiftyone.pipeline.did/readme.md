@@ -453,7 +453,7 @@ const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 const client = new DidClient({
   resourceKey: process.env._51DEGREES_RESOURCE_KEY,
-  licenceKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
+  licenseKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
   // endpoint: defaults to _51DEGREES_CLOUD_ENDPOINT, then the public cloud
 });
 ```
@@ -461,7 +461,7 @@ const client = new DidClient({
 | Option | Meaning |
 | --- | --- |
 | `resourceKey` | Required for the public cloud. The page's resource key, public by nature. It travels in the route of the key and verify requests and in the form body of the redeem request. A private cloud serves those routes with no resource key, so a client for one is built without it |
-| `licenceKey` | Optional. A licence key of the same account, server side only. Needed to redeem where the account holds licence keys. Sent only in the body of the redeem request, never in a URL |
+| `licenseKey` | Optional. A License Key of the same account, server side only. Needed to redeem where the account holds License Keys. Sent only in the body of the redeem request, never in a URL. The older name `licenceKey` still works but is deprecated |
 | `endpoint` | Optional. The API base including the `/api/v4/` segment. Defaults to the `_51DEGREES_CLOUD_ENDPOINT` environment variable where the runtime has environment variables, the same variable the cloud request engine honours, then to `https://cloud.51degrees.com/api/v4/`. A value without a trailing slash gains one |
 | `fetch` | Optional. The HTTP transport, defaulting to the global `fetch`, on Node and in a browser alike. Tests inject one |
 
@@ -716,6 +716,46 @@ neither `status` nor `context`, raises nothing. Its `status` and `context`
 are `unreadable` and its `signature` is `unknown`. A transport failure raises
 the error `fetch` raised.
 
+## Redeeming Human Confidence on your server
+
+`HumanConfidenceClient` redeems a sealed Human Confidence result outside a
+Pipeline, as `DidClient.redeem` redeems a sealed creator context result. It
+makes one POST to `hc/redeem` under the endpoint, with the sealed result, the
+transaction and the License Key in the form body and nothing in the URL. A
+server that uses a Pipeline doesn't need it, because the Pipeline redeems the
+sealed result in its own call.
+
+```js
+const {
+  HumanConfidenceClient, RedeemStatus
+} = require('fiftyone.pipeline.did');
+
+const client = new HumanConfidenceClient({ licenseKey });
+
+// sealedResult is the humanconfidence the page sent, and transaction is the
+// one your server gave the page.
+const result = await client.redeem(sealedResult, transaction);
+if (result.status === RedeemStatus.SUCCESS) {
+  console.log(result.humanConfidence, result.humanConfidenceSource);
+} else {
+  // Not redeemed. humanConfidence is Medium and there's no source.
+  console.log(result.status);
+}
+```
+
+`status` takes the same `RedeemStatus` values as `DidClient.redeem`. A 503
+is `unconfirmed`. A 200 whose body isn't a JSON object, holds no `status`, or
+is a `success` whose `humanConfidence` isn't `High`, `Medium` or `Low` or
+whose `humanConfidenceSource` isn't `Passive` or `Active`, is `unreadable`.
+`humanConfidence` is `Medium` wherever `status` isn't `success`, and
+`humanConfidenceSource` is given only on `success`. The client never repeats
+a request, as a sealed result redeems once, and never follows a redirect. Any
+other status code, a redirect included, or a request that doesn't complete,
+raises a `DidClientError` whose message names the endpoint and holds none of
+the sealed result, the transaction or the License Key. The endpoint is the
+`endpoint` option, else `_51DEGREES_CLOUD_ENDPOINT`, else
+`https://cloud.51degrees.com/api/v4/`.
+
 ## Verifying in a browser
 
 `DidClient` runs in a page with only `resourceKey`. There it reads no
@@ -834,7 +874,7 @@ lines, which a developer copies into their own server.
 const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 // Once, at start-up.
-const client = new DidClient({ resourceKey, licenceKey });
+const client = new DidClient({ resourceKey, licenseKey });
 
 // In the /redeem route, with 51did, result and challenge from the page.
 const read = FodId.tryParse(fiftyOneDid);

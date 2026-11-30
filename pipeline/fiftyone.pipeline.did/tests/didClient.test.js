@@ -469,7 +469,7 @@ describe('DidClient without a resource key', () => {
     const fetch = fakeFetch(() =>
       response(200, { signature: 'verified', context: 'verified' }));
     const client = new DidClient({
-      endpoint: ENDPOINT, licenceKey: LICENCE, fetch
+      endpoint: ENDPOINT, licenseKey: LICENCE, fetch
     });
     const redeemed = await client.redeem(fod, 'sealed', 'transaction');
     expect(redeemed.context).toBe('verified');
@@ -1360,8 +1360,9 @@ describe('DidClient verifyDetailed', () => {
   const NULL_REASON = 'humanConfidence is a paid feature. You need a ' +
     'License Key valid for Human Confidence, presented on this call, to ' +
     'retrieve it. Visit https://51degrees.com/pricing for details';
-  const NOT_RETURNED = 'The remote server did not return humanConfidence ' +
-    'or humanConfidenceNullReason, so it gives no Human Confidence Value.';
+  const NOT_RETURNED = 'No value: the remote server returned no Human ' +
+    'Confidence Value. Check that the cloud endpoint supports Human ' +
+    'Confidence.';
 
   /**
    *
@@ -1403,7 +1404,7 @@ describe('DidClient verifyDetailed', () => {
   test('with a licence key sends a POST form and no key in the URL', async () => {
     const { client, fetch } = verifyClient(200, {
       valid: true, humanConfidence: 'High'
-    }, { licenceKey: LICENCE });
+    }, { licenseKey: LICENCE });
     await expect(client.verifyDetailed(fod)).resolves.toEqual({
       valid: true, humanConfidence: HumanConfidence.HIGH, humanConfidenceRaw: 'High'
     });
@@ -1429,7 +1430,7 @@ describe('DidClient verifyDetailed', () => {
     const fetch = fakeFetch(() => response(200, {
       valid: true, humanConfidence: 'Absent'
     }));
-    const client = new DidClient({ endpoint: ENDPOINT, licenceKey: LICENCE, fetch });
+    const client = new DidClient({ endpoint: ENDPOINT, licenseKey: LICENCE, fetch });
     await expect(client.verifyDetailed(fod)).resolves.toEqual({
       valid: true, humanConfidence: HumanConfidence.ABSENT, humanConfidenceRaw: 'Absent'
     });
@@ -1440,7 +1441,7 @@ describe('DidClient verifyDetailed', () => {
   test('verify itself is unchanged by a licence key', async () => {
     const { client, fetch } = verifyClient(200, {
       valid: true, humanConfidence: 'Low'
-    }, { licenceKey: LICENCE });
+    }, { licenseKey: LICENCE });
     await expect(client.verify(fod)).resolves.toBe(true);
     expect(fetch.calls[0].init.method).toBe('GET');
     expect(fetch.calls[0].url).not.toContain(LICENCE);
@@ -1457,7 +1458,7 @@ describe('DidClient verifyDetailed', () => {
     ]) {
       const { client } = verifyClient(200, {
         valid: true, humanConfidence: word
-      }, { licenceKey: LICENCE });
+      }, { licenseKey: LICENCE });
       expect((await client.verifyDetailed(fod)).humanConfidence).toBe(value);
     }
   });
@@ -1472,7 +1473,7 @@ describe('DidClient verifyDetailed', () => {
     ]) {
       const { client } = verifyClient(200, {
         valid: true, humanConfidence: word
-      }, { licenceKey: LICENCE });
+      }, { licenseKey: LICENCE });
       const answer = await client.verifyDetailed(fod);
       expect(answer.humanConfidence).toBe(HumanConfidence.ABSENT);
       expect(answer.humanConfidenceRaw).toBe(raw);
@@ -1512,7 +1513,7 @@ describe('DidClient verifyDetailed', () => {
       { valid: true, humanConfidence: null },
       { valid: true, humanConfidenceNullReason: NULL_REASON }
     ]) {
-      const { client } = verifyClient(200, body, { licenceKey: LICENCE });
+      const { client } = verifyClient(200, body, { licenseKey: LICENCE });
       const answer = await client.verifyDetailed(fod);
       expect(answer).not.toHaveProperty('humanConfidence');
       expect(answer.valid).toBe(true);
@@ -1525,7 +1526,7 @@ describe('DidClient verifyDetailed', () => {
       { valid: true, humanConfidence: null },
       { valid: true, humanConfidenceNullReason: '' }
     ]) {
-      const { client } = verifyClient(200, body, { licenceKey: LICENCE });
+      const { client } = verifyClient(200, body, { licenseKey: LICENCE });
       await expect(client.verifyDetailed(fod)).resolves.toEqual({
         valid: true, humanConfidenceNullReason: NOT_RETURNED
       });
@@ -1538,14 +1539,14 @@ describe('DidClient verifyDetailed', () => {
   });
 
   test('400 invalid answers false with no Value', async () => {
-    const { client } = verifyClient(400, { valid: false }, { licenceKey: LICENCE });
+    const { client } = verifyClient(400, { valid: false }, { licenseKey: LICENCE });
     await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
   });
 
   test('400 invalid reads nothing else from the body', async () => {
     const { client } = verifyClient(400, {
       valid: false, humanConfidence: 'High'
-    }, { licenceKey: LICENCE });
+    }, { licenseKey: LICENCE });
     await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
   });
 
@@ -1554,7 +1555,7 @@ describe('DidClient verifyDetailed', () => {
       valid: true,
       humanConfidence: 'High',
       humanConfidenceNullReason: NULL_REASON
-    }, { licenceKey: LICENCE });
+    }, { licenseKey: LICENCE });
     await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
   });
 
@@ -1562,7 +1563,7 @@ describe('DidClient verifyDetailed', () => {
     for (const status of [201, 403, 500, 503]) {
       const { client } = verifyClient(status, {
         valid: true, humanConfidence: 'High'
-      }, { licenceKey: LICENCE });
+      }, { licenseKey: LICENCE });
       const error = await client.verifyDetailed(fod)
         .then(() => undefined, (e) => e);
       expect(error).toBeInstanceOf(DidClientError);
@@ -1574,7 +1575,7 @@ describe('DidClient verifyDetailed', () => {
     const masked = '(hidden)';
     const { client } = verifyClient(400, {
       errors: ['Invalid license key(s) supplied: \'' + LICENCE + '\'']
-    }, { licenceKey: LICENCE });
+    }, { licenseKey: LICENCE });
     const error = await client.verifyDetailed(fod)
       .then(() => undefined, (e) => e);
     expect(error).toBeInstanceOf(DidArgumentError);
@@ -1588,7 +1589,7 @@ describe('DidClient verifyDetailed', () => {
   test('another status raises DidClientError with the licence key hidden', async () => {
     const masked = '(hidden)';
     const { client } = verifyClient(401, 'Refused ' + LICENCE, {
-      licenceKey: LICENCE
+      licenseKey: LICENCE
     });
     const error = await client.verifyDetailed(fod)
       .then(() => undefined, (e) => e);
@@ -1599,7 +1600,7 @@ describe('DidClient verifyDetailed', () => {
   });
 
   test('a malformed identifier is refused before any request', async () => {
-    const { client, fetch } = verifyClient(200, { valid: true }, { licenceKey: LICENCE });
+    const { client, fetch } = verifyClient(200, { valid: true }, { licenseKey: LICENCE });
     for (const [input, status] of MALFORMED) {
       await expect(client.verifyDetailed(input)).rejects.toMatchObject({
         name: 'DidArgumentError',
@@ -1627,7 +1628,7 @@ describe('DidClient redeem', () => {
   function redeemClient (status, body, extra = {}) {
     const fetch = fakeFetch(() => response(status, body));
     const client = new DidClient(Object.assign({
-      resourceKey: RESOURCE, licenceKey: LICENCE, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
     }, extra));
     return { client, fetch };
   }
@@ -1667,7 +1668,7 @@ describe('DidClient redeem', () => {
 
   test('omits license when no licence key was given', async () => {
     const { client, fetch } = redeemClient(200, { context: 'unreadable' }, {
-      licenceKey: undefined
+      licenseKey: undefined
     });
     await client.redeem(fod, RESULT, TRANSACTION);
     const form = new URLSearchParams(fetch.calls[0].init.body);
@@ -1675,6 +1676,54 @@ describe('DidClient redeem', () => {
     expect(Array.from(form.keys()).sort())
       .toEqual(['51did', 'challenge', 'resource', 'result', 'sealedResult',
         'transaction']);
+  });
+
+  /**
+   * The license field of the form a client built with the options sends.
+   *
+   * @param {object} options the key options
+   * @returns {Promise<string|null>} the field, or null where none is sent
+   */
+  async function sentLicense (options) {
+    const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+    const client = new DidClient(Object.assign({
+      resourceKey: RESOURCE, endpoint: ENDPOINT, fetch
+    }, options));
+    await client.redeem(fod, RESULT, TRANSACTION);
+    return new URLSearchParams(fetch.calls[0].init.body).get('license');
+  }
+
+  test('takes the License Key as licenseKey', async () => {
+    expect(await sentLicense({ licenseKey: LICENCE })).toBe(LICENCE);
+  });
+
+  test('still takes the obsolete licenceKey, with no warning', async () => {
+    const spy = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      expect(await sentLicense({ licenceKey: LICENCE })).toBe(LICENCE);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('uses licenseKey where both names are given', async () => {
+    expect(await sentLicense({ licenseKey: LICENCE, licenceKey: 'OTHER' }))
+      .toBe(LICENCE);
+  });
+
+  test('the type definitions mark licenceKey deprecated in favor of ' +
+    'licenseKey', () => {
+    const types = require('fs').readFileSync(
+      require('path').join(__dirname, '..', 'types', 'didClient.d.ts'),
+      'utf8');
+    const options = types.slice(types.indexOf('export type DidClientOptions'));
+    const block = options.slice(0, options.indexOf('\n};'));
+    expect(block).toMatch(/\n\s*licenseKey\?: string;/);
+    const alias = block.match(
+      /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*licenceKey\?: string;/);
+    expect(alias).not.toBeNull();
+    expect(alias[1]).toMatch(/@deprecated[\s\S]*licenseKey/);
   });
 
   test('a missing transaction is sent empty', async () => {
@@ -2186,8 +2235,9 @@ describe('DidClient redeem with the status and Human Confidence fields', () => {
   const NULL_REASON = 'humanConfidence is a paid feature. You need a ' +
     'License Key valid for Human Confidence, presented on this call, to ' +
     'retrieve it. Visit https://51degrees.com/pricing for details';
-  const NOT_RETURNED = 'The remote server did not return humanConfidence ' +
-    'or humanConfidenceNullReason, so it gives no Human Confidence Value.';
+  const NOT_RETURNED = 'No value: the remote server returned no Human ' +
+    'Confidence Value. Check that the cloud endpoint supports Human ' +
+    'Confidence.';
   const OBSOLETE = [
     'result is obsolete. Use sealedResult.',
     'challenge is obsolete. Use transaction.'
@@ -2395,7 +2445,7 @@ describe('DidClient redeem with the status and Human Confidence fields', () => {
   test('a redeemed answer gives the Value', async () => {
     const fetch = fakeFetch(() => response(200, OUTCOMES[0].updated));
     const client = new DidClient({
-      resourceKey: RESOURCE, licenceKey: LICENCE, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
     });
     const result = await client.redeem(fod, 'sealed', 'transaction');
     expect(result.status).toBe(RedeemStatus.SUCCESS);
@@ -2453,7 +2503,7 @@ describe('DidClient redeem with the status and Human Confidence fields', () => {
       humanConfidence: 'Splendid'
     }));
     const client = new DidClient({
-      resourceKey: RESOURCE, licenceKey: LICENCE, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
     });
     const result = await client.redeem(fod, 'sealed', 'transaction');
     expect(result.humanConfidence).toBe(HumanConfidence.ABSENT);
@@ -2677,7 +2727,7 @@ describe('DidClient errors hold no licence key, sealed result or transaction', (
       return response(status, body);
     });
     const client = new DidClient({
-      resourceKey: RESOURCE, licenceKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
     });
     return { client, fetch };
   }
@@ -2758,7 +2808,7 @@ describe('DidClient errors hold no licence key, sealed result or transaction', (
     const body = '{"errors":["\'zzz\' is not a valid Base64-encoded 51Did."]}';
     const fetch = fakeFetch(() => response(400, body));
     const client = new DidClient({
-      resourceKey: RESOURCE, licenceKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
     });
     await expect(client.redeem(fod, SEALED, TRANSACTION_VALUE))
       .rejects.toMatchObject({
