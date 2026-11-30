@@ -40,6 +40,50 @@ const failureReason = function (err) {
   return err.code || '';
 };
 
+// The status codes of a redirect, which a request never follows:
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-request-engine.md#http-requests
+const redirects = [301, 302, 303, 307, 308];
+
+/**
+ * Whether a status code is a redirect.
+ *
+ * @param {number} statusCode the status code
+ * @returns {boolean} true for a redirect
+ */
+const isRedirect = function (statusCode) {
+  return redirects.includes(statusCode);
+};
+
+/**
+ * Whether a status code is a failure, being a redirect, or any status from
+ * 400.
+ *
+ * @param {number} statusCode the status code
+ * @returns {boolean} true for a failure
+ */
+const failed = function (statusCode) {
+  return isRedirect(statusCode) || statusCode > 399;
+};
+
+/**
+ * The headers of a response, without the Location of a redirect, as a
+ * request never goes there.
+ *
+ * @param {object} resp the response
+ * @returns {object|undefined} the headers
+ */
+const headersOf = function (resp) {
+  if (resp === undefined || resp === null) {
+    return undefined;
+  }
+  if (isRedirect(resp.statusCode) === false) {
+    return resp.headers;
+  }
+  const headers = Object.assign({}, resp.headers);
+  delete headers.location;
+  return headers;
+};
+
 class RequestClient {
   /**
    * Make a POST request to the specified url
@@ -49,9 +93,10 @@ class RequestClient {
    * @param {string | null} origin The value to use for the Origin header when
    * making the request
    * @returns {Promise<string>} the content of the response. A response with
-   * a failure status, or no response, rejects with a
+   * a failure status, a redirect included, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
-   * content of the response, or the reason there was none
+   * content of the response, or the reason there was none. A redirect is
+   * never followed, and its Location is left out of the headers
    */
   post (url, data, origin) {
     let httpModule;
@@ -87,7 +132,7 @@ class RequestClient {
       const req = httpModule.request(url, httpOptions, function (resp) {
         let data = '';
         const result = {
-          headers: resp ? resp.headers : undefined,
+          headers: headersOf(resp),
           statusCode: resp ? resp.statusCode : undefined
         };
 
@@ -97,8 +142,7 @@ class RequestClient {
 
         resp.on('end', () => {
           result.content = data;
-          // If response from cloud is not 2** / 3**, reject with error
-          if (resp.statusCode > 399) {
+          if (failed(resp.statusCode)) {
             reject(new RequestClientError(
               `The request failed with status ${resp.statusCode}`, result));
           } else {
@@ -124,9 +168,10 @@ class RequestClient {
    * @param {string | null} origin The value to use for the Origin header when
    * making the request
    * @returns {Promise<string>} the content of the response. A response with
-   * a failure status, or no response, rejects with a
+   * a failure status, a redirect included, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
-   * content of the response, or the reason there was none
+   * content of the response, or the reason there was none. A redirect is
+   * never followed, and its Location is left out of the headers
    */
   get (url, origin) {
     let httpModule;
@@ -150,7 +195,7 @@ class RequestClient {
       httpModule.get(url, httpOptions, function (resp) {
         let data = '';
         const result = {
-          headers: resp ? resp.headers : undefined,
+          headers: headersOf(resp),
           statusCode: resp ? resp.statusCode : undefined
         };
 
@@ -160,8 +205,7 @@ class RequestClient {
 
         resp.on('end', () => {
           result.content = data;
-          // If response from cloud is not 2** / 3**, reject with error
-          if (resp.statusCode > 399) {
+          if (failed(resp.statusCode)) {
             reject(new RequestClientError(
               `The request failed with status ${resp.statusCode}`, result));
           } else {

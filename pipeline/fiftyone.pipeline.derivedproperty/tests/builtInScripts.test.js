@@ -84,12 +84,31 @@ test('an unknown built in script names the ones there are', () => {
       'rather than scripts');
 });
 
-// human-confidence.md, "Where the sealed result is not redeemed": a Pipeline
-// with no Cloud Request Engine can't redeem a sealed result, so a request
-// that carries one gives Medium and Active, never a High or Low.
+// human-confidence.md, "Where the sealed result is not redeemed": nothing in
+// a Pipeline of this element redeems a sealed result, with or without a
+// Cloud Request Engine, so a request that carries one gives Medium and no
+// source, never a High or Low.
 describe('HumanConfidence on a request that carries a sealed result', () => {
-  const run = async (evidence) => {
+  const NOTHING_REDEEMS = 'No value: nothing in the Pipeline redeems the ' +
+    'sealed result. Add a Cloud Request Engine with a License Key valid for ' +
+    'Human Confidence, as the package documentation shows.';
+
+  /**
+   * Checks HumanConfidence is Medium and HumanConfidenceSource has no value,
+   * with the message that nothing in the Pipeline redeems.
+   *
+   * @param {object} flowData the processed Flow Data
+   */
+  const expectNotRedeemed = (flowData) => {
+    expect(flowData.derived.humanconfidence.value).toBe('Medium');
+    const source = flowData.derived.humanconfidencesource;
+    expect(source.hasValue).toBe(false);
+    expect(source.noValueMessage).toBe(NOTHING_REDEEMS);
+  };
+
+  const run = async (evidence, before = []) => {
     const pipeline = pipelineOf([
+      ...before,
       // A crawler, so the request alone gives Low.
       new SourceElement('device', {
         IsCrawler: true,
@@ -116,10 +135,19 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     return flowData;
   };
 
-  test('is Medium, with the source Active', async () => {
+  test('is Medium, with no source and the reason', async () => {
     const flowData = await run({ 'Query.HumanConfidence': 'aSealedResult' });
-    expect(flowData.derived.humanconfidence.value).toBe('Medium');
-    expect(flowData.derived.humanconfidencesource.value).toBe('Active');
+    expectNotRedeemed(flowData);
+    expect(flowData.errors).toEqual({});
+  });
+
+  // An element under 'cloud' stands in for the Cloud Request Engine. With
+  // one in the Pipeline, nothing here asks it to redeem the sealed result.
+  test('is Medium, with no source and the reason, in a Pipeline with a ' +
+    'Cloud Request Engine', async () => {
+    const flowData = await run({ 'query.humanconfidence': 'aSealedResult' },
+      [new SourceElement('cloud', { cloud: '{}' }, { wrap: false })]);
+    expectNotRedeemed(flowData);
     expect(flowData.errors).toEqual({});
   });
 
@@ -154,11 +182,10 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     expect(flowData.derived.humanconfidence.value).toBe('Low');
   });
 
-  test('is Medium and Active for a value .NET does not count as white ' +
+  test('is Medium with no source for a value .NET does not count as white ' +
     'space', async () => {
     const flowData = await run(
       { 'query.humanconfidence': String.fromCharCode(0xFEFF) });
-    expect(flowData.derived.humanconfidence.value).toBe('Medium');
-    expect(flowData.derived.humanconfidencesource.value).toBe('Active');
+    expectNotRedeemed(flowData);
   });
 });

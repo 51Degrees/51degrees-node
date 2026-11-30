@@ -58,6 +58,12 @@ const SEALED_RESULT_EVIDENCE = 'query.humanconfidence';
 const BLANK = /^[\t-\r\u0085\p{Zs}\p{Zl}\p{Zp}]*$/u;
 const HUMAN_CONFIDENCE = 'humanconfidence';
 const HUMAN_CONFIDENCE_SOURCE = 'humanconfidencesource';
+// HumanConfidenceSource's message on a request whose sealed result this
+// element can't redeem, the same in every language, whether or not the
+// Pipeline has a Cloud Request Engine.
+const NOT_REDEEMED = 'No value: nothing in the Pipeline redeems the sealed ' +
+  'result. Add a Cloud Request Engine with a License Key valid for Human ' +
+  'Confidence, as the package documentation shows.';
 
 /**
  * The Output fields given in each property's metadata beyond the name,
@@ -614,10 +620,11 @@ function findElementData (flowData, key) {
 
 /**
  * On a request that carries a sealed Human Confidence result, gives
- * HumanConfidence Medium and HumanConfidenceSource Active where this
- * element gives HumanConfidence. The element can't redeem the sealed
- * result, so it must not give a High or Low worked out from the request
- * alone. See
+ * HumanConfidence Medium and HumanConfidenceSource no value, with a message
+ * that says why, where this element gives HumanConfidence. The element
+ * can't redeem the sealed result, as only a Cloud Request Engine does, so
+ * it must not give a High or Low worked out from the request alone, and
+ * never sets a source itself. See
  * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#where-the-sealed-result-is-not-redeemed
  *
  * @param {FlowData} flowData the flow data being processed.
@@ -633,7 +640,7 @@ function notRedeemed (flowData, data) {
     .find((name) => name.toLowerCase() === HUMAN_CONFIDENCE_SOURCE);
   data.contents[value] = new AspectPropertyValue(null, 'Medium');
   data.contents[source || 'HumanConfidenceSource'] =
-    new AspectPropertyValue(null, 'Active');
+    new AspectPropertyValue(NOT_REDEEMED);
 }
 
 /**

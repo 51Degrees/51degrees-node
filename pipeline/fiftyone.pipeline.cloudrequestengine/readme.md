@@ -80,10 +80,10 @@ Data.
 Where the keys in use do not carry a Property, it has no value, and its
 `noValueMessage` says why.
 
-When the page runs the 51Degrees browser tests, the source is `Active`, and
-the cloud service gives the page a sealed result that the page cannot read.
-The engine redeems it in its normal call to the cloud service. Your code
-never redeems it and only reads the two Properties.
+In the page, the cloud service always gives HumanConfidence as a sealed
+result that the page can't read, whether the source is `Active` or
+`Passive`. The engine redeems it in its normal call to the cloud service.
+Your code never redeems it and only reads the two Properties.
 
 1. For each page you serve, call `newHumanConfidencePage()` on the
    `CloudRequestEngine`. It gives a `page` id and a `script` address. The
@@ -92,12 +92,23 @@ never redeems it and only reads the two Properties.
    binds the page's sealed result to it.
 2. Load the 51Degrees client script in the page from `script`, and put the
    `page` id in the page.
-3. When the script completes with `humanconfidencesource` set to `Active`,
-   the page sends `humanconfidence` to your server as the
-   `humanconfidence` parameter, and the page id as the
-   `humanconfidencepage` parameter. Add them to the Flow Data as the
-   Evidence `query.humanconfidence` and `query.humanconfidencepage`.
+3. When the script completes, the page always sends `humanconfidence` to
+   your server as the `humanconfidence` parameter, and the page id as the
+   `humanconfidencepage` parameter. It never reads `humanconfidencesource`
+   to decide. Add them to the Flow Data as the Evidence
+   `query.humanconfidence` and `query.humanconfidencepage`.
 4. Process the Flow Data and read the two Properties.
+
+The page code for step 3 is these lines, with `PAGE` the page id.
+
+```js
+fod.complete(function (data) {
+  var form = new URLSearchParams();
+  form.set('humanconfidence', data.derived.humanconfidence || '');
+  form.set('humanconfidencepage', PAGE);
+  fetch('/humanconfidence', { method: 'POST', body: form });
+});
+```
 
 The engine needs a `licenseKey` to redeem, and a `resourceKey` for the
 page. The License Key comes from the engine's settings only, never from
@@ -107,12 +118,20 @@ uses the transaction up, so it is never used twice. The engine keeps
 transactions in memory, so a server with several instances sends a page's
 requests to the instance that started it.
 
+Where a sealed result is redeemed, both Properties are as the cloud service
+gives them, `humanconfidencesource` being `Passive` or `Active` as the
+sealed result carries it. The engine never sets either source itself.
+
 Where a sealed result is not redeemed, `humanconfidence` is `Medium` and
-`humanconfidencesource` is `Active`. That happens when the engine has no
-License Key, when the request names no page the engine started, when the
-page's transaction was used before or has expired, when the call fails,
-and when the response gives no `High`, `Medium` or `Low`. In the first
-three cases the engine does not send the sealed result. The engine sends
+`humanconfidencesource` has no value. Its `noValueMessage` says why. That
+happens when the engine has no License Key, when the request names no page
+the engine started, when the page's transaction was used before or has
+expired, when the call fails, when its errors say the credential doesn't
+cover HumanConfidence, and when the response gives no `High`, `Medium` or
+`Low`, or no `Passive` or `Active`. Where the cloud service gives the source
+as null, the message is the cloud service's own reason, which names the
+redemption's status. In the first three cases the engine does not send the
+sealed result. The engine sends
 the sealed result only from `query.humanconfidence`, never from a header,
 a cookie or any other Evidence. A failed call is recorded once
 as the `CloudRequestEngine`'s error, and reading either Property never
@@ -128,14 +147,16 @@ The `DerivedCloudEngine` gives its Element Data under `derived`, as the
 `DerivedPropertyElement` does, so a Pipeline holds one or the other. In a
 Pipeline that uses the cloud, the cloud service gives HumanConfidence. The
 `DerivedPropertyElement` can't redeem a sealed result, so on a request that
-carries one it gives `Medium` and `Active`.
+carries one it gives `Medium` and no source.
 
 A `DerivedCloudEngine` can also go in a Pipeline with no
 `CloudRequestEngine`, such as an on-premise one. Nothing is redeemed there.
-A request that carries a sealed result gives `Medium` and `Active`, with no
-error and no request, and any other request gives both Properties with no
-value and a `noValueMessage` that says why. To get the redeemed value, add
-the `CloudRequestEngine` before it.
+A request that carries a sealed result gives `Medium` and no source, with
+no error and no request, and a `noValueMessage` saying nothing in the
+Pipeline redeems the sealed result. Any other request gives both
+Properties with no value, and the `noValueMessage` says the Pipeline has no
+Cloud Request Engine. To get the redeemed value, add the
+`CloudRequestEngine` before it.
 
 Naming HumanConfidence delays the client script's complete handlers by the
 time the browser tests take and one more request. A page can read the
@@ -152,7 +173,9 @@ Where a page sets a Content Security Policy, the browser tests need these.
 A page whose policy blocks any of these runs no browser tests, and its
 source stays `Passive`. The
 [Human Confidence web example](examples/human-confidence-web/server.js)
-shows the whole flow.
+shows the whole flow. Its server reads a passive level through the same
+Pipeline, and only with a License Key, as a call with the Resource Key
+alone gets a sealed result.
 
 ## Installation
 
@@ -205,6 +228,10 @@ unchanged.
 ```bash
 _51DEGREES_CLOUD_ENDPOINT=https://cloud.example.com/api/v4/ _51DEGREES_RESOURCE_KEY=<resource key> node yourExample.js
 ```
+
+No call to the cloud service follows a redirect, whatever key it carries.
+A redirect is a failure whose error names the endpoint and the status code,
+so point the engine at the address that answers, not one that redirects.
 
 ## Find out more
 

@@ -229,6 +229,30 @@ function reportUnloggedBuildFailure (engine, flowData) {
   }
 }
 
+/**
+ * Notes why a request's sealed Human Confidence result was not redeemed
+ * where discovery failed before the call. A missing License Key or page
+ * transaction comes first, as it would have stopped the redemption anyway,
+ * and otherwise the request failed. The page's transaction is taken, as the
+ * call would have taken it.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data being processed
+ */
+function noteDiscoveryFailed (engine, flowData) {
+  if (humanConfidence.sealedResult(flowData.evidence) === undefined) {
+    return;
+  }
+  const transaction = transactionStores.get(engine)
+    .take(humanConfidence.pageOf(flowData.evidence));
+  const reasons = humanConfidence.notRedeemedReasons;
+  humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+    ? reasons.noLicenseKey
+    : transaction === undefined
+      ? reasons.noTransaction
+      : reasons.requestFailed);
+}
+
 // The key a web integration gives the web request itself. It is a view of
 // the whole request and not a value to send, so it is left out.
 const webRequestKey = 'server.http-request';
@@ -521,7 +545,11 @@ class CloudRequestEngine extends Engine {
         this.discovery = undefined;
       });
     }
-    return this.discovery.then(() => this.processWithCache(flowData));
+    return this.discovery.then(() => this.processWithCache(flowData),
+      (errors) => {
+        noteDiscoveryFailed(this, flowData);
+        throw errors;
+      });
   }
 
   /**
@@ -643,6 +671,27 @@ class CloudRequestEngine extends Engine {
     if (response !== null && typeof response === 'object' &&
       Object.prototype.hasOwnProperty.call(response, 'content')) {
       content = response.content;
+    }
+
+    // A redirect is never followed, whatever credential the request
+    // carries. Its error names the endpoint and the status code, with the
+    // Resource Key in the route left out as the License Key is. Its headers
+    // leave out the Location, as the request never goes there:
+    // https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-request-engine.md#http-requests
+    if (response !== null && typeof response === 'object' &&
+      [301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const headers = Object.assign({}, response.headers);
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'location') {
+          delete headers[name];
+        }
+      }
+      return [new CloudRequestError(
+        this.hideSecrets(`Cloud service at '${url}' returned status code ` +
+          `'${response.statusCode}', a redirect, which is not followed.`,
+        [this.resourceKey]),
+        headers,
+        response.statusCode)];
     }
 
     // The cloud's errors can name the license key it was sent, so the key
@@ -821,6 +870,15 @@ class CloudRequestEngine extends Engine {
     }
     const redeems = sealed !== undefined && transaction !== undefined &&
       this.licenseKey !== '';
+    // Where the call can't redeem the sealed result, the reason is known
+    // now, and it stands whatever the call gives.
+    let notRedeemed;
+    if (sealed !== undefined && redeems === false) {
+      notRedeemed = this.licenseKey === ''
+        ? humanConfidence.notRedeemedReasons.noLicenseKey
+        : humanConfidence.notRedeemedReasons.noTransaction;
+      humanConfidence.noteNotRedeemed(flowData, notRedeemed);
+    }
     // On a request that carries a sealed result, no message holds it or the
     // transaction, as no message ever holds the License Key.
     const withheld = sealed === undefined ? [] : [sealed, transaction];
@@ -854,11 +912,13 @@ class CloudRequestEngine extends Engine {
         // leaves out every other value under these names.
         content.humanconfidence = sealed;
         content.transaction = transaction;
-        // The added name is not in the configured list, so the report of
+        // The added names are not in the configured list, so the report of
         // the properties the answer left out does not change.
-        const wanted = humanConfidence.requestedProperty.toLowerCase();
-        if (values.every((name) => name.toLowerCase() !== wanted)) {
-          values.push(humanConfidence.requestedProperty);
+        for (const added of humanConfidence.requestedProperties) {
+          const wanted = added.toLowerCase();
+          if (values.every((name) => name.toLowerCase() !== wanted)) {
+            values.push(added);
+          }
         }
       }
       if (values.length > 0) {
@@ -879,6 +939,9 @@ class CloudRequestEngine extends Engine {
           engine.logWarnings(answer, [logTo.pipeline], withheld);
           const failures = clean(engine.answerErrors(body, url));
           if (failures.length > 0) {
+            if (redeems && humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
+            }
             self.errors = failures;
             reject(failures);
             return;
@@ -886,21 +949,34 @@ class CloudRequestEngine extends Engine {
 
           engine.reportPropertiesNotCovered(logTo, body);
 
-          if (sealed !== undefined && answer !== undefined) {
-            // JSON that is not an object, such as null or a list, answers
-            // nothing, so the Values are set in an empty answer.
+          if (sealed !== undefined) {
+            // An answer that is not a JSON object, such as text, null or a
+            // list, answers nothing, so the Values are set in an empty one.
             const answered = answer !== null && typeof answer === 'object' &&
               Array.isArray(answer) === false
               ? answer
               : {};
-            humanConfidence.setValues(answered, redeems);
+            humanConfidence.setValues(answered, notRedeemed);
             body = JSON.stringify(answered);
           }
 
           resolve(body);
         }).catch(function (response) {
-          self.errors = clean(engine.getErrorsFromResponse(response, url));
-          reject(self.errors);
+          const failures = clean(engine.getErrorsFromResponse(response, url));
+          if (redeems && response !== null && typeof response === 'object' &&
+            typeof response.content === 'string') {
+            let answer;
+            try {
+              answer = JSON.parse(response.content);
+            } catch (e) {
+              answer = undefined;
+            }
+            if (humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
+            }
+          }
+          self.errors = failures;
+          reject(failures);
         });
     });
   }

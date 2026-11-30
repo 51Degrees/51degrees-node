@@ -52,9 +52,49 @@ const PROPERTIES = {
   }
 };
 
-// A response that redeemed a sealed result to High.
+// A response that redeemed a sealed result to High, with the browser tests.
 const REDEEMED = {
   derived: { humanconfidence: 'High', humanconfidencesource: 'Active' }
+};
+
+// A response that redeemed a sealed result to Low, from the request alone.
+const REDEEMED_PASSIVE = {
+  derived: { humanconfidence: 'Low', humanconfidencesource: 'Passive' }
+};
+
+// The remote server's answer where a sealed result was not redeemed, as
+// recorded from it. The package passes the null reason on unchanged.
+const EXPIRED_REASON = 'No value: the sealed result expired. Redeem it ' +
+  'within 10 seconds of it being made.';
+const NOT_REDEEMED = {
+  derived: {
+    humanconfidence: 'Medium',
+    humanconfidencesource: null,
+    humanconfidencesourcenullreason: EXPIRED_REASON
+  }
+};
+
+// The package's own messages for a sealed result that was not redeemed,
+// written out so a change to any of them fails here.
+const REASONS = {
+  nothingRedeems: 'No value: nothing in the Pipeline redeems the sealed ' +
+    'result. Add a Cloud Request Engine with a License Key valid for Human ' +
+    'Confidence, as the package documentation shows.',
+  noLicenseKey: 'No value: the Cloud Request Engine has no License Key. ' +
+    'Give it a License Key valid for Human Confidence.',
+  noTransaction: 'No value: no transaction is kept for this page. Send the ' +
+    'sealed result once, with its page id, to the server that served the ' +
+    'page.',
+  requestFailed: 'No value: the request to the remote server failed or ' +
+    'timed out. Check the connection to the remote server and try again.',
+  notCovered: 'No value: the License Key does not cover HumanConfidence. ' +
+    'Use a License Key valid for Human Confidence.',
+  noValue: 'No value: the remote server returned no HumanConfidence. Check ' +
+    'that the cloud endpoint supports Human Confidence.',
+  valueNotKnown: 'No value: the remote server returned a HumanConfidence ' +
+    'this package does not know. Update the package.',
+  noSource: 'No value: the remote server returned a HumanConfidenceSource ' +
+    'this package does not know. Update the package.'
 };
 
 /**
@@ -219,33 +259,60 @@ function read (flowData) {
   };
 }
 
-const MEDIUM_ACTIVE = { HumanConfidence: 'Medium', HumanConfidenceSource: 'Active' };
+/**
+ * The two Properties as a read gives them for a sealed result that was not
+ * redeemed.
+ *
+ * @param {string} reason the message HumanConfidenceSource gives
+ * @returns {object} the Properties
+ */
+const notRedeemed = (reason) => ({
+  HumanConfidence: 'Medium',
+  HumanConfidenceSource: { none: reason }
+});
 
 describe('a sealed Human Confidence result', () => {
-  test('that redeems gives the Value in the response, with the source ' +
-    'Active', async () => {
-    const { engine, pipeline, cloud } = build();
-    const { evidence, transaction } = sealedRequest(engine);
-    const { flowData, rejection } = await run(pipeline, evidence);
+  test.each([
+    ['High and Active', REDEEMED],
+    ['Low and Passive', REDEEMED_PASSIVE]
+  ])('that redeems gives the Value and source in the response, %s',
+    async (name, answer) => {
+      const { engine, pipeline, cloud } = build({
+        cloud: new Cloud({ answer })
+      });
+      const { evidence, transaction } = sealedRequest(engine);
+      const { flowData, rejection } = await run(pipeline, evidence);
 
-    expect(rejection).toBeUndefined();
-    expect(read(flowData)).toEqual(
-      { HumanConfidence: 'High', HumanConfidenceSource: 'Active' });
-    // Redeemed through the JSON call, and through nothing else.
-    expect(cloud.posts).toHaveLength(1);
-    expect(cloud.posts[0].url).toBe(
-      'https://cloud.51degrees.com/api/v4/' + RESOURCE + '.json');
-    expect(cloud.gets.some((url) => /redeem/i.test(url))).toBe(false);
-    expect(cloud.posts[0].content).toMatchObject({
-      humanconfidence: SEALED,
-      transaction,
-      license: LICENSE,
-      values: 'derived.HumanConfidence'
+      expect(rejection).toBeUndefined();
+      expect(read(flowData)).toEqual({
+        HumanConfidence: answer.derived.humanconfidence,
+        HumanConfidenceSource: answer.derived.humanconfidencesource
+      });
+      // Redeemed through the JSON call, and through nothing else.
+      expect(cloud.posts).toHaveLength(1);
+      expect(cloud.posts[0].url).toBe(
+        'https://cloud.51degrees.com/api/v4/' + RESOURCE + '.json');
+      expect(cloud.gets.some((url) => /redeem/i.test(url))).toBe(false);
+      expect(cloud.posts[0].content).toMatchObject({
+        humanconfidence: SEALED,
+        transaction,
+        license: LICENSE,
+        values: 'derived.HumanConfidence,derived.HumanConfidenceSource'
+      });
     });
+
+  test('adds only the name the configured list lacks', async () => {
+    const { engine, pipeline, cloud } = build({
+      requestedProperties: ['Derived.HumanConfidenceSource']
+    });
+    await run(pipeline, sealedRequest(engine).evidence);
+
+    expect(cloud.posts[0].content.values).toBe(
+      'Derived.HumanConfidenceSource,derived.HumanConfidence');
   });
 
-  test('names derived.HumanConfidence beside the configured list, and ' +
-    'reports only the configured names the answer left out', async () => {
+  test('names both Properties beside the configured list, and reports ' +
+    'only the configured names the answer left out', async () => {
     // An answer that holds neither name, so a report made for the list the
     // call sent would name both.
     const cloud = new Cloud({ answer: { derived: {} } });
@@ -256,10 +323,10 @@ describe('a sealed Human Confidence result', () => {
     await run(pipeline, { 'header.user-agent': 'Mozilla/5.0 (test)' });
 
     expect(cloud.posts.map((post) => post.content.values)).toEqual([
-      'device.ismobile,derived.HumanConfidence',
+      'device.ismobile,derived.HumanConfidence,derived.HumanConfidenceSource',
       'device.ismobile'
     ]);
-    expect(read(flowData)).toEqual(MEDIUM_ACTIVE);
+    expect(read(flowData)).toEqual(notRedeemed(REASONS.noValue));
     const reports = logs.filter((log) => /did not return/.test(String(log)));
     expect(reports).toHaveLength(1);
     expect(reports[0]).toContain('device.ismobile');
@@ -528,17 +595,24 @@ describe('a blank query.humanconfidence', () => {
 });
 
 // Each case in "Where the sealed result is not redeemed" gives Medium and
-// Active, and the read adds no error of its own.
+// no source, with the message for that case, and the read adds no error of
+// its own.
 describe('a sealed Human Confidence result not redeemed', () => {
   /**
-   * Checks the two Properties are Medium and Active, and that no error is
-   * the derived engine's.
+   * Checks the two Properties are Medium and no source with the message,
+   * that reading them does not throw, that no error is the derived
+   * engine's, and that no status Property is added.
    *
    * @param {object} flowData the processed Flow Data
+   * @param {string} reason the message HumanConfidenceSource gives
    */
-  const expectMediumActive = (flowData) => {
-    expect(read(flowData)).toEqual(MEDIUM_ACTIVE);
+  const expectNotRedeemed = (flowData, reason) => {
+    expect(() => flowData.derived.humanconfidence).not.toThrow();
+    expect(() => flowData.derived.humanconfidencesource).not.toThrow();
+    expect(read(flowData)).toEqual(notRedeemed(reason));
     expect(Object.keys(flowData.errors || {})).not.toContain('derived');
+    expect(Object.keys(flowData.derived.contents)
+      .filter((key) => /status|redeem/i.test(key))).toEqual([]);
   };
 
   test('where the engine has no License Key, and the sealed result is not ' +
@@ -546,7 +620,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
     const { engine, pipeline, cloud } = build({ licenseKey: '' });
     const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
 
-    expectMediumActive(flowData);
+    expectNotRedeemed(flowData, REASONS.noLicenseKey);
     expect(cloud.posts).toHaveLength(1);
     expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
     expect(cloud.posts[0].content.transaction).toBeUndefined();
@@ -558,7 +632,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
     delete evidence['query.humanconfidencepage'];
     const { flowData } = await run(pipeline, evidence);
 
-    expectMediumActive(flowData);
+    expectNotRedeemed(flowData, REASONS.noTransaction);
     expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
   });
 
@@ -570,7 +644,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
       });
       const { flowData } = await run(pipeline, evidence);
 
-      expectMediumActive(flowData);
+      expectNotRedeemed(flowData, REASONS.noTransaction);
       expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
     });
 
@@ -581,7 +655,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
     const second = await run(pipeline, evidence);
 
     expect(read(first.flowData).HumanConfidence).toBe('High');
-    expectMediumActive(second.flowData);
+    expectNotRedeemed(second.flowData, REASONS.noTransaction);
     expect(cloud.posts[1].content.humanconfidence).toBeUndefined();
     expect(cloud.posts[1].content.transaction).toBeUndefined();
   });
@@ -597,7 +671,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
         clock.mockReturnValue(start + 10 * 60 * 1000 + 1);
         const { flowData } = await run(pipeline, evidence);
 
-        expectMediumActive(flowData);
+        expectNotRedeemed(flowData, REASONS.noTransaction);
         expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
         expect(cloud.posts[0].content.transaction).toBeUndefined();
       } finally {
@@ -617,7 +691,7 @@ describe('a sealed Human Confidence result not redeemed', () => {
       });
 
       expect(rejection).toBeUndefined();
-      expectMediumActive(flowData);
+      expectNotRedeemed(flowData, REASONS.nothingRedeems);
       expect(flowData.errors || {}).toEqual({});
       expect(flowData.tryGet('cloud')).toBeUndefined();
       expect(requests()).toBe(0);
@@ -626,52 +700,132 @@ describe('a sealed Human Confidence result not redeemed', () => {
     }
   });
 
-  test('where the engine made no request, as discovery failed', async () => {
+  // The engine has no recovery period, so no case gives a message about
+  // one. A Flow Data for which nothing noted a reason is one nothing in the
+  // Pipeline redeemed.
+  test('where nothing noted a reason, as nothing in the Pipeline redeems',
+    () => {
+      expect(humanConfidence.notRedeemedReason({}))
+        .toBe(REASONS.nothingRedeems);
+      expect(Object.values(humanConfidence.notRedeemedReasons)
+        .filter((reason) => /recovery/i.test(reason))).toEqual([]);
+    });
+
+  test('where discovery failed before the call, as a failed request',
+    async () => {
+      const cloud = new Cloud({ getFailure: new Error('unreachable') });
+      const { engine, pipeline } = build({ cloud });
+      const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+      expectNotRedeemed(flowData, REASONS.requestFailed);
+      expect(cloud.posts).toHaveLength(0);
+    });
+
+  test('where discovery failed and the engine has no License Key',
+    async () => {
+      const cloud = new Cloud({ getFailure: new Error('unreachable') });
+      const { engine, pipeline } = build({ cloud, licenseKey: '' });
+      const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+      expectNotRedeemed(flowData, REASONS.noLicenseKey);
+      expect(cloud.posts).toHaveLength(0);
+    });
+
+  test('where discovery failed and the request names no page', async () => {
     const cloud = new Cloud({ getFailure: new Error('unreachable') });
     const { engine, pipeline } = build({ cloud });
-    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+    const { evidence } = sealedRequest(engine);
+    delete evidence['query.humanconfidencepage'];
+    const { flowData } = await run(pipeline, evidence);
 
-    expectMediumActive(flowData);
+    expectNotRedeemed(flowData, REASONS.noTransaction);
     expect(cloud.posts).toHaveLength(0);
   });
 
   test.each([
     ['the request failed', { statusCode: 500, headers: {}, content: 'Server error' }],
-    ['the request did not complete in time', new Error('ETIMEDOUT')]
+    ['the request did not complete in time', new Error('ETIMEDOUT')],
+    ['the errors list names another Property', {
+      statusCode: 400,
+      headers: {},
+      content: JSON.stringify({ errors: ['The resource key is not valid.'] })
+    }]
   ])('where %s, which is recorded once as the engine\'s error',
     async (name, failure) => {
       const cloud = new Cloud({ postFailure: failure });
       const { engine, pipeline } = build({ cloud });
       const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
 
-      expectMediumActive(flowData);
+      expectNotRedeemed(flowData, REASONS.requestFailed);
       expect(Object.keys(flowData.errors)).toEqual(['cloud']);
       expect(flowData.errors.cloud).toHaveLength(1);
     });
 
-  test('where the errors list says HumanConfidence is not covered',
+  test.each([
+    ['answer', (errors) => ({ answer: { errors } })],
+    ['failure', (errors) => ({
+      postFailure: {
+        statusCode: 400, headers: {}, content: JSON.stringify({ errors })
+      }
+    })]
+  ])('where the errors list of the %s says HumanConfidence is not covered',
+    async (name, cloudOf) => {
+      const cloud = new Cloud(cloudOf(['The license key does not cover the ' +
+        'property derived.HumanConfidence.']));
+      const { engine, pipeline } = build({ cloud });
+      const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+      expectNotRedeemed(flowData, REASONS.notCovered);
+    });
+
+  test('where the response holds humanconfidencesource as null, the ' +
+    'remote server\'s null reason unchanged', async () => {
+    const cloud = new Cloud({ answer: NOT_REDEEMED });
+    const { engine, pipeline } = build({ cloud });
+    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+    expectNotRedeemed(flowData, EXPIRED_REASON);
+  });
+
+  test('where the response gives High beside a null source, as Medium',
     async () => {
       const cloud = new Cloud({
         answer: {
-          errors: ['The license key does not cover the property ' +
-            'derived.HumanConfidence.']
+          derived: Object.assign({}, NOT_REDEEMED.derived,
+            { humanconfidence: 'High' })
         }
       });
       const { engine, pipeline } = build({ cloud });
       const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
 
-      expectMediumActive(flowData);
+      expectNotRedeemed(flowData, EXPIRED_REASON);
     });
+
+  test.each([
+    ['humanconfidencesource is another word', {
+      derived: { humanconfidence: 'High', humanconfidencesource: 'passive' }
+    }],
+    ['humanconfidencesource is not a string', {
+      derived: { humanconfidence: 'High', humanconfidencesource: 1 }
+    }],
+    ['humanconfidencesource is absent', {
+      derived: { humanconfidence: 'High' }
+    }],
+    ['humanconfidencesource is null with no null reason', {
+      derived: { humanconfidence: 'High', humanconfidencesource: null }
+    }]
+  ])('where %s', async (name, answer) => {
+    const cloud = new Cloud({ answer });
+    const { engine, pipeline } = build({ cloud });
+    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+    expectNotRedeemed(flowData, REASONS.noSource);
+  });
 
   test.each([
     ['the derived member is absent', { device: { ismobile: false } }],
     ['the derived member is null', { derived: null, derivednullreason: 'No.' }],
     ['the derived member holds no humanconfidence', { derived: { other: 1 } }],
-    ['humanconfidence is null', {
-      derived: { humanconfidence: null, humanconfidencenullreason: 'No.' }
-    }],
-    ['humanconfidence is Unknown', { derived: { humanconfidence: 'Unknown' } }],
-    ['humanconfidence is another word', { derived: { humanconfidence: 'high' } }],
     ['the response is not JSON', 'not json'],
     ['the response is JSON null', 'null'],
     ['the response is a JSON list', '[{"derived":{"humanconfidence":"High"}}]'],
@@ -682,7 +836,24 @@ describe('a sealed Human Confidence result not redeemed', () => {
     const { engine, pipeline } = build({ cloud });
     const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
 
-    expectMediumActive(flowData);
+    expectNotRedeemed(flowData, REASONS.noValue);
+  });
+
+  test.each([
+    ['humanconfidence is null', {
+      derived: { humanconfidence: null, humanconfidencenullreason: 'No.' }
+    }],
+    ['humanconfidence is null with no null reason', {
+      derived: { humanconfidence: null, humanconfidencesource: 'Passive' }
+    }],
+    ['humanconfidence is Unknown', { derived: { humanconfidence: 'Unknown' } }],
+    ['humanconfidence is another word', { derived: { humanconfidence: 'high' } }]
+  ])('where %s', async (name, answer) => {
+    const cloud = new Cloud({ answer });
+    const { engine, pipeline } = build({ cloud });
+    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+    expectNotRedeemed(flowData, REASONS.valueNotKnown);
   });
 });
 
@@ -744,7 +915,9 @@ describe('the sealed result, the transaction and the License Key', () => {
       : echo;
     const { flowData, rejection } = await run(pipeline, evidence);
 
-    expect(read(flowData)).toEqual(MEDIUM_ACTIVE);
+    const { HumanConfidence, HumanConfidenceSource } = read(flowData);
+    expect(HumanConfidence).toBe('Medium');
+    expect(Object.values(REASONS)).toContain(HumanConfidenceSource.none);
     expect(flowData.errors.cloud).toHaveLength(1);
     expectNone(shown(logs), transaction);
     expectNone(shown(flowData.errors), transaction);
@@ -985,8 +1158,8 @@ describe('HumanConfidence the cloud engine copies from a response', () => {
     ['Unknown', 'Unknown'],
     ['empty', ''],
     ['not a string', 5]
-  ])('on a request that carries a sealed result, gives Medium and Active ' +
-    'where the response the engine reads holds %s', async (name, value) => {
+  ])('on a request that carries a sealed result, gives Medium and no ' +
+    'source where the response the engine reads holds %s', async (name, value) => {
     const { engine, pipeline } = build();
     // The response as the cloud engine reads it, whatever the Cloud Request
     // Engine did with it.
@@ -998,7 +1171,34 @@ describe('HumanConfidence the cloud engine copies from a response', () => {
       sealedRequest(engine).evidence);
 
     expect(rejection).toBeUndefined();
-    expect(read(flowData)).toEqual(MEDIUM_ACTIVE);
+    expect(read(flowData)).toEqual(notRedeemed(REASONS.valueNotKnown));
+  });
+
+  test('on a request that carries a sealed result, gives Medium and no ' +
+    'source where the response the engine reads holds no humanconfidence',
+  async () => {
+    const { engine, pipeline } = build();
+    jest.spyOn(engine, 'getData').mockImplementation(() => Promise.resolve(
+      JSON.stringify({ derived: { humanconfidencesource: 'Passive' } })));
+    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+    expect(read(flowData)).toEqual(notRedeemed(REASONS.noValue));
+  });
+
+  test.each([
+    ['another word', 'active'],
+    ['empty', ''],
+    ['not a string', 5]
+  ])('on a request that carries a sealed result, gives Medium and no ' +
+    'source where the source the engine reads is %s', async (name, value) => {
+    const { engine, pipeline } = build();
+    jest.spyOn(engine, 'getData').mockImplementation(() => Promise.resolve(
+      JSON.stringify({
+        derived: { humanconfidence: 'High', humanconfidencesource: value }
+      })));
+    const { flowData } = await run(pipeline, sealedRequest(engine).evidence);
+
+    expect(read(flowData)).toEqual(notRedeemed(REASONS.noSource));
   });
 
   test.each([

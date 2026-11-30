@@ -63,13 +63,16 @@ function flatten (slots) {
  * The cloud engine for the derived product, which gives HumanConfidence and
  * HumanConfidenceSource. On a request that carries a sealed Human
  * Confidence result, the Cloud Request Engine redeems it, and this engine
- * gives the Value it redeemed to, or Medium where it was not redeemed, with
- * HumanConfidenceSource Active.
+ * gives the Value and source the response gives. Where it was not redeemed,
+ * HumanConfidence is Medium and HumanConfidenceSource has no value, with a
+ * message that says why.
  *
  * Unlike the other cloud engines, it can be added to a Pipeline with no
  * Cloud Request Engine. Nothing is redeemed there, so it gives only the two
- * Properties: Medium and Active on a request that carries a sealed result,
- * and no value, with the reason, on any other request.
+ * Properties: on a request that carries a sealed result, Medium and no
+ * source, with a message saying nothing in the Pipeline redeems it, and on
+ * any other request, no value for either, with a message saying the
+ * Pipeline has no Cloud Request Engine.
  */
 class DerivedCloudEngine extends CloudEngine {
   constructor () {
@@ -144,13 +147,14 @@ class DerivedCloudEngine extends CloudEngine {
     const contents = {};
     for (const [key, property] of
       Object.entries(propertiesWithoutRequestEngine)) {
-      contents[key] = sealed
-        ? new AspectPropertyValue(null, key === humanConfidence.valueProperty
-          ? humanConfidence.notRedeemedValue
-          : humanConfidence.activeSource)
-        : new AspectPropertyValue(util.format(
-          errorMessages.missingPropertyNoCloudRequestEngine,
-          property.name, this.dataKey));
+      contents[key] = new AspectPropertyValue(util.format(
+        errorMessages.missingPropertyNoCloudRequestEngine,
+        property.name, this.dataKey));
+    }
+    if (sealed) {
+      Object.assign(contents, humanConfidence.notRedeemedContents(
+        AspectPropertyValue,
+        humanConfidence.notRedeemedReasons.nothingRedeems));
     }
     flowData.setElementData(new AspectDataDictionary({
       flowElement: this, contents

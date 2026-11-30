@@ -126,7 +126,12 @@ class CloudEngine extends Engine {
    */
   readResponse (flowData) {
     const cloud = flowData.get('cloud');
-    return cloud.getAsync('cloud').catch(function () {
+    const engine = this;
+    return cloud.getAsync('cloud').catch(function (failure) {
+      if (engine.dataKey === humanConfidence.derivedKey) {
+        humanConfidence.noteNotRedeemed(flowData,
+          humanConfidence.failureReason(failure));
+      }
       cloud.recordLazyFailures(flowData);
       return undefined;
     });
@@ -203,9 +208,10 @@ class CloudEngine extends Engine {
   /**
    * Processes, and for the derived element on a request that carries a
    * sealed Human Confidence result, gives HumanConfidence Medium and
-   * HumanConfidenceSource Active wherever the response gives no Value. A
-   * failed request is then recorded once, as the Cloud Request Engine's
-   * error, and this engine adds no error of its own.
+   * HumanConfidenceSource no value, with a message that says why, wherever
+   * there is no response to read. A failed request is then recorded once,
+   * as the Cloud Request Engine's error, and this engine adds no error of
+   * its own.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise<true|void>} Completion promise, as for any engine
@@ -219,17 +225,15 @@ class CloudEngine extends Engine {
     // request alone.
     return Promise.resolve()
       .then(() => this.processInternal(flowData))
-      .catch(() => undefined)
+      .catch(() => humanConfidence.noteNotRedeemed(flowData,
+        humanConfidence.notRedeemedReasons.requestFailed))
       .then(() => {
         if (hasData(flowData, this.dataKey) === false) {
           flowData.setElementData(new AspectDataDictionary({
             flowElement: this,
-            contents: {
-              [humanConfidence.valueProperty]: new AspectPropertyValue(
-                null, humanConfidence.notRedeemedValue),
-              [humanConfidence.sourceProperty]: new AspectPropertyValue(
-                null, humanConfidence.activeSource)
-            }
+            contents: humanConfidence.notRedeemedContents(
+              AspectPropertyValue,
+              humanConfidence.notRedeemedReason(flowData))
           }));
         }
       });

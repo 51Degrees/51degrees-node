@@ -42,19 +42,59 @@ const derivedKey = 'derived';
 const valueProperty = 'humanconfidence';
 const sourceProperty = 'humanconfidencesource';
 
-// The Property the call names so the response holds the Value.
-const requestedProperty = 'derived.HumanConfidence';
+// The Properties the call names so the response holds the Value and its
+// source.
+const requestedProperties = [
+  'derived.HumanConfidence', 'derived.HumanConfidenceSource'
+];
 
 // The Values a sealed result redeems to.
 const values = ['High', 'Medium', 'Low'];
+
+// The sources a redeemed sealed result carries. The package reads them from
+// the response and never sets either itself.
+const sources = ['Passive', 'Active'];
 
 // The Values HumanConfidence has on a request with no sealed result, as the
 // Property's metadata gives them.
 const passiveValues = values.concat(['Unknown']);
 
-// The Value and source for a sealed result that was not redeemed.
+// The Value for a sealed result that was not redeemed.
 const notRedeemedValue = 'Medium';
-const activeSource = 'Active';
+
+// Why a sealed result was not redeemed, as HumanConfidenceSource's message
+// gives it. Where the response holds humanconfidencesource as null, its null
+// reason is given instead. Where more than one case is true, the message is
+// for the first of them in this list. The engine has no recovery period, so
+// it never gives the message for one. See
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#where-the-sealed-result-is-not-redeemed
+const notRedeemedReasons = Object.freeze({
+  nothingRedeems: 'No value: nothing in the Pipeline redeems the sealed ' +
+    'result. Add a Cloud Request Engine with a License Key valid for Human ' +
+    'Confidence, as the package documentation shows.',
+  noLicenseKey: 'No value: the Cloud Request Engine has no License Key. ' +
+    'Give it a License Key valid for Human Confidence.',
+  noTransaction: 'No value: no transaction is kept for this page. Send the ' +
+    'sealed result once, with its page id, to the server that served the ' +
+    'page.',
+  requestFailed: 'No value: the request to the remote server failed or ' +
+    'timed out. Check the connection to the remote server and try again.',
+  notCovered: 'No value: the License Key does not cover HumanConfidence. ' +
+    'Use a License Key valid for Human Confidence.',
+  noValue: 'No value: the remote server returned no HumanConfidence. Check ' +
+    'that the cloud endpoint supports Human Confidence.',
+  valueNotKnown: 'No value: the remote server returned a HumanConfidence ' +
+    'this package does not know. Update the package.',
+  noSource: 'No value: the remote server returned a HumanConfidenceSource ' +
+    'this package does not know. Update the package.'
+});
+
+// For a Flow Data whose sealed result the Cloud Request Engine or a reader
+// found would not be redeemed, the reason. The first reason given is kept.
+const reasons = new WeakMap();
+
+// The errors of a call whose answer's errors list named HumanConfidence.
+const notCoveredFailures = new WeakSet();
 
 // What a sealed result, a transaction or a License Key is replaced with in
 // a log entry or an error message. No part of any of them is kept.
@@ -223,52 +263,147 @@ function hide (text, withheld) {
 }
 
 /**
- * The Value in a response to a call that carried a sealed result, being the
- * derived member's humanconfidence where it is High, Medium or Low, and
- * Medium otherwise.
+ * Notes why a Flow Data's sealed result was not redeemed, unless a reason
+ * was noted already.
  *
- * @param {*} answer the response, parsed from JSON
- * @returns {string} the Value
+ * @param {object} flowData the Flow Data
+ * @param {string} reason one of notRedeemedReasons
  */
-function valueIn (answer) {
-  const derived = answer !== null && typeof answer === 'object'
-    ? answer[derivedKey]
-    : undefined;
-  const value = derived !== null && typeof derived === 'object'
-    ? derived[valueProperty]
-    : undefined;
-  return values.includes(value) ? value : notRedeemedValue;
+function noteNotRedeemed (flowData, reason) {
+  if (reasons.has(flowData) === false) {
+    reasons.set(flowData, reason);
+  }
 }
 
 /**
- * Sets the two Properties in a response to a call that carried a sealed
- * result. HumanConfidence is the Value where the sealed result was
- * redeemed, and Medium otherwise. HumanConfidenceSource is Active.
+ * Why a Flow Data's sealed result was not redeemed, being the reason noted,
+ * or that nothing in the Pipeline redeems it where none was noted.
+ *
+ * @param {object} flowData the Flow Data
+ * @returns {string} the reason
+ */
+function notRedeemedReason (flowData) {
+  return reasons.get(flowData) || notRedeemedReasons.nothingRedeems;
+}
+
+/**
+ * Whether an answer's errors list names HumanConfidence, as it does where
+ * the credential does not cover it.
+ *
+ * @param {*} answer the answer, parsed from JSON
+ * @returns {boolean} true where an entry names HumanConfidence
+ */
+function errorsNameValue (answer) {
+  return answer !== null && typeof answer === 'object' &&
+    Array.isArray(answer.errors) &&
+    answer.errors.some((entry) => /humanconfidence/i.test(String(entry)));
+}
+
+/**
+ * Marks the errors of a failed call as saying the credential does not
+ * cover HumanConfidence.
+ *
+ * @param {Array} failures the errors the call rejects with
+ */
+function markNotCovered (failures) {
+  notCoveredFailures.add(failures);
+}
+
+/**
+ * Why a sealed result was not redeemed, for the failure a call rejected
+ * with.
+ *
+ * @param {*} failure what the call rejected with
+ * @returns {string} the reason
+ */
+function failureReason (failure) {
+  return notCoveredFailures.has(failure)
+    ? notRedeemedReasons.notCovered
+    : notRedeemedReasons.requestFailed;
+}
+
+/**
+ * Why the response to a call that carried a sealed result did not redeem
+ * it, or undefined where it did.
+ *
+ * @param {object} derived the response's derived member, or an empty object
+ * @returns {string|undefined} the reason, or undefined where redeemed
+ */
+function reasonIn (derived) {
+  if (derived[valueProperty] === undefined) {
+    return notRedeemedReasons.noValue;
+  }
+  if (values.includes(derived[valueProperty]) === false) {
+    return notRedeemedReasons.valueNotKnown;
+  }
+  const source = derived[sourceProperty];
+  if (sources.includes(source)) {
+    return undefined;
+  }
+  const nullReason = derived[sourceProperty + 'nullreason'];
+  if ((source === null || source === undefined) &&
+    typeof nullReason === 'string' && nullReason !== '') {
+    return nullReason;
+  }
+  return notRedeemedReasons.noSource;
+}
+
+/**
+ * Sets the two Properties in a response to a call made for a request that
+ * carries a sealed result. Where the sealed result was redeemed, both are
+ * as the response gives them. Otherwise HumanConfidence is Medium and
+ * HumanConfidenceSource is null, with a null reason that says why.
  *
  * @param {object} answer the response, parsed from JSON, which is changed
- * @param {boolean} redeemed whether the call carried the sealed result
- * with its transaction and License Key
+ * @param {string} [reason] why the sealed result was not redeemed, where
+ * the call could not redeem it
+ * @returns {string|undefined} the reason it was not redeemed, or undefined
+ * where it was
  */
-function setValues (answer, redeemed) {
+function setValues (answer, reason) {
   const existing = answer[derivedKey];
-  const derived = existing !== null && typeof existing === 'object'
+  const derived = existing !== null && typeof existing === 'object' &&
+    Array.isArray(existing) === false
     ? existing
     : {};
-  derived[valueProperty] = redeemed ? valueIn(answer) : notRedeemedValue;
-  derived[sourceProperty] = activeSource;
+  const why = reason !== undefined ? reason : reasonIn(derived);
   delete derived[valueProperty + 'nullreason'];
-  delete derived[sourceProperty + 'nullreason'];
+  if (why === undefined) {
+    delete derived[sourceProperty + 'nullreason'];
+  } else {
+    derived[valueProperty] = notRedeemedValue;
+    derived[sourceProperty] = null;
+    derived[sourceProperty + 'nullreason'] = why;
+  }
   answer[derivedKey] = derived;
+  return why;
+}
+
+/**
+ * The two Properties for a request that carries a sealed result that was
+ * not redeemed.
+ *
+ * @param {Function} AspectPropertyValue the class of the values
+ * @param {string} reason why it was not redeemed
+ * @returns {object} the AspectPropertyValues by key
+ */
+function notRedeemedContents (AspectPropertyValue, reason) {
+  return {
+    [valueProperty]: new AspectPropertyValue(null, notRedeemedValue),
+    [sourceProperty]: new AspectPropertyValue(reason)
+  };
 }
 
 /**
  * Keeps the HumanConfidence a cloud engine copies from a response to the
- * Property's Values. On a request that carries a sealed result, anything
- * other than exactly High, Medium or Low gives Medium, with
- * HumanConfidenceSource Active. On any other request, a value that is not
- * one of the Property's Values gives no value and the reason a read gives
- * for a Property the response leaves out, and one with a null reason is
- * left as it is.
+ * Property's Values. On a request that carries a sealed result, a
+ * HumanConfidence other than exactly High, Medium or Low, or a
+ * HumanConfidenceSource other than Passive or Active with no message, gives
+ * Medium and no source, with a message that says why. A source with no
+ * value and a message keeps the message, with HumanConfidence Medium. On any
+ * other request, a value that is not one of the Property's Values gives no
+ * value and the reason a read gives for a Property the response leaves
+ * out, and one with a null reason is left as it is.
  *
  * @param {object} contents the AspectPropertyValues by key, which are
  * changed
@@ -279,12 +414,24 @@ function setValues (answer, redeemed) {
 function keepValues (contents, sealed, AspectPropertyValue, missingReason) {
   const property = contents[valueProperty];
   if (sealed) {
-    if (property === undefined || property.hasValue === false ||
+    const source = contents[sourceProperty];
+    let reason;
+    if (property === undefined) {
+      reason = notRedeemedReasons.noValue;
+    } else if (property.hasValue === false ||
       values.includes(property.value) === false) {
-      contents[valueProperty] = new AspectPropertyValue(
-        null, notRedeemedValue);
-      contents[sourceProperty] = new AspectPropertyValue(null, activeSource);
+      reason = notRedeemedReasons.valueNotKnown;
+    } else if (source !== undefined && source.hasValue &&
+      sources.includes(source.value)) {
+      return;
+    } else if (source !== undefined && source.hasValue === false &&
+      typeof source.noValueMessage === 'string' &&
+      source.noValueMessage !== '') {
+      reason = source.noValueMessage;
+    } else {
+      reason = notRedeemedReasons.noSource;
     }
+    Object.assign(contents, notRedeemedContents(AspectPropertyValue, reason));
     return;
   }
   if (property !== undefined && property.hasValue &&
@@ -300,14 +447,20 @@ module.exports = {
   derivedKey,
   valueProperty,
   sourceProperty,
-  requestedProperty,
+  requestedProperties,
   notRedeemedValue,
-  activeSource,
+  notRedeemedReasons,
   hidden,
   sealedResult,
   pageOf,
   Transactions,
   hide,
+  noteNotRedeemed,
+  notRedeemedReason,
+  errorsNameValue,
+  markNotCovered,
+  failureReason,
   setValues,
+  notRedeemedContents,
   keepValues
 };
