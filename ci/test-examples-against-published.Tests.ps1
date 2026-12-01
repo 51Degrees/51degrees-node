@@ -1,0 +1,139 @@
+#Requires -Modules Pester
+# Tests that ci/test-examples-against-published.ps1 stops when the run would
+# not prove the published packages work. That is a package that is not from
+# the npm registry or not the latest, a data file or release tag that is
+# missing, and a run where no test passed.
+#
+# The script runs from a copy in a temporary folder, with npm and node
+# replaced by functions that give what each test needs.
+
+BeforeAll {
+    $script:Ci = $PSScriptRoot
+    $script:Latest = '4.5.102'
+
+    # A repository holding the script and the files it reads, with one
+    # package that has an example.
+    function New-Work {
+        $work = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid())
+        $repo = "$work/repo"
+        New-Item -ItemType Directory -Path "$repo/ci", "$repo/pipeline/fiftyone.pipeline.core/examples",
+            "$repo/cxx/data/device-detection", "$work/assets", "$work/out" | Out-Null
+        Copy-Item "$script:Ci/test-examples-against-published.ps1" "$repo/ci/"
+        Set-Content "$repo/ci/jestGlobalSetup.js" ''
+        Set-Content "$repo/pipeline/setup.js" ''
+        Set-Content "$repo/pipeline/fiftyone.pipeline.core/examples/example.js" ''
+        ConvertTo-Json -Depth 5 @(@{
+            Name = 'fiftyone.pipeline.core'
+            Path = 'pipeline/fiftyone.pipeline.core'
+            Publish = $true
+        }) | Set-Content "$repo/ci/packages.json"
+        @{
+            dependencies = @{ jest = '^29.7.0' }
+            jest = @{ projects = @(@{
+                displayName = 'pipeline'
+                rootDir = 'pipeline'
+                setupFilesAfterEnv = @('<rootDir>/setup.js')
+            }) }
+        } | ConvertTo-Json -Depth 5 | Set-Content "$repo/package.json"
+        return $work
+    }
+
+    # Puts every free data file in the assets folder.
+    function Add-Assets ([string]$Work) {
+        foreach ($asset in '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml',
+            '51Degrees-LiteIpiV41.ipi', '51Degrees-IPIV4AsnIpiV41.ipi') {
+            Set-Content -LiteralPath "$Work/assets/$asset" $asset
+        }
+    }
+
+    # Runs the script in the work folder, from the checkout unless told
+    # otherwise.
+    function Invoke-Script ([string]$Work, [switch]$FromTags) {
+        & "$Work/repo/ci/test-examples-against-published.ps1" -Assets "$Work/assets" `
+            -Destination "$Work/out/run" -FromCheckout:(-not $FromTags)
+    }
+}
+
+Describe 'ci/test-examples-against-published.ps1' {
+    BeforeEach {
+        $script:Work = New-Work
+        # What npm install writes for the package, and what Jest reports.
+        $global:Package = @{
+            version = $script:Latest
+            resolved = "https://registry.npmjs.org/fiftyone.pipeline.core/-/fiftyone.pipeline.core-$script:Latest.tgz"
+        }
+        $global:Passed = 3
+        $global:Latest = $script:Latest
+
+        function global:npm {
+            if ($args[0] -eq 'view') { return $global:Latest }
+            New-Item -ItemType Directory -Force -Path 'node_modules/fiftyone.pipeline.core' | Out-Null
+            Set-Content 'node_modules/fiftyone.pipeline.core/index.js' ''
+            @{ packages = @{
+                '' = @{ name = 'examples' }
+                'node_modules/fiftyone.pipeline.core' = $global:Package
+            } } | ConvertTo-Json -Depth 5 | Set-Content 'package-lock.json'
+        }
+        function global:node {
+            if ($args[0] -eq '-p') {
+                return (Join-Path $PWD 'node_modules/fiftyone.pipeline.core/package.json')
+            }
+            $out = $args[[array]::IndexOf($args, '--outputFile') + 1]
+            @{
+                numPassedTests = $global:Passed
+                numFailedTests = 0
+                numPendingTests = 0
+                numTodoTests = 0
+                numRuntimeErrorTestSuites = 0
+                success = $true
+                testResults = @()
+            } | ConvertTo-Json | Set-Content $out
+            $global:LASTEXITCODE = 0
+        }
+        # A link needs a privilege Windows gives only some accounts, and the
+        # links are not what these tests are about.
+        $global:NewItem = Get-Command New-Item -CommandType Cmdlet
+        Mock New-Item { & $global:NewItem @PesterBoundParameters }
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {}
+    }
+    AfterEach {
+        Remove-Item -Recurse -Force $script:Work
+        Remove-Item Function:\npm, Function:\node
+        Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem
+    }
+
+    It 'passes when the latest package from npm passes the tests' {
+        Add-Assets $script:Work
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.core/examples/example.js" |
+            Should -BeTrue
+    }
+
+    It 'names the data file that is missing' {
+        { Invoke-Script $script:Work } | Should -Throw '*51Degrees-LiteV4.1.hash*'
+    }
+
+    It 'fails when a package is a link to a folder' {
+        Add-Assets $script:Work
+        $global:Package = @{ version = $script:Latest; link = $true; resolved = '../pipeline/fiftyone.pipeline.core' }
+        { Invoke-Script $script:Work } | Should -Throw '*does not come from the npm registry*'
+    }
+
+    It 'fails when a package is not the latest' {
+        Add-Assets $script:Work
+        $global:Package.version = '4.5.101'
+        { Invoke-Script $script:Work } | Should -Throw '*not the latest*'
+    }
+
+    It 'fails when no test passed' {
+        Add-Assets $script:Work
+        $global:Passed = 0
+        { Invoke-Script $script:Work } | Should -Throw '*No test passed*'
+    }
+
+    It 'fails when the latest release has no tag' {
+        Add-Assets $script:Work
+        git init --quiet "$script:Work/repo"
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*no tag fiftyone.pipeline.core/4.5.102*'
+    }
+}
