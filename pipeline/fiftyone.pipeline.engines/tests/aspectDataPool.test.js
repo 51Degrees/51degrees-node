@@ -55,8 +55,10 @@ test('an aspect dictionary taken from a pool has no values and is open ' +
   };
   const first = await run('first');
   const second = await run('second');
-  expect(second.data).toBe(first.data);
+  // The same instance behind a new reference, and the first throws.
+  expect(second.data).not.toBe(first.data);
   expect(engine.elementDataPool.created).toBe(1);
+  expect(() => first.data.get('first')).toThrow(/has been disposed/);
   expect(first.keys).toEqual(['first']);
   expect(second.keys).toEqual(['second']);
 });

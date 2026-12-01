@@ -215,11 +215,11 @@ class FlowData {
    * Disposes the flow data once the caller has finished with it, giving its
    * element data back to the pools it came from. Element data a cache holds
    * stays with the cache. A flow data disposed while it processes gives its
-   * element data back once processing has finished. Keeping a reference to
-   * the flow data or to its element data after this is not supported,
-   * because a pool may give the instance to another request. Nothing checks
-   * for that on a read. A flow data that is never disposed is collected as
-   * garbage, and its element data goes back to no pool.
+   * element data back once processing has finished. After that the flow
+   * data holds no element data, and a reference to element data from a
+   * pool, kept from before, throws when read. A flow data that is never
+   * disposed is collected as garbage, and its element data goes back to no
+   * pool.
    */
   dispose () {
     this.disposed = true;

@@ -20,18 +20,17 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-/**
- * @typedef {import('./elementData')} ElementData
- */
+const ElementData = require('./elementData');
 
 /**
  * A bounded pool of Element Data, so a Flow Element reuses instances rather
  * than making one for every request. An instance goes back to its pool when
  * the Flow Data that holds it is disposed and its processing has finished,
  * unless a cache holds it, as the cache shares it with other requests.
- * Keeping a reference to Element Data after its Flow Data is disposed is not
- * supported, because the pool may give the instance to another request.
- * Nothing checks for that when the Element Data is read.
+ * The pool keeps the Element Data itself, and hands each request a new
+ * reference to it. Giving an instance back ends the lease of every
+ * reference made before, so a reference kept after its Flow Data is
+ * disposed throws when read, and never reads another request's values.
  */
 class ElementDataPool {
   /**
@@ -62,8 +61,10 @@ class ElementDataPool {
   }
 
   /**
-   * An instance from the pool with no values and open for writing, or a
-   * new one from create when the pool is empty.
+   * A reference to an instance from the pool with no values and open for
+   * writing, or a new one from create when the pool is empty. A reference
+   * to a pooled instance is new, so one kept from an earlier request still
+   * throws.
    *
    * @param {function(): ElementData} create makes a new instance
    * @returns {ElementData} the instance
@@ -75,6 +76,7 @@ class ElementDataPool {
       this.created += 1;
     } else {
       data.reset();
+      data = ElementData.open(data);
     }
     data._pooling.pool = this;
     data._pooling.shared = false;
@@ -82,13 +84,15 @@ class ElementDataPool {
   }
 
   /**
-   * Keeps an instance for a later take, unless the pool is full.
+   * Keeps an instance for a later take, unless the pool is full. Every
+   * reference to it throws from now on.
    *
-   * @param {ElementData} data the instance
+   * @param {ElementData} data a reference to the instance
    */
   give (data) {
+    const instance = ElementData.close(data);
     if (this.free.length < this.maxSize) {
-      this.free.push(data);
+      this.free.push(instance);
     }
   }
 

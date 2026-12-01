@@ -7,9 +7,10 @@ export = ElementDataPool;
  * than making one for every request. An instance goes back to its pool when
  * the Flow Data that holds it is disposed and its processing has finished,
  * unless a cache holds it, as the cache shares it with other requests.
- * Keeping a reference to Element Data after its Flow Data is disposed is not
- * supported, because the pool may give the instance to another request.
- * Nothing checks for that when the Element Data is read.
+ * The pool keeps the Element Data itself, and hands each request a new
+ * reference to it. Giving an instance back ends the lease of every
+ * reference made before, so a reference kept after its Flow Data is
+ * disposed throws when read, and never reads another request's values.
  */
 declare class ElementDataPool {
     /**
