@@ -36,8 +36,8 @@ const live = require('./humanConfidenceLive');
 
 const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 
-// Every value the level has.
-const LEVELS = ['High', 'Medium', 'Low', 'Unknown'];
+// Every value the level has. Unknown is not one of them.
+const LEVELS = ['High', 'Medium', 'Low'];
 
 describe('Human Confidence example against the staging cloud service', () => {
   jest.setTimeout(30000);
