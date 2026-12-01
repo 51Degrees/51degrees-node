@@ -33,6 +33,10 @@ module.exports = {
     'data is processed once.',
   elementDataFinished: 'Cannot set "%s": the flow element that writes the ' +
     'data for element "%s" has finished processing.',
+  elementDataDisposed: 'Cannot use "%s": the Flow Data that held the ' +
+    'data for element "%s" has been disposed, and the data has gone back ' +
+    'to its pool. Read the values you need before disposing of the Flow ' +
+    'Data.',
   usageSharingNotLast: 'The usage sharing element must be the last Flow ' +
     'Element in a Pipeline, and outside any parallel group.'
 };

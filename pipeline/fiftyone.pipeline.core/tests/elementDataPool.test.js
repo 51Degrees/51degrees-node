@@ -174,7 +174,10 @@ describe('Element Data pools', () => {
         flowElement: pipeline.flowElements.one,
         contents: {}
       }));
-    expect(again).toBe(data);
+    // The same instance behind a new reference. The old one throws.
+    expect(made).toBe(1);
+    expect(again).not.toBe(data);
+    expect(() => data.get('name')).toThrow(/has been disposed/);
     expect(Object.keys(again.contents)).toEqual([]);
     again.contents = { name: 'written' };
     expect(again.get('name')).toBe('written');
@@ -248,11 +251,13 @@ describe('Pooled Element Data with a lazy property', () => {
     expect(await firstDone).toBeUndefined();
 
     // The task has finished, so the instance went back, and the next
-    // request is given it with no lazy property.
+    // request is given it, behind a new reference, with no lazy property.
+    // The reference the first request had throws.
     const third = await request(pipeline, 'third', ['lazy']);
     const reused = third.get('lazy');
-    expect(reused).toBe(firstData);
+    expect(reused).not.toBe(firstData);
     expect(made).toBe(2);
+    expect(() => firstData.get('request')).toThrow(/has been disposed/);
     expect(reused.hasLazyProperties()).toBe(false);
     expect(reused.isLazyProperty('answer')).toBe(false);
     expect(() => reused.get('answer')).toThrow(/Property "answer" not found/);
@@ -264,7 +269,7 @@ describe('Pooled Element Data with a lazy property', () => {
     // nothing into the instance once it is reused.
     const stale = deferred();
     const taken = element.elementDataPool.take(create);
-    expect(taken).toBe(firstData);
+    expect(made).toBe(2);
     taken.addLazyProperty('answer', stale.promise);
     core.ElementDataPool.release(taken);
 
@@ -273,19 +278,21 @@ describe('Pooled Element Data with a lazy property', () => {
     fourth.evidence.add('query.request', 'fourth');
     const fourthDone = fourth.process().then(() => undefined, (e) => e);
     await lazy.fourth.took.promise;
-    expect(lazy.fourth.data).toBe(firstData);
+    const fourthData = lazy.fourth.data;
+    expect(made).toBe(2);
+    expect(() => taken.get('request')).toThrow(/has been disposed/);
 
     // The last request's task finishes after the instance was reused. Its
     // handler was added first, so it has run once this await returns.
     stale.resolve('stale answer');
     await stale.promise;
-    expect(firstData.get('request')).toBe('fourth');
-    expect(firstData.hasPendingLazyProperties()).toBe(true);
-    expect(() => firstData.get('answer')).toThrow(/getAsync\("answer"\)/);
+    expect(fourthData.get('request')).toBe('fourth');
+    expect(fourthData.hasPendingLazyProperties()).toBe(true);
+    expect(() => fourthData.get('answer')).toThrow(/getAsync\("answer"\)/);
 
     lazy.fourth.task.resolve('fourth answer');
     expect(await fourthDone).toBeUndefined();
-    expect(fourth.get('lazy')).toBe(firstData);
+    expect(fourth.get('lazy')).toBe(fourthData);
     expect(fourth.get('lazy').get('answer')).toBe('fourth answer');
     expect(made).toBe(2);
     fourth.dispose();
