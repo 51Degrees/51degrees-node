@@ -12,6 +12,11 @@ declare const CloudEngine_base: typeof import("fiftyone.pipeline.engines/types/e
  *  pipeline before it. It takes that raw JSON response and
  * parses it to extract the part under its data key.
  * It also uses this data to generate a list of properties and an evidence key filter
+ *
+ * A cloud engine has no cache of its own, because it takes its results from
+ * the Cloud Request Engine, so the cache goes on the Cloud Request Engine.
+ *
+ * @see {@link https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-aspect-engine.md#configuration-options|Specification}
  **/
 declare class CloudEngine extends CloudEngine_base {
     constructor(...args: any[]);
@@ -46,6 +51,15 @@ declare class CloudEngine extends CloudEngine_base {
      */
     updateEngineWhenCloudRequestEngineReady(resolve: Function, reject: Function): void;
     errors: any;
+    /**
+     * Processes every request without a cache, even when one has been set
+     * on the engine since it was made. The engine uses no evidence, so a
+     * cache would have no key to tell one request from another.
+     *
+     * @param {FlowData} flowData FlowData to process
+     * @returns {Promise<void>} Completion promise
+     */
+    process(flowData: FlowData): Promise<void>;
     /**
      * Waits for the Cloud Request Engine's raw JSON response. A failed
      * request is recorded once, as the Cloud Request Engine's error, and

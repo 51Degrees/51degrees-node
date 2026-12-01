@@ -42,10 +42,20 @@ const BasicListEvidenceKeyFilter = core.BasicListEvidenceKeyFilter;
  *  pipeline before it. It takes that raw JSON response and
  * parses it to extract the part under its data key.
  * It also uses this data to generate a list of properties and an evidence key filter
+ *
+ * A cloud engine has no cache of its own, because it takes its results from
+ * the Cloud Request Engine, so the cache goes on the Cloud Request Engine.
+ *
+ * @see {@link https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-aspect-engine.md#configuration-options|Specification}
  **/
 class CloudEngine extends Engine {
   constructor () {
     super(...arguments);
+
+    if (this.cache) {
+      throw new Error(util.format(
+        errorMessages.cloudEngineCache, this.constructor.name));
+    }
 
     this.dataKey = 'CloudEngineBase'; // This should be overridden
 
@@ -112,6 +122,18 @@ class CloudEngine extends Engine {
    */
   ready () {
     return new Promise((resolve, reject) => this.updateEngineWhenCloudRequestEngineReady(resolve, reject));
+  }
+
+  /**
+   * Processes every request without a cache, even when one has been set
+   * on the engine since it was made. The engine uses no evidence, so a
+   * cache would have no key to tell one request from another.
+   *
+   * @param {FlowData} flowData FlowData to process
+   * @returns {Promise<void>} Completion promise
+   */
+  process (flowData) {
+    return Promise.resolve(this.processInternal(flowData));
   }
 
   /**
