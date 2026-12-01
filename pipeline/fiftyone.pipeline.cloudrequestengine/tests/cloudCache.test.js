@@ -72,10 +72,9 @@ const build = (client) => new PipelineBuilder({ addJavaScriptBuilder: false })
 
 describe('cloud request engine cache', () => {
   // A default pipeline, with the Sequence Element giving each request a
-  // new session id. Once the engine has its evidence keys, as it does when
-  // a cloud engine is added, the cache key is built from those keys alone,
-  // so the session id does not stop a repeated request being served.
-  test('serves a repeated request from the cache in a default pipeline',
+  // session id and sequence. A request carrying either is made for one
+  // visitor, so the cache neither serves nor stores it.
+  test('serves no request from the cache in a default pipeline',
     async () => {
       const client = new CountingClient([baseJson]);
       const engine = new CloudRequestEngine({
@@ -93,8 +92,7 @@ describe('cloud request engine cache', () => {
         sessions.push(flowData.evidence.get('query.session-id'));
       }
       expect(typeof sessions[0]).toBe('string');
-      expect(sessions[0]).not.toBe(sessions[1]);
-      expect(client.posts).toBe(1);
+      expect(client.posts).toBe(2);
     });
 
   test('serves a repeated request from the cache with no cloud engine',
@@ -107,15 +105,13 @@ describe('cloud request engine cache', () => {
         requestClient: client,
         cache: new LruCache({ size: 10 })
       });
-      const pipeline = new PipelineBuilder().add(engine).build();
-      const sessions = [];
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine).build();
       for (let i = 0; i < 2; i++) {
         const flowData = pipeline.createFlowData();
         flowData.evidence.add('header.User-Agent', 'iPhone');
         await flowData.process();
-        sessions.push(flowData.evidence.get('query.session-id'));
       }
-      expect(sessions[0]).not.toBe(sessions[1]);
       expect(client.posts).toBe(1);
     });
 
@@ -127,7 +123,8 @@ describe('cloud request engine cache', () => {
         requestClient: client,
         cache: new LruCache({ size: 10 })
       });
-      const pipeline = new PipelineBuilder().add(engine).build();
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine).build();
       for (let i = 0; i < 3; i++) {
         const flowData = pipeline.createFlowData();
         flowData.evidence.add('header.User-Agent', 'iPhone');

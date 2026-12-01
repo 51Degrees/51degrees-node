@@ -205,16 +205,54 @@ function reportUnloggedBuildFailure (engine, flowData) {
 // the whole request and not a value to send, so it is left out.
 const webRequestKey = 'server.http-request';
 
+// The HumanConfidence Values the cloud gives when it does not seal the
+// Value. Any other text is a sealed result.
+const humanConfidenceValues = ['High', 'Medium', 'Low'];
+
+/**
+ * Whether a character is white space as .NET's Char.IsWhiteSpace decides,
+ * which is how the cloud decides that a value is blank. Written out so it
+ * stays the cloud's test whatever Unicode version Node.js moves to.
+ *
+ * @param {number} code the character's code point
+ * @returns {boolean} true if the character is white space
+ */
+function isWhiteSpace (code) {
+  return (code >= 0x09 && code <= 0x0D) || code === 0x20 ||
+    code === 0x85 || code === 0xA0 || code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200A) || code === 0x2028 ||
+    code === 0x2029 || code === 0x202F || code === 0x205F ||
+    code === 0x3000;
+}
+
+/**
+ * Whether a HumanConfidence Value from a response is a sealed result, being
+ * text that is not blank and is not High, Medium or Low. The route a call
+ * takes decides whether the cloud seals the Value, so a sealed result can
+ * be Passive or Active, and HumanConfidenceSource says nothing about it.
+ *
+ * @param {*} value the derived member's humanconfidence
+ * @returns {boolean} true if the Value is a sealed result
+ */
+function isSealedHumanConfidence (value) {
+  if (typeof value !== 'string' || humanConfidenceValues.includes(value)) {
+    return false;
+  }
+  for (const character of value) {
+    if (!isWhiteSpace(character.codePointAt(0))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Whether the response in an element data holds a value made for the one
- * request that asked for it, which no other request may be given. That is
+ * visitor that asked for it, which no other request may be given. That is
  * a top level fodid member, which holds a 51Did, a browserderived member
- * holding the browser tests, which are issued for one visitor and whose
- * answers come back on a later request that the cloud's evidence keys can't
- * tell apart from this one, or a derived member whose HumanConfidenceSource
- * is Active, as its HumanConfidence is then a sealed result made for that
- * request. Names are matched in any case. A response that cannot be read is
- * cached as before.
+ * holding the browser tests' script, or a derived member whose
+ * HumanConfidence is a sealed result. Names are matched in any case. A
+ * response that cannot be read is cached as before.
  *
  * @param {object} data the element data of a response
  * @returns {boolean} true if the response holds such a value
@@ -223,7 +261,7 @@ function holdsPerRequestValue (data) {
   try {
     const text = data.get('cloud');
     if (typeof text !== 'string' ||
-      !/fodid|browserderived|humanconfidencesource/i.test(text)) {
+      !/fodid|browserderived|humanconfidence/i.test(text)) {
       return false;
     }
     const response = JSON.parse(text);
@@ -244,9 +282,9 @@ function holdsPerRequestValue (data) {
           typeof script === 'string' && script.length > 0);
       }
       if (lower === 'derived') {
-        return Object.entries(value).some(([property, source]) =>
-          property.toLowerCase() === 'humanconfidencesource' &&
-          typeof source === 'string' && source.toLowerCase() === 'active');
+        return Object.entries(value).some(([property, confidence]) =>
+          property.toLowerCase() === 'humanconfidence' &&
+          isSealedHumanConfidence(confidence));
       }
       return false;
     });
@@ -255,33 +293,36 @@ function holdsPerRequestValue (data) {
   }
 }
 
-// The element data made for a request that carried browser test answers,
-// which is never stored in the cache.
-const madeWithAnswers = new WeakSet();
+// The element data made for a request carrying per request evidence, which
+// is never stored in the cache.
+const madeForOneRequest = new WeakSet();
+
+// The evidence names that make a request one of its own, being the session
+// id and sequence of a page's iterations, and the JA4 and HTTP/2 settings a
+// server supplies for its visitor. The cloud's evidence keys list none of
+// them, so the cache key can't tell apart two requests that differ only in
+// these.
+const perRequestEvidenceNames = ['session-id', 'sequence', 'ja4', 'h2'];
 
 /**
- * Whether a request carries a value the client script writes, being a
- * query or cookie value whose name starts 51D_, that the cloud's evidence
- * keys do not list. The browser test answers come back under such names,
- * which change each time the tests are served, so no list of keys can hold
- * them and the cache key, made from the listed keys, can't tell a request
- * carrying them from one that doesn't. The device snippets' values, which
- * the list does hold, are in the cache key already.
+ * Whether a request carries any of perRequestEvidenceNames, under any
+ * prefix and in any case. A Pipeline with the Sequence element adds a
+ * session id and sequence to every request, so there the cache serves only
+ * requests made outside it.
  *
- * @param {CloudRequestEngine} engine the engine whose keys are checked
  * @param {FlowData} flowData the request
  * @returns {boolean} true where the request carries such a value
  */
-function carriesUnlistedAnswers (engine, flowData) {
+function carriesPerRequestEvidence (flowData) {
   const evidence = flowData.evidence;
   const unaccepted = typeof evidence.getUnaccepted === 'function'
     ? evidence.getUnaccepted()
     : {};
   for (const source of [evidence.getAll(), unaccepted]) {
     for (const key of Object.keys(source)) {
-      const lower = key.toLowerCase();
-      if ((lower.startsWith('query.51d_') || lower.startsWith('cookie.51d_')) &&
-        !engine.evidenceKeyFilter.filterEvidenceKey(key)) {
+      const dot = key.indexOf('.');
+      const name = (dot === -1 ? key : key.substring(dot + 1)).toLowerCase();
+      if (perRequestEvidenceNames.includes(name)) {
         return true;
       }
     }
@@ -498,23 +539,23 @@ class CloudRequestEngine extends Engine {
       contents: { properties: this.properties }
     });
     data.addLazyProperty('cloud', this.getData(flowData));
-    if (this.cache && carriesUnlistedAnswers(this, flowData)) {
-      madeWithAnswers.add(data);
+    if (this.cache && carriesPerRequestEvidence(flowData)) {
+      madeForOneRequest.add(data);
     }
     flowData.setElementData(data);
   }
 
   /**
-   * A request carrying the browser test answers is never answered from the
-   * cache (see carriesUnlistedAnswers), so the answers always reach the
-   * cloud.
+   * A request carrying per request evidence (see carriesPerRequestEvidence)
+   * is never answered from the cache, so each iteration of a page reaches
+   * the cloud.
    *
    * @param {FlowData} flowData the request
    * @param {string} [key] its cache key
    * @returns {boolean} whether it was answered from the cache
    */
   inCache (flowData, key) {
-    if (carriesUnlistedAnswers(this, flowData)) {
+    if (carriesPerRequestEvidence(flowData)) {
       return false;
     }
     return super.inCache(flowData, key);
@@ -546,12 +587,12 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * A response that holds a value made for the one request that asked for
-   * it, being a 51Did, the browser tests or a sealed Human Confidence result
-   * (see holdsPerRequestValue), or one made for a request carrying the
-   * browser test answers, is neither stored in the cache nor served from
-   * it. The answer is worked out once for each element data, so a cache hit
-   * does not parse the response again.
+   * A response made for one visitor, being one that holds a 51Did, the
+   * browser tests' script or a sealed Human Confidence result (see
+   * holdsPerRequestValue), or one made for a request carrying per request
+   * evidence (see carriesPerRequestEvidence), is neither stored in the cache
+   * nor served from it. The answer is worked out once for each element
+   * data, so a cache hit does not parse the response again.
    *
    * @param {object} data the element data of a response
    * @returns {boolean} false if the response holds such a value
@@ -560,7 +601,7 @@ class CloudRequestEngine extends Engine {
     if (data === null || typeof data !== 'object') {
       return true;
     }
-    if (madeWithAnswers.has(data)) {
+    if (madeForOneRequest.has(data)) {
       return false;
     }
     let cacheable = cacheableData.get(data);

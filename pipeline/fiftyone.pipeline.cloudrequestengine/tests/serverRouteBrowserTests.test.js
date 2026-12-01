@@ -301,7 +301,8 @@ describe('server route browser tests', () => {
   });
 
   // A plain answer already in the cache has the same cache key as the
-  // iteration carrying the answers, whose names the cloud doesn't list.
+  // iteration carrying the answers, whose names the cloud doesn't list, but
+  // that iteration carries the session id and sequence.
   test('never answers the iteration carrying the answers from the cache',
     async () => {
       const plain = {
@@ -320,21 +321,9 @@ describe('server route browser tests', () => {
       expect(client.posts).toHaveLength(3);
     });
 
-  test('still caches a request whose snippet values the cloud lists',
-    async () => {
-      const plain = {
-        derived: { humanconfidence: 'Medium', humanconfidencesource: 'Passive' },
-        javascriptProperties: []
-      };
-      const client = new IterationsClient([plain]);
-      const pipeline = await build(client, new LruCache({ size: 10 }));
-      await iteration(pipeline, { 'cookie.51D_ScreenPixelsWidth': '1920' });
-      await iteration(pipeline, { 'cookie.51D_ScreenPixelsWidth': '1920' });
-      expect(client.posts).toHaveLength(1);
-    });
-
-  test('still serves an answer with nothing made for one visitor from the ' +
-    'cache', async () => {
+  // The Sequence element adds a session id and sequence to every request in
+  // a web Pipeline, so there no request is answered from the cache.
+  test('answers no request in a web Pipeline from the cache', async () => {
     const plain = {
       derived: { humanconfidence: 'Medium', humanconfidencesource: 'Passive' },
       javascriptProperties: []
@@ -343,6 +332,163 @@ describe('server route browser tests', () => {
     const pipeline = await build(client, new LruCache({ size: 10 }));
     await iteration(pipeline, {});
     await iteration(pipeline, {});
+    expect(client.posts).toHaveLength(2);
+  });
+});
+
+// The response cache rule. A response made for one visitor is never stored
+// in or served from the cache. That is a response carrying a sealed Human
+// Confidence result, the browser tests' script or a 51Did, or one for a
+// request carrying a session id, sequence, JA4 or HTTP/2 settings. These
+// tests use a Pipeline without the Sequence element, so a request carries
+// none of those unless a test adds it.
+describe('server route response cache', () => {
+  const buildPlain = async (client) => {
+    const cloud = new CloudRequestEngine({
+      resourceKey: RESOURCE_KEY,
+      requestClient: client,
+      cache: new LruCache({ size: 10 })
+    });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(cloud)
+      .add(cloudEngine('derived'))
+      .build();
+    await cloud.ready();
+    return pipeline;
+  };
+
+  const plainRequest = async (pipeline, evidence = {}) => {
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.user-agent', visitor['header.user-agent']);
+    for (const [key, value] of Object.entries(evidence)) {
+      flowData.evidence.add(key, value);
+    }
+    await flowData.process();
+    return flowData;
+  };
+
+  const withConfidence = (derived) => ({ derived, javascriptProperties: [] });
+
+  const medium = () => withConfidence({
+    humanconfidence: 'Medium', humanconfidencesource: 'Passive'
+  });
+
+  // A sealed result is any text other than High, Medium or Low, and the
+  // route decides sealing, so a sealed result can be Passive.
+  test('neither stores nor serves a sealed Passive result', async () => {
+    const client = new IterationsClient([
+      withConfidence({
+        humanconfidence: 'AKZrUdpSyCDDBb1gSk3W2frqVWk7faTkj2jZx',
+        humanconfidencesource: 'Passive'
+      }),
+      withConfidence({
+        humanconfidence: 'ABAY1rhjDDfvx7egYhkk7SWGG6Q4LHceYudOd',
+        humanconfidencesource: 'Passive'
+      })
+    ]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    const second = await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(2);
+    expect(second.derived.humanconfidence.value)
+      .toBe('ABAY1rhjDDfvx7egYhkk7SWGG6Q4LHceYudOd');
+  });
+
+  test('neither stores nor serves a sealed result named in any case',
+    async () => {
+      const client = new IterationsClient([{
+        Derived: { HumanConfidence: 'sealed', HumanConfidenceSource: 'Active' },
+        javascriptProperties: []
+      }]);
+      const pipeline = await buildPlain(client);
+      await plainRequest(pipeline);
+      await plainRequest(pipeline);
+      expect(client.posts).toHaveLength(2);
+    });
+
+  // An Active Value that is not sealed, as a call with a License Key valid
+  // for Human Confidence gets, is not a sealed result, and nor is a null or
+  // blank Value.
+  test.each([
+    ['an unsealed Active Value',
+      { humanconfidence: 'High', humanconfidencesource: 'Active' }],
+    ['an unsealed Passive Value',
+      { humanconfidence: 'Low', humanconfidencesource: 'Passive' }],
+    ['a null Value', {
+      humanconfidence: null,
+      humanconfidencenullreason: 'No Human Confidence for this request.'
+    }],
+    ['a blank Value', { humanconfidence: ' ' }],
+    ['a Value of white space only', { humanconfidence: '\u0085 　\t' }]
+  ])('stores and serves %s', async (name, derived) => {
+    const client = new IterationsClient([withConfidence(derived)]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(1);
+  });
+
+  test('neither stores nor serves the browser tests\' script', async () => {
+    const client = new IterationsClient([{
+      browserderived: { browsertestsjavascript: SCRIPT },
+      derived: { humanconfidence: 'Medium', humanconfidencesource: 'Passive' },
+      javascriptProperties: ['browserderived.browsertestsjavascript']
+    }]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(2);
+  });
+
+  test('neither stores nor serves a 51Did', async () => {
+    const client = new IterationsClient([{
+      fodid: { idprobglobal: 'AQID' },
+      javascriptProperties: []
+    }]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(2);
+  });
+
+  // Each name is matched under any prefix and in any case. A request
+  // carrying one is not answered from the cache, and its answer is not
+  // stored for the next.
+  test.each([
+    ['query.session-id', 'b7e0d5c4-1f2a-4c3b-9d8e-7f6a5b4c3d2e'],
+    ['query.sequence', '2'],
+    ['query.ja4', visitor['query.ja4']],
+    ['query.h2', visitor['query.h2']],
+    ['cookie.Session-Id', 'b7e0d5c4-1f2a-4c3b-9d8e-7f6a5b4c3d2e'],
+    ['header.JA4', visitor['query.ja4']],
+    ['server.H2', visitor['query.h2']]
+  ])('neither stores nor serves a request carrying %s', async (key, value) => {
+    const client = new IterationsClient([medium()]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline, { [key]: value });
+    // Not stored, so the plain request reaches the cloud and is stored.
+    await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(2);
+    // Not served, though the plain answer is now in the cache.
+    await plainRequest(pipeline, { [key]: value });
+    expect(client.posts).toHaveLength(3);
+  });
+
+  test('still caches a request whose snippet values the cloud lists',
+    async () => {
+      const client = new IterationsClient([medium()]);
+      const pipeline = await buildPlain(client);
+      await plainRequest(pipeline, { 'cookie.51D_ScreenPixelsWidth': '1920' });
+      await plainRequest(pipeline, { 'cookie.51D_ScreenPixelsWidth': '1920' });
+      expect(client.posts).toHaveLength(1);
+    });
+
+  test('still serves an answer with nothing made for one visitor from the ' +
+    'cache', async () => {
+    const client = new IterationsClient([medium()]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    await plainRequest(pipeline);
     expect(client.posts).toHaveLength(1);
   });
 });
