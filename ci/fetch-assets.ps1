@@ -1,10 +1,7 @@
-param (
-    [string]$DeviceDetection,
-    [string]$DeviceDetectionUrl,
-    [string]$CsvUrl,
-    [string]$IpIntelligence,
-    [string]$IpIntelligenceUrl
-)
+# Takes no key or address. common-ci exports _51DEGREES_LICENSE_KEY before
+# this runs, and its steps/fetch-assets.ps1 downloads every licensed file
+# from the Distributor with it, failing with the variable named when it is
+# not set.
 $ErrorActionPreference = 'Stop'
 
 # PreBuild is a job from the nightly-publish-main workflow
@@ -20,14 +17,28 @@ $ipIntelligenceData = "$data/ip-intelligence"
 # Every data file the tests read is an asset, kept in ./assets, which the run
 # caches once, so a test job restores the files rather than downloading them.
 
-$assets = '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml', '20000 User Agents.csv'
-if ($DeviceDetection) {
-    $assets += 'TAC-HashV41.hash', '51Degrees.csv'
-} else {
-    Write-Host "::warning file=$($MyInvocation.ScriptName),line=$($MyInvocation.ScriptLineNumber),title=No License Key::A device detection license was not provided, so On-Premise Data file and 51Degrees.csv will not be downloaded."
-}
+$assets = '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml',
+    'TAC-HashV41.hash', '51Degrees.csv'
 
-./steps/fetch-assets.ps1 -DeviceDetection:$DeviceDetection -DeviceDetectionUrl:$DeviceDetectionUrl -CsvUrl:$CsvUrl -Assets $assets
+./steps/fetch-assets.ps1 -Assets $assets
+
+# The shared step does not fetch the user agents file, which the performance
+# tests and examples read, so it comes from the data repository's own script
+# into the assets folder.
+$userAgents = '20000 User Agents.csv'
+if (-not (Test-Path "assets/$userAgents")) {
+    $clone = Join-Path ([IO.Path]::GetTempPath()) "data-$PID"
+    git clone --quiet --depth 1 https://github.com/51Degrees/data.git $clone
+    if ($LASTEXITCODE -ne 0) { throw "Could not clone the data repository" }
+    try {
+        & "$clone/get-data-files.ps1" $userAgents
+        Copy-Item "$clone/device-detection/$userAgents" "assets/$userAgents"
+    } finally {
+        Remove-Item -Recurse -Force -LiteralPath $clone
+    }
+}
+$assets += $userAgents
+
 foreach ($asset in $assets) {
     switch -Exact -CaseSensitive ($asset) {
         'TAC-HashV41.hash' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/Enterprise-HashV41.hash", "$PSScriptRoot/../device-detection/fiftyone.devicedetection.onpremise/tests/51Degrees-LiteV4.1.hash"}
@@ -44,16 +55,11 @@ $liteAsset = '51Degrees-LiteIpiV41.ipi'
 ./steps/fetch-assets.ps1 -Assets $liteAsset
 New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$liteAsset" -Path "$ipIntelligenceData/$liteAsset"
 
-if ($IpIntelligence) {
-    $asset = '51Degrees-EnterpriseIpiV41.ipi'
-    ./steps/fetch-assets.ps1 -IpIntelligence:$IpIntelligence -IpIntelligenceUrl:$IpIntelligenceUrl -Assets $asset
-    New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/$asset"
-    # The Enterprise file stands in for the Lite one too.
-    New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/51Degrees-LiteV41.ipi"
-} else {
-    Write-Host "::warning file=$($MyInvocation.ScriptName),line=$($MyInvocation.ScriptLineNumber),title=No License Key::An IP intelligence license was not provided, so the Enterprise data file will not be downloaded."
-    New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$liteAsset" -Path "$ipIntelligenceData/51Degrees-LiteV41.ipi"
-}
+$asset = '51Degrees-EnterpriseIpiV41.ipi'
+./steps/fetch-assets.ps1 -Assets $asset
+New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/$asset"
+# The Enterprise file stands in for the Lite one too.
+New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/51Degrees-LiteV41.ipi"
 # The Asn file the IP Intelligence tests use.
 $asn = '51Degrees-IPIV4AsnIpiV41.ipi'
 ./steps/fetch-assets.ps1 -Assets $asn

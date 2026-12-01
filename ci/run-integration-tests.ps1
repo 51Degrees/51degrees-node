@@ -1,11 +1,13 @@
 param (
-    [Parameter(Mandatory)][string]$RepoName,
-    [string]$TestResourceKey
+    [Parameter(Mandatory)][string]$RepoName
 )
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 
-# The pipeline and location tests read the key from this.
+# The key that carries every property, which the shared workflow exports
+# under its own name before this runs. The pipeline and location tests read
+# it as _51DEGREES_RESOURCE_KEY.
+$TestResourceKey = $env:_51DEGREES_RESOURCE_KEY_BESPOKE
 $env:_51DEGREES_RESOURCE_KEY = $TestResourceKey
 
 ./node/run-integration-tests.ps1 -RepoName $RepoName

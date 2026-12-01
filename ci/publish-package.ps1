@@ -1,6 +1,7 @@
 param (
     [Parameter(Mandatory)][string]$RepoName,
-    [Parameter(Mandatory)][hashtable]$Keys,
     [Parameter(Mandatory)][boolean]$DryRun
 )
-./node/publish-package-npm.ps1 -RepoName:$RepoName -Keys:$Keys -DryRun:$DryRun
+# common-ci's script reads the npm token from the environment of the job that
+# publishes.
+./node/publish-package-npm.ps1 -RepoName:$RepoName -DryRun:$DryRun

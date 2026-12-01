@@ -14,17 +14,17 @@ if ($IsLinux -and $env:GITHUB_ACTIONS -eq "true") {
 }
 
 # Resource key environment variables follow the 51Degrees convention, which
-# is that every one of them starts with '_51DEGREES_RESOURCE_KEY'. That is
-# the prefix common-ci's central steps/set-resource-keys.ps1 exports, so a
-# key added as an organisation secret under the convention arrives here on
-# its own. These names are read by the examples and the tests across every
-# product in this repository.
-$env:_51DEGREES_RESOURCE_KEY = $Options.Keys.TestResourceKey
-$env:_51DEGREES_RESOURCE_KEY_SUPER = $Options.Keys.TestSuperResourceKey # currently the same as the key above
-$env:_51DEGREES_RESOURCE_KEY_PLATFORM = $Options.Keys.TestPlatformResourceKey
-$env:_51DEGREES_RESOURCE_KEY_HARDWARE = $Options.Keys.TestHardwareResourceKey
-$env:_51DEGREES_RESOURCE_KEY_BROWSER = $Options.Keys.TestBrowserResourceKey
-$env:_51DEGREES_RESOURCE_KEY_NO_SETHEADER = $Options.Keys.TestNoSetHeaderResourceKey
+# is that every one of them starts with '_51DEGREES_RESOURCE_KEY'. These names
+# are read by the examples and the tests across every product in this
+# repository. The shared workflow exports each secret under its own name
+# before this runs: every _51DEGREES_ secret, and the Accept-CH keys that
+# ci/ci-secrets.psd1 lists.
+$env:_51DEGREES_RESOURCE_KEY = $env:_51DEGREES_RESOURCE_KEY_BESPOKE
+$env:_51DEGREES_RESOURCE_KEY_SUPER = $env:_51DEGREES_RESOURCE_KEY_BESPOKE
+$env:_51DEGREES_RESOURCE_KEY_PLATFORM = $env:ACCEPTCH_PLATFORM_KEY
+$env:_51DEGREES_RESOURCE_KEY_HARDWARE = $env:ACCEPTCH_HARDWARE_KEY
+$env:_51DEGREES_RESOURCE_KEY_BROWSER = $env:ACCEPTCH_BROWSER_KEY
+$env:_51DEGREES_RESOURCE_KEY_NO_SETHEADER = $env:ACCEPTCH_NONE_KEY
 
 ./node/setup-environment.ps1 -RepoName $RepoName
 
