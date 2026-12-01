@@ -21,6 +21,12 @@ declare const CloudEngine_base: typeof import("fiftyone.pipeline.engines/types/e
 declare class CloudEngine extends CloudEngine_base {
     constructor(...args: any[]);
     /**
+     * Whether the warning that a given cache is ignored has been logged.
+     *
+     * @type {boolean}
+     */
+    _cacheIgnoredLogged: boolean;
+    /**
      * Whether an answer without this engine's element has been logged.
      *
      * @type {boolean}
@@ -52,9 +58,18 @@ declare class CloudEngine extends CloudEngine_base {
     updateEngineWhenCloudRequestEngineReady(resolve: Function, reject: Function): void;
     errors: any;
     /**
-     * Processes every request without a cache, even when one has been set
-     * on the engine since it was made. The engine uses no evidence, so a
-     * cache would have no key to tell one request from another.
+     * Drops a cache given to the engine, logging the warning once for the
+     * engine. The engine uses no evidence, so a cache would have no key to
+     * tell one request from another.
+     *
+     * @param {Function} warn logs the warning's text
+     * @returns {void}
+     */
+    ignoreCache(warn: Function): void;
+    /**
+     * Processes every request without a cache. A cache set on the engine
+     * since it was made is dropped, with the warning logged to the Pipeline,
+     * and never read from or stored in.
      *
      * @param {FlowData} flowData FlowData to process
      * @returns {Promise<void>} Completion promise

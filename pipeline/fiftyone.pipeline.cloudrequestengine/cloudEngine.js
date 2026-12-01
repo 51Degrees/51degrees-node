@@ -52,10 +52,17 @@ class CloudEngine extends Engine {
   constructor () {
     super(...arguments);
 
-    if (this.cache) {
-      throw new Error(util.format(
-        errorMessages.cloudEngineCache, this.constructor.name));
-    }
+    /**
+     * Whether the warning that a given cache is ignored has been logged.
+     *
+     * @type {boolean}
+     */
+    this._cacheIgnoredLogged = false;
+
+    // A cache given here is ignored. The engine is in no Pipeline yet, so
+    // the warning goes to the console, as the on-premise engines' warnings
+    // about their options do.
+    this.ignoreCache((message) => console.warn(message));
 
     this.dataKey = 'CloudEngineBase'; // This should be overridden
 
@@ -125,14 +132,34 @@ class CloudEngine extends Engine {
   }
 
   /**
-   * Processes every request without a cache, even when one has been set
-   * on the engine since it was made. The engine uses no evidence, so a
-   * cache would have no key to tell one request from another.
+   * Drops a cache given to the engine, logging the warning once for the
+   * engine. The engine uses no evidence, so a cache would have no key to
+   * tell one request from another.
+   *
+   * @param {Function} warn logs the warning's text
+   * @returns {void}
+   */
+  ignoreCache (warn) {
+    if (!this.cache) {
+      return;
+    }
+    this.cache = undefined;
+    if (this._cacheIgnoredLogged === false) {
+      this._cacheIgnoredLogged = true;
+      warn(util.format(errorMessages.cloudEngineCache, this.constructor.name));
+    }
+  }
+
+  /**
+   * Processes every request without a cache. A cache set on the engine
+   * since it was made is dropped, with the warning logged to the Pipeline,
+   * and never read from or stored in.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise<void>} Completion promise
    */
   process (flowData) {
+    this.ignoreCache((message) => flowData.pipeline.log('warn', message));
     return Promise.resolve(this.processInternal(flowData));
   }
 

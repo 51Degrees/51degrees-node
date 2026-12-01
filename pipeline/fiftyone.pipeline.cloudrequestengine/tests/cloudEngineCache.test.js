@@ -21,9 +21,9 @@
  * ********************************************************************* */
 
 // A cloud engine takes its results from the Cloud Request Engine and uses no
-// evidence, so the cache goes on the Cloud Request Engine. A cloud engine
-// given a cache refuses it, one set on it later is never used, and each
-// request gets the result made for its own evidence. See the configuration
+// evidence, so the cache goes on the Cloud Request Engine. A cache given to
+// a cloud engine, or set on it later, is ignored with one warning and never
+// used, and each request gets the result made for its own evidence. See the configuration
 // options of cloud-aspect-engine.md in the specifications repository.
 
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
@@ -74,6 +74,9 @@ const build = (client, engine, requestEngineCache) =>
     .add(engine)
     .build();
 
+// A cache that records each read and write.
+const spyCache = () => ({ get: jest.fn(), put: jest.fn() });
+
 const isMobile = async (pipeline, userAgent) => {
   const flowData = pipeline.createFlowData();
   flowData.evidence.add('header.User-Agent', userAgent);
@@ -82,19 +85,50 @@ const isMobile = async (pipeline, userAgent) => {
 };
 
 describe('cloud engine cache', () => {
-  test('refuses a cache given to a cloud engine', () => {
-    expect(() => new DeviceEngine({ cache: new LruCache({ size: cacheSize }) }))
-      .toThrow(/DeviceEngine cannot have a cache.*CloudRequestEngine/);
-  });
+  test('ignores a cache given to a cloud engine, with one warning',
+    async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const cache = spyCache();
+        const engine = new DeviceEngine({ cache });
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0][0])
+          .toMatch(/DeviceEngine ignores the cache.*CloudRequestEngine/);
+        expect(engine.cache).toBeUndefined();
 
-  test('gives each request its own result when a cache is set on a cloud ' +
-    'engine', async () => {
-    const engine = new DeviceEngine();
-    engine.cache = new LruCache({ size: cacheSize });
-    const pipeline = build(new DeviceClient(), engine);
-    expect(await isMobile(pipeline, mobileUserAgent)).toBe(true);
-    expect(await isMobile(pipeline, desktopUserAgent)).toBe(false);
-  });
+        const pipeline = build(new DeviceClient(), engine);
+        expect(await isMobile(pipeline, mobileUserAgent)).toBe(true);
+        expect(await isMobile(pipeline, desktopUserAgent)).toBe(false);
+        expect(cache.get).not.toHaveBeenCalled();
+        expect(cache.put).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+  test('ignores a cache set on a cloud engine later, with one warning',
+    async () => {
+      const engine = new DeviceEngine();
+      const first = spyCache();
+      const second = spyCache();
+      engine.cache = first;
+      const pipeline = build(new DeviceClient(), engine);
+      const warnings = [];
+      pipeline.on('warn', (message) => warnings.push(message));
+
+      expect(await isMobile(pipeline, mobileUserAgent)).toBe(true);
+      engine.cache = second;
+      expect(await isMobile(pipeline, desktopUserAgent)).toBe(false);
+
+      const cacheWarnings = warnings
+        .filter((message) => /ignores the cache/.test(message));
+      expect(cacheWarnings).toHaveLength(1);
+      expect(cacheWarnings[0]).toMatch(/DeviceEngine.*CloudRequestEngine/);
+      for (const cache of [first, second]) {
+        expect(cache.get).not.toHaveBeenCalled();
+        expect(cache.put).not.toHaveBeenCalled();
+      }
+    });
 
   test('serves a repeated request from the Cloud Request Engine cache, ' +
     'and each request gets its own result', async () => {
