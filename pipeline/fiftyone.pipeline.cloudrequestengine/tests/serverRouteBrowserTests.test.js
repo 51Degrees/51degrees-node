@@ -373,9 +373,9 @@ describe('server route response cache', () => {
     humanconfidence: 'Medium', humanconfidencesource: 'Passive'
   });
 
-  // A sealed result is any text that is not blank and is not High, Medium,
-  // Low or Unknown, and the route decides sealing, so a sealed result can
-  // be Passive.
+  // A sealed result is any text that is not blank and is not High, Medium
+  // or Low, and the route decides sealing, so a sealed result can be
+  // Passive.
   test('neither stores nor serves a sealed Passive result', async () => {
     const client = new IterationsClient([
       withConfidence({
@@ -407,17 +407,28 @@ describe('server route response cache', () => {
       expect(client.posts).toHaveLength(2);
     });
 
+  // HumanConfidence's Values are High, Medium and Low, so any other text,
+  // Unknown in any letter case included, is a sealed result.
+  test.each([
+    ['Unknown', { humanconfidence: 'Unknown', humanconfidencesource: 'Passive' }],
+    ['Unknown in another letter case', { humanconfidence: 'uNKNOWN' }]
+  ])('neither stores nor serves %s', async (name, derived) => {
+    const client = new IterationsClient([withConfidence(derived)]);
+    const pipeline = await buildPlain(client);
+    await plainRequest(pipeline);
+    await plainRequest(pipeline);
+    expect(client.posts).toHaveLength(2);
+  });
+
   // An Active Value that is not sealed, as a call with a License Key valid
-  // for Human Confidence gets, is not a sealed result, and nor is Unknown, a
-  // Value in another letter case, or a null or blank Value.
+  // for Human Confidence gets, is not a sealed result, and nor is a Value
+  // in another letter case, or a null or blank Value.
   test.each([
     ['an unsealed Active Value',
       { humanconfidence: 'High', humanconfidencesource: 'Active' }],
     ['an unsealed Passive Value',
       { humanconfidence: 'Low', humanconfidencesource: 'Passive' }],
-    ['an Unknown Value',
-      { humanconfidence: 'Unknown', humanconfidencesource: 'Passive' }],
-    ['Unknown in another letter case', { humanconfidence: 'uNKNOWN' }],
+    ['High in another letter case', { humanconfidence: 'hIGH' }],
     ['Medium in lowercase', { humanconfidence: 'medium' }],
     ['a null Value', {
       humanconfidence: null,

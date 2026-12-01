@@ -206,9 +206,9 @@ function reportUnloggedBuildFailure (engine, flowData) {
 const webRequestKey = 'server.http-request';
 
 // The HumanConfidence Values, in lowercase, which the cloud gives when it
-// does not seal the Value. Any other text that is not blank is a sealed
-// result.
-const humanConfidenceValues = ['high', 'medium', 'low', 'unknown'];
+// does not seal the Value. Any other text that is not blank, Unknown
+// included, is a sealed result.
+const humanConfidenceValues = ['high', 'medium', 'low'];
 
 /**
  * Whether a character is white space as .NET's Char.IsWhiteSpace decides,
@@ -228,8 +228,8 @@ function isWhiteSpace (code) {
 
 /**
  * Whether a HumanConfidence Value from a response is a sealed result, being
- * text that is not blank and is not High, Medium, Low or Unknown in any
- * letter case. The route a call takes decides whether the cloud seals the
+ * text that is not blank and is not High, Medium or Low in any letter
+ * case. The route a call takes decides whether the cloud seals the
  * Value, so a sealed result can be Passive or Active, and
  * HumanConfidenceSource says nothing about it.
  *
