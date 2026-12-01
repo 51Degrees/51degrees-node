@@ -72,31 +72,149 @@ function refuseFinished (data, key) {
   }
 }
 
+// The read only view of each contents object, made the first time the
+// contents are reached through the data once it has finished.
+const finishedViews = new WeakMap();
+
 /**
- * Wraps the object a dictionary keeps its values in, so that setting or
- * deleting a value through it once the data has finished throws, as a
- * write to the data itself does.
+ * A view of the object a dictionary keeps its values in, through which
+ * setting or deleting a value throws, as a write to the data itself does
+ * once it has finished. It is made only when the contents are reached
+ * after that, so reading a value never goes through it.
  *
  * @param {object} data the element data, not its proxy
- * @param {*} contents the values
- * @returns {*} the values, wrapped if they are an object
+ * @param {object} contents the values
+ * @returns {object} the view
  */
-function guardContents (data, contents) {
-  if (contents === null || typeof contents !== 'object') {
-    return contents;
+function finishedView (data, contents) {
+  let view = finishedViews.get(contents);
+  if (view === undefined) {
+    view = new Proxy(contents, {
+      set: (values, key, value) => {
+        refuseFinished(data, key);
+        values[key] = value;
+        return true;
+      },
+      deleteProperty: (values, key) => {
+        refuseFinished(data, key);
+        delete values[key];
+        return true;
+      }
+    });
+    finishedViews.set(contents, view);
   }
-  return new Proxy(contents, {
-    set: (values, key, value) => {
-      refuseFinished(data, key);
-      values[key] = value;
-      return true;
-    },
-    deleteProperty: (values, key) => {
-      refuseFinished(data, key);
-      delete values[key];
-      return true;
+  return view;
+}
+
+// Read through a handle, gives the Element Data behind it. Throws once the
+// handle's lease has ended, as every other read does.
+const storage = Symbol('elementDataStorage');
+
+/**
+ * Throws once the lease a handle was given has ended, which happens when
+ * the Flow Data that held the data is disposed and the data goes back to
+ * its pool. The pool may give the same data to another request, so a
+ * handle kept after that must not read or write it.
+ *
+ * @param {object} data the element data, not its proxy
+ * @param {Handle} handle the handle being used
+ * @param {string|symbol} key the name being used
+ * @throws {Error} once the lease has ended
+ */
+function refuseDisposed (data, handle, key) {
+  if (data._lease !== handle.lease) {
+    throw new Error(util.format(errorMessages.elementDataDisposed,
+      String(key), data.flowElement.dataKey));
+  }
+}
+
+/**
+ * The proxy handler behind each reference to element data. A caller is
+ * given a new one each time the data is taken from a pool, holding the
+ * lease the data had then. Every trap checks the lease first, so a
+ * reference kept after its Flow Data is disposed throws rather than reads
+ * the values of the request the pool gave the data to next. JavaScript
+ * runs the check and the read in one step that no other code can come
+ * between, so a reused value is never returned.
+ */
+class Handle {
+  /**
+   * Makes a handle for a reference given out now.
+   *
+   * @param {number} lease the lease of the data when the handle is made
+   */
+  constructor (lease) {
+    this.lease = lease;
+  }
+
+  get (data, key) {
+    refuseDisposed(data, this, key);
+    if (key === storage) {
+      return data;
     }
-  });
+    // A dictionary reads its own values with no view in between.
+    if (key === '_contents') {
+      return data._contents;
+    }
+    // This proxy can end up getting called by anything that tries
+    // to access methods & properties on the object.
+    // This can include things like the inspector if you do something like
+    // console.log(flowData.location)
+    // In future, this mechanism will be superseded by a less problematic
+    // approach. For now, we work around this by only passing string keys
+    // to the data getters.
+    if (typeof (key) === 'string' || key === Symbol.iterator) {
+      try {
+        return data[key] || data.get(key);
+      } catch (e) {
+        // If the key was 'inspect' and an error was thrown then we
+        // can ignore it. Otherwise, throw the error back up the stack.
+        if (key !== 'inspect') {
+          throw (e);
+        }
+      }
+    }
+  }
+
+  // Element data is written only by the flow elements that write it,
+  // while they process, so a write once they have finished throws. A
+  // write into a dictionary's contents is checked by the view the
+  // contents give once the data has finished.
+  set (data, key, value) {
+    refuseDisposed(data, this, key);
+    if (!(typeof key === 'string' && key.startsWith('_'))) {
+      refuseFinished(data, key);
+    }
+    data[key] = value;
+    return true;
+  }
+
+  // The traps below only check the lease, so names, descriptors and
+  // definitions are not reached through a handle kept after dispose.
+  has (data, key) {
+    refuseDisposed(data, this, key);
+    return key in data;
+  }
+
+  ownKeys (data) {
+    refuseDisposed(data, this, 'keys');
+    return Reflect.ownKeys(data);
+  }
+
+  getOwnPropertyDescriptor (data, key) {
+    refuseDisposed(data, this, key);
+    return Reflect.getOwnPropertyDescriptor(data, key);
+  }
+
+  defineProperty (data, key, descriptor) {
+    refuseDisposed(data, this, key);
+    return Reflect.defineProperty(data, key, descriptor);
+  }
+
+  deleteProperty (data, key) {
+    refuseDisposed(data, this, key);
+    return Reflect.deleteProperty(data, key);
+  }
 }
 
 /**
@@ -107,9 +225,10 @@ function guardContents (data, contents) {
  * into the contents object a dictionary keeps its values in, throws.
  *
  * Element data may come from a pool, and go back to it when the flow data
- * that holds it is disposed. Keeping a reference to element data after its
- * flow data is disposed is not supported, because the pool may give the
- * instance to another request. Nothing checks for that on a read.
+ * that holds it is disposed. The pool may then give the same storage to
+ * another request, behind a new reference. A reference kept after its flow
+ * data is disposed throws on every read and write, so it never gives
+ * another request's values. Read the values you need before dispose.
  */
 class ElementData {
   /**
@@ -118,12 +237,12 @@ class ElementData {
    * @param {object} options the options object
    * @param {FlowElement} options.flowElement the FlowElement this data
    * is part of
-   * @throws {string} 'flowElement dataKey not found', when the FlowElement
+   * @throws {Error} 'flowElement dataKey not found', when the FlowElement
    * has no data key
    */
   constructor ({ flowElement }) {
     if (!flowElement.dataKey) {
-      throw 'flowElement dataKey not found';
+      throw new Error('flowElement dataKey not found');
     }
 
     this.flowElement = flowElement;
@@ -133,56 +252,85 @@ class ElementData {
     // proxy takes a field that reads as false for a property name. Names
     // starting with an underscore hold the data's own state and are not
     // writes.
-    Object.defineProperty(this, '_writes', {
-      value: { finished: false }
-    });
-
-    Object.defineProperty(this, '_lazy', {
-      value: noLazyProperties,
-      writable: true
-    });
+    this._writes = { finished: false };
 
     // The pool the data came from, if any, and whether it is shared with
     // other requests, as data a cache holds is, so it never goes back.
-    Object.defineProperty(this, '_pooling', {
-      value: { pool: null, shared: false }
-    });
+    this._pooling = { pool: null, shared: false };
+
+    // Counts the times the data has gone back to a pool. A reference holds
+    // the count it was given with, and stops working once they differ.
+    this._lease = 0;
 
     // Returns a proxy so that we can use flowData.flowElementDataKey
     // As a shortcut to flowData.get("flowElementDataKey")
-    return new Proxy(this, {
-      get: (data, key) => {
-        // This proxy can end up getting called by anything that tries
-        // to access methods & properties on the object.
-        // This can include things like the inspector if you do something like
-        // console.log(flowData.location)
-        // In future, this mechanism will be superseded by a less problematic
-        // approach. For now, we work around this by only passing string keys
-        // to the data getters.
-        if (typeof (key) === 'string' || key === Symbol.iterator) {
-          try {
-            return data[key] || data.get(key);
-          } catch (e) {
-            // If the key was 'inspect' and an error was thrown then we
-            // can ignore it. Otherwise, throw the error back up the stack.
-            if (key !== 'inspect') {
-              throw (e);
-            }
-          }
-        }
-      },
-      // Element data is written only by the flow elements that write it,
-      // while they process, so a write once they have finished throws. A
-      // dictionary's contents are wrapped when set, so a write into them is
-      // checked too.
-      set: (data, key, value) => {
-        if (!(typeof key === 'string' && key.startsWith('_'))) {
-          refuseFinished(data, key);
-        }
-        data[key] = key === 'contents' ? guardContents(data, value) : value;
-        return true;
-      }
-    });
+    return ElementData.open(this);
+  }
+
+  /**
+   * A new reference to element data, for the request it is given to now.
+   * A reference made earlier stops working once the data's lease ends.
+   *
+   * @param {ElementData} data the element data, not a reference to it
+   * @returns {ElementData} the reference
+   */
+  static open (data) {
+    return new Proxy(data, new Handle(data._lease));
+  }
+
+  /**
+   * The element data behind a reference, ending the reference's lease so
+   * that it, and every other reference to the data, throws when used. A
+   * pool calls this as it takes the data back.
+   *
+   * @param {ElementData} reference a reference to element data
+   * @returns {ElementData} the element data
+   * @throws {Error} if the lease has already ended
+   */
+  static close (reference) {
+    const data = reference[storage];
+    data._lease += 1;
+    return data;
+  }
+
+  /**
+   * Shows the values to util.inspect and console.log, which read the data
+   * behind a proxy without its traps. Reached through the proxy, so a
+   * reference kept after dispose throws here too.
+   *
+   * @param {number} depth how deep to show nested objects
+   * @param {object} options the options util.inspect was given
+   * @param {Function} inspect util.inspect
+   * @returns {string} the data as util.inspect shows it
+   */
+  [util.inspect.custom] (depth, options, inspect) {
+    const data = this[storage];
+    return data.constructor.name + ' ' + inspect({ ...data }, options);
+  }
+
+  /**
+   * The object a dictionary keeps its values in. Once the flow elements
+   * that write the data have finished, it is a view through which a write
+   * throws.
+   *
+   * @returns {object|undefined} the values
+   */
+  get contents () {
+    const contents = this._contents;
+    if (!this._writes.finished || contents === null ||
+      typeof contents !== 'object') {
+      return contents;
+    }
+    return finishedView(this, contents);
+  }
+
+  /**
+   * Sets the object a dictionary keeps its values in.
+   *
+   * @param {object} contents the values
+   */
+  set contents (contents) {
+    this._contents = contents;
   }
 
   /**
@@ -230,7 +378,7 @@ class ElementData {
    *
    * @param {string} key the key to retrieve a property value for
    * @returns {FlowData} value
-   * @throws {string} a message naming the property and the element, when
+   * @throws {Error} a message naming the property and the element, when
    * the data has no value for the key in any case
    */
   get (key) {
@@ -242,12 +390,12 @@ class ElementData {
     if (typeof value === 'undefined') {
       value = this.getInternalIgnoringCase(key);
       if (typeof value === 'undefined') {
-        throw util.format(errorMessages.genericMissingProperties, key) +
+        throw new Error(util.format(errorMessages.genericMissingProperties, key) +
           (typeof this.flowElement === 'undefined'
             ? ''
             : ' in data for element "' +
             this.flowElement.dataKey) + '".' +
-          util.format(errorMessages.noReasonUnknown);
+          util.format(errorMessages.noReasonUnknown));
       }
     }
     return value;
@@ -407,5 +555,9 @@ class ElementData {
     }
   }
 }
+
+// Every Element Data starts with no lazy property, so the default is kept
+// once here rather than on each.
+ElementData.prototype._lazy = noLazyProperties;
 
 module.exports = ElementData;

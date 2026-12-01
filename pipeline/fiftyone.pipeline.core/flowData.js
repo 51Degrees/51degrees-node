@@ -215,11 +215,11 @@ class FlowData {
    * Disposes the flow data once the caller has finished with it, giving its
    * element data back to the pools it came from. Element data a cache holds
    * stays with the cache. A flow data disposed while it processes gives its
-   * element data back once processing has finished. Keeping a reference to
-   * the flow data or to its element data after this is not supported,
-   * because a pool may give the instance to another request. Nothing checks
-   * for that on a read. A flow data that is never disposed is collected as
-   * garbage, and its element data goes back to no pool.
+   * element data back once processing has finished. After that the flow
+   * data holds no element data, and a reference to element data from a
+   * pool, kept from before, throws when read. A flow data that is never
+   * disposed is collected as garbage, and its element data goes back to no
+   * pool.
    */
   dispose () {
     this.disposed = true;
@@ -339,7 +339,7 @@ class FlowData {
    *
    * @param {string} flowElementDataKey the datakey of a FlowElement
    * @returns {ElementData} data from the FlowElement
-   * @throws {string} a message naming the data key and the data keys there
+   * @throws {Error} a message naming the data key and the data keys there
    * are, when no element has given data under the key in any case
    */
   get (flowElementDataKey) {
@@ -350,7 +350,7 @@ class FlowData {
       const message = util.format(errorMessages.noElementData,
         flowElementDataKey, orderedNodes(this)
           .map((node) => node.key).join(', '));
-      throw message;
+      throw new Error(message);
     }
     return elementData;
   }
