@@ -33,6 +33,7 @@ try {
 try {
     & $PSScriptRoot/run-contract-tests.ps1 -SeleniumContract $SeleniumContract
 } catch {
+    Write-Host "::error title=Selenium contract tests failed::$_"
     $failed += 'the Selenium contract tests'
 }
 
