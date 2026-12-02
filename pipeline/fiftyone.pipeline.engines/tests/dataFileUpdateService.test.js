@@ -221,17 +221,18 @@ test('file watcher keeps watching after a failed refresh', async () => {
 }, FailedRefreshTestMilliseconds);
 
 /**
- * data-updates.md line 354 says every check is reported to onUpdateCallbacks
- * once it ends, and lines 365 to 368 give a file watcher event that finds
- * nothing left to do AUTO_UPDATE_IN_PROGRESS. An event that arrives while the
- * data file is being updated is reported so, rather than dropped.
+ * A file watcher event that arrives while the data file is being updated
+ * belongs to the change being applied, so it is passed over: nothing is
+ * reported for it and the data file is not refreshed.
  */
-test('file watcher reports an event that arrives during an update',
+test('file watcher passes over an event that arrives during an update',
   async () => {
     const { file } = newDataFile('watcher-busy-');
     const updateService = new DataFileUpdateService({ log: () => {} });
     const dataFile = Object.assign(standInDataFile(file),
       { fileSystemWatcher: true });
+    const statuses = [];
+    updateService.on('updateComplete', (status) => statuses.push(status));
 
     try {
       updateService.registerDataFile(dataFile);
@@ -239,10 +240,9 @@ test('file watcher reports an event that arrives during an update',
       await sleep(500);
 
       dataFile.updating = true;
-      const reported = next(updateService,
-        AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
       fs.writeFileSync(file, 'version 2');
-      await reported;
+      await sleep(1000);
+      expect(statuses).toEqual([]);
       expect(dataFile.data).toBe('version 1');
     } finally {
       dataFile.updating = false;

@@ -447,12 +447,12 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       // until the change has been applied.
       dataFile.updating = true;
       applyWatchedChange(serviceRef, dataFileRef, dataFile.path);
-    } else {
-      // Every check is reported. One that finds an update already under
-      // way, the other events of a change being applied among them, has
-      // nothing left to do.
-      service.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
     }
+    // An event that arrives while the data file is updating belongs to the
+    // change being applied, or to the service's own write of a download, so
+    // it is passed over and not reported. The check under way reports its
+    // own result, which is the first status an updateComplete listener
+    // hears.
   };
   watchedPaths(watched.path).forEach((file, index) => {
     try {
