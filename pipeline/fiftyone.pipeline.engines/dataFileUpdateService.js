@@ -240,6 +240,32 @@ const refreshErrorText = function (dataFile, tries, error) {
 };
 
 /**
+ * Gives a status to the listeners of 'updateComplete' and to the data
+ * file's own onUpdateComplete function, if it has one. The status is
+ * reported from timer, request and file system watcher callbacks, so a
+ * callback that throws is logged rather than left uncaught, which would end
+ * the process. The callbacks after it are not called, as the specification
+ * and .NET have it. The raw listeners are called so that a 'once' listener
+ * is removed as emit would remove it.
+ *
+ * @param {DataFileUpdateService} service the update service
+ * @param {DataFile} dataFile the data file the status is for
+ * @param {string} status one of the AutoUpdateStatus values
+ */
+const report = function (service, dataFile, status) {
+  try {
+    for (const listener of service.eventEmitter.rawListeners('updateComplete')) {
+      listener.call(service.eventEmitter, status, dataFile);
+    }
+    if (typeof dataFile.onUpdateComplete === 'function') {
+      dataFile.onUpdateComplete(status);
+    }
+  } catch (e) {
+    service.log('error', unhandledErrorText(dataFile, e));
+  }
+};
+
+/**
  * Refreshes the engine of a data file from the file just written to its
  * path, trying up to RefreshTries times, RefreshRetryMilliseconds apart.
  * Only the last failure is logged. A first try that works calls back before
@@ -442,16 +468,23 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       watchers.forEach((watcher) => watcher.close());
       return;
     }
+    if (dataFile.watcherPaused) {
+      // The service is writing and applying a download of its own, and the
+      // watcher is paused while it does, as the specification's steps for a
+      // new file have it, so the events of that write are passed over.
+      return;
+    }
     if (!dataFile.updating) {
       // One change raises several events, so the data file is updating
       // until the change has been applied.
       dataFile.updating = true;
       applyWatchedChange(serviceRef, dataFileRef, dataFile.path);
     } else {
-      // Every check is reported. One that finds an update already under
-      // way, the other events of a change being applied among them, has
-      // nothing left to do.
-      service.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+      // Every check is reported. An event that arrives while the data file
+      // is updating has nothing left to do, and is reported as in progress
+      // once the update under way has reported its own result, so that
+      // result is the first status an updateComplete listener hears.
+      dataFile.heldWatcherEvents = (dataFile.heldWatcherEvents || 0) + 1;
     }
   };
   watchedPaths(watched.path).forEach((file, index) => {
@@ -548,28 +581,30 @@ class DataFileUpdateService {
 
   /**
    * Reports how an update ended, to the listeners of 'updateComplete' and
-   * to the data file's own onUpdateComplete function, if it has one. An
-   * error thrown by any of them is logged, goes no further, and the
-   * callbacks after it are not called.
+   * to the data file's own onUpdateComplete function, if it has one, then
+   * reports each file watcher event that arrived while the data file was
+   * updating as in progress. An error thrown by any of them is logged, goes
+   * no further, and the callbacks after it are not called.
    *
    * @param {DataFile} dataFile the data file the update was for
    * @param {string} status one of the AutoUpdateStatus values
    */
   complete (dataFile, status) {
-    // The status is reported from timer, request and file system watcher
-    // callbacks, so a callback that throws is logged rather than left
-    // uncaught, which would end the process. The callbacks after it are not
-    // called, as the specification and .NET have it. The raw listeners are
-    // called so that a 'once' listener is removed as emit would remove it.
+    dataFile.reportDepth = (dataFile.reportDepth || 0) + 1;
     try {
-      for (const listener of this.eventEmitter.rawListeners('updateComplete')) {
-        listener.call(this.eventEmitter, status, dataFile);
+      report(this, dataFile, status);
+      // Watcher events held while the data file was updating follow the
+      // update's own result. Only the outermost report gives them, so a
+      // check a listener starts and ends within its report cannot put them
+      // ahead of that result for the listeners after it. An update a
+      // listener starts and leaves running holds them until it ends.
+      while (dataFile.reportDepth === 1 && !dataFile.updating &&
+        dataFile.heldWatcherEvents > 0) {
+        dataFile.heldWatcherEvents--;
+        report(this, dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
       }
-      if (typeof dataFile.onUpdateComplete === 'function') {
-        dataFile.onUpdateComplete(status);
-      }
-    } catch (e) {
-      this.log('error', unhandledErrorText(dataFile, e));
+    } finally {
+      dataFile.reportDepth--;
     }
   }
 
@@ -1117,6 +1152,7 @@ class DataFileUpdateService {
         return;
       }
 
+      dataFile.watcherPaused = true;
       fs.writeFile(dataFile.path, data, function (err) {
         if (err) {
           // A locked file and any other write failure are the same row,
@@ -1125,6 +1161,7 @@ class DataFileUpdateService {
             'An error occurred when copying a data file to replace the ' +
             "existing one at '" + dataFile.path + "'.", err));
           removeDownload(function () {
+            dataFile.watcherPaused = false;
             dataFileUpdateService.fail(
               dataFile,
               AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
@@ -1133,18 +1170,22 @@ class DataFileUpdateService {
         }
 
         refreshFromFile(dataFileUpdateService, dataFile, function (refreshed) {
-          dataFile.updating = false;
           if (!refreshed) {
+            dataFile.watcherPaused = false;
+            dataFile.updating = false;
             dataFileUpdateService.complete(
               dataFile,
               AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
           }
           dataFileUpdateService.checkNextUpdate(dataFile);
 
-          // Delete the temp file
+          // Delete the temp file. The watcher stays paused and the data
+          // file updating until the success is reported.
           removeDownload(function () {
             // A failed refresh has been reported already.
             if (refreshed) {
+              dataFile.watcherPaused = false;
+              dataFile.updating = false;
               dataFileUpdateService.complete(
                 dataFile,
                 AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
