@@ -32,8 +32,10 @@ const fs = require('fs');
 const path = require('path');
 const request = require('supertest');
 
-const { NEEDS_ENTERPRISE } =
-  require(path.join(__dirname, 'exampleUtils'));
+const {
+  DATA_FILE_AGE_WARNING,
+  NEEDS_ENTERPRISE
+} = require(path.join(__dirname, 'exampleUtils'));
 
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code';
 const NEEDS_LICENCE_KEY = 'which needs a licence key';
@@ -96,11 +98,27 @@ const expectEndsWithFindOutMore = (stdout) => {
   expect(links.some((line) => line.includes(FIND_OUT_MORE_LINK))).toBe(true);
 };
 
-// Checks the example finished and wrote nothing to its error output,
-// wrote each of the texts, and ended with the Find out more section.
+// The opening of the warning an example gives when its data file is
+// more than DATA_FILE_AGE_WARNING days old. The free Lite data file is
+// not published that often, so on some days the warning is expected.
+const AGE_WARNING = 'This example is using a data file that is more ' +
+  `than ${DATA_FILE_AGE_WARNING} days old.`;
+
+// The error output without the data file age warning.
+const withoutAgeWarning = (stderr) => stderr
+  .split(/\r?\n/)
+  .filter((line) => !line.startsWith(AGE_WARNING))
+  .join('\n')
+  .trim();
+
+// Checks the example finished and wrote nothing to its error output
+// other than the data file age warning, wrote each of the texts, and
+// ended with the Find out more section.
 const expectOutput = (result, ...texts) => {
-  expect({ status: result.status, stderr: result.stderr })
-    .toEqual({ status: 0, stderr: '' });
+  expect({
+    status: result.status,
+    stderr: withoutAgeWarning(result.stderr)
+  }).toEqual({ status: 0, stderr: '' });
   for (const text of texts) {
     expect(result.stdout).toContain(text);
   }
