@@ -39,6 +39,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // longer than the five Jest allows by default.
 const FailedRefreshTestMilliseconds = 15000;
 
+// How long a test waits for the file watcher to see a change, and how often
+// it looks.
+const WatcherEventMilliseconds = 10000;
+const WatcherPollMilliseconds = 50;
+const WatcherTestMilliseconds = WatcherEventMilliseconds + 5000;
+
 // A new folder holding a data file at version 1.
 const newDataFile = (prefix) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -221,35 +227,59 @@ test('file watcher keeps watching after a failed refresh', async () => {
 }, FailedRefreshTestMilliseconds);
 
 /**
- * A file watcher event that arrives while the data file is being updated
- * belongs to the change being applied, so it is passed over: nothing is
- * reported for it and the data file is not refreshed.
+ * Every check is reported, and a file watcher event that arrives while the
+ * data file is being updated finds nothing left to do. It does not refresh
+ * the data file, and it is reported as in progress once the update under
+ * way has reported its own result, which is then the first status a
+ * listener hears. A report made while the data file is still updating
+ * leaves it held.
  */
-test('file watcher passes over an event that arrives during an update',
-  async () => {
-    const { file } = newDataFile('watcher-busy-');
-    const updateService = new DataFileUpdateService({ log: () => {} });
-    const dataFile = Object.assign(standInDataFile(file),
-      { fileSystemWatcher: true });
-    const statuses = [];
-    updateService.on('updateComplete', (status) => statuses.push(status));
+test('file watcher reports an event that arrives during an update after ' +
+  'the update', async () => {
+  const { file } = newDataFile('watcher-busy-');
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = Object.assign(standInDataFile(file),
+    { fileSystemWatcher: true });
+  const statuses = recordStatuses(updateService);
 
-    try {
-      updateService.registerDataFile(dataFile);
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
+  try {
+    updateService.registerDataFile(dataFile);
+    // On macOS fs.watch can miss a change made straight after it starts.
+    await sleep(500);
 
-      dataFile.updating = true;
-      fs.writeFileSync(file, 'version 2');
-      await sleep(1000);
-      expect(statuses).toEqual([]);
-      expect(dataFile.data).toBe('version 1');
-    } finally {
-      dataFile.updating = false;
-      dataFile.finished = true;
-      fs.unlinkSync(file);
+    dataFile.updating = true;
+    fs.writeFileSync(file, 'version 2');
+    for (let waited = 0; !(dataFile.heldWatcherEvents > 0);
+      waited += WatcherPollMilliseconds) {
+      if (waited > WatcherEventMilliseconds) {
+        throw new Error('The file watcher saw no change');
+      }
+      await sleep(WatcherPollMilliseconds);
     }
-  });
+    expect(statuses).toEqual([]);
+    expect(dataFile.data).toBe('version 1');
+
+    // A second check while the update is under way is reported straight
+    // away, and the watcher event stays held.
+    expect(updateService.updateDataFile(dataFile)).toBe(false);
+    expect(statuses).toEqual([AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS]);
+    const held = dataFile.heldWatcherEvents;
+    expect(held).toBeGreaterThan(0);
+
+    dataFile.updating = false;
+    updateService.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(statuses).toEqual([
+      AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS,
+      AutoUpdateStatus.AUTO_UPDATE_SUCCESS
+    ].concat(Array(held).fill(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS)));
+    expect(dataFile.heldWatcherEvents).toBe(0);
+    expect(dataFile.data).toBe('version 1');
+  } finally {
+    dataFile.updating = false;
+    dataFile.finished = true;
+    fs.unlinkSync(file);
+  }
+}, WatcherTestMilliseconds);
 
 /**
  * With a pipeline that has no 'error' listener, a refresh that fails on the
