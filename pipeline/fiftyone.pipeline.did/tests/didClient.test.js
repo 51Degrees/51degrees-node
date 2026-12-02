@@ -2147,6 +2147,13 @@ describe('DidClient redeem', () => {
     expect(result.statusRaw).toBe('splendid');
   });
 
+  test('a 503 is unconfirmed and keeps the status word as sent', async () => {
+    const { client } = redeemClient(503, { status: 'busy' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.status).toBe(RedeemStatus.UNCONFIRMED);
+    expect(result.statusRaw).toBe('busy');
+  });
+
   test('an answer with no status has no status word', async () => {
     const { client } = redeemClient(200, { context: 'verified' });
     const result = await client.redeem(fod, RESULT, TRANSACTION);

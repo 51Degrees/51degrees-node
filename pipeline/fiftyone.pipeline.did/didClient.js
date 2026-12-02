@@ -490,13 +490,19 @@ class RedeemResult {
    * @returns {RedeemResult} the typed result
    */
   static fromResponse (statusCode, raw) {
+    const parsed = tryParseJson(raw);
     if (statusCode === 503) {
-      return new RedeemResult(statusCode, raw, {
+      const result = new RedeemResult(statusCode, raw, {
         status: RedeemStatus.UNCONFIRMED,
         context: RedeemStatus.UNCONFIRMED
       });
+      // The status word is kept as the cloud sent it, as for any answer.
+      result.statusRaw = parsed !== null && typeof parsed === 'object' &&
+        typeof parsed.status === 'string'
+        ? parsed.status
+        : undefined;
+      return result;
     }
-    const parsed = tryParseJson(raw);
     const isObject = parsed !== null && typeof parsed === 'object' &&
       !Array.isArray(parsed);
     // A body that is not a JSON object, or holds neither status nor
