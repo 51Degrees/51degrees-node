@@ -72,10 +72,9 @@ const build = (client) => new PipelineBuilder({ addJavaScriptBuilder: false })
 
 describe('cloud request engine cache', () => {
   // A default pipeline, with the Sequence Element giving each request a
-  // new session id. Once the engine has its evidence keys, as it does when
-  // a cloud engine is added, the cache key is built from those keys alone,
-  // so the session id does not stop a repeated request being served.
-  test('serves a repeated request from the cache in a default pipeline',
+  // session id and sequence. A request carrying either is made for one
+  // visitor, so the cache neither serves nor stores it.
+  test('serves no request from the cache in a default pipeline',
     async () => {
       const client = new CountingClient([baseJson]);
       const engine = new CloudRequestEngine({
@@ -93,8 +92,7 @@ describe('cloud request engine cache', () => {
         sessions.push(flowData.evidence.get('query.session-id'));
       }
       expect(typeof sessions[0]).toBe('string');
-      expect(sessions[0]).not.toBe(sessions[1]);
-      expect(client.posts).toBe(1);
+      expect(client.posts).toBe(2);
     });
 
   test('serves a repeated request from the cache with no cloud engine',
@@ -107,15 +105,13 @@ describe('cloud request engine cache', () => {
         requestClient: client,
         cache: new LruCache({ size: 10 })
       });
-      const pipeline = new PipelineBuilder().add(engine).build();
-      const sessions = [];
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine).build();
       for (let i = 0; i < 2; i++) {
         const flowData = pipeline.createFlowData();
         flowData.evidence.add('header.User-Agent', 'iPhone');
         await flowData.process();
-        sessions.push(flowData.evidence.get('query.session-id'));
       }
-      expect(sessions[0]).not.toBe(sessions[1]);
       expect(client.posts).toBe(1);
     });
 
@@ -127,7 +123,8 @@ describe('cloud request engine cache', () => {
         requestClient: client,
         cache: new LruCache({ size: 10 })
       });
-      const pipeline = new PipelineBuilder().add(engine).build();
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine).build();
       for (let i = 0; i < 3; i++) {
         const flowData = pipeline.createFlowData();
         flowData.evidence.add('header.User-Agent', 'iPhone');
@@ -188,10 +185,10 @@ describe('cloud request engine cache', () => {
       });
       const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
         .add(engine).build();
+      await engine.ready();
       const flowData = pipeline.createFlowData();
       flowData.evidence.add('header.User-Agent', 'iPhone');
-      const key = JSON.stringify(engine.evidenceKeyFilter
-        .filterEvidence(flowData.evidence.getAll()));
+      const key = engine.cacheKey(flowData);
       cache.put(key, new AspectDataDictionary({
         flowElement: engine,
         contents: { cloud: JSON.stringify({ ...baseJson, fodid: 'stale' }) }
@@ -210,5 +207,83 @@ describe('cloud request engine cache', () => {
       await request(pipeline);
       await request(pipeline);
       expect(client.posts).toBe(1);
+    });
+
+  // Two answers, one for each request, so a request served from the cache
+  // shows the first answer where it should show the second.
+  const twoAnswers = [
+    { ...baseJson, device: { ismobile: true } },
+    { ...baseJson, device: { ismobile: false } }
+  ];
+
+  const requestWith = async (pipeline, key, value) => {
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.User-Agent', 'iPhone');
+    flowData.evidence.add(key, value);
+    await flowData.process();
+    return JSON.parse(flowData.cloud.cloud);
+  };
+
+  // A query or cookie value whose name starts 51D_ is part of the cache
+  // key, in any case and including the name 51D_ alone, whether or not the
+  // cloud service lists it.
+  test.each([
+    'cookie.51D_BrowserTestsAnswer',
+    'query.51D_BrowserTestsAnswer',
+    'cookie.51D_',
+    'query.51d_',
+    'COOKIE.51d_Anything'
+  ])('gives requests that differ only in %s their own answers',
+    async (key) => {
+      const client = new CountingClient(twoAnswers);
+      const pipeline = build(client);
+      const first = await requestWith(pipeline, key, 'a');
+      const second = await requestWith(pipeline, key, 'b');
+      expect(client.posts).toBe(2);
+      expect(first.device.ismobile).toBe(true);
+      expect(second.device.ismobile).toBe(false);
+    });
+
+  test('serves a request with the same 51D_ value from the cache',
+    async () => {
+      const client = new CountingClient(twoAnswers);
+      const pipeline = build(client);
+      await requestWith(pipeline, 'cookie.51D_BrowserTestsAnswer', 'a');
+      const second =
+        await requestWith(pipeline, 'cookie.51D_BrowserTestsAnswer', 'a');
+      expect(client.posts).toBe(1);
+      expect(second.device.ismobile).toBe(true);
+    });
+
+  // With no evidence keys every cache key would be the same, so the cache
+  // is not used.
+  test('does not use the cache when the cloud lists no evidence keys',
+    async () => {
+      const client = new CountingClient(twoAnswers);
+      client.keys = [];
+      const pipeline = build(client);
+      const first = await request(pipeline);
+      const second = await request(pipeline);
+      expect(client.posts).toBe(2);
+      expect(first.device.ismobile).toBe(true);
+      expect(second.device.ismobile).toBe(false);
+    });
+
+  // The browser tests' script and a sealed HumanConfidence are found in any
+  // element of the response.
+  test.each([
+    ['a sealed HumanConfidence', { HumanConfidence: 'sealed-value' }],
+    ["the browser tests' script", { BrowserTestsJavaScript: 'run();' }]
+  ])('does not store or serve a response with %s under device',
+    async (name, values) => {
+      const client = new CountingClient([
+        { ...baseJson, device: { ismobile: true, ...values } },
+        { ...baseJson, device: { ismobile: false, ...values } }
+      ]);
+      const pipeline = build(client);
+      await request(pipeline);
+      const second = await request(pipeline);
+      expect(client.posts).toBe(2);
+      expect(second.device.ismobile).toBe(false);
     });
 });
