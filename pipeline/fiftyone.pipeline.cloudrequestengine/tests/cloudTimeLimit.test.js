@@ -22,12 +22,14 @@
 
 // Every request the Cloud Request Engine makes has a time limit, which is
 // TimeoutSeconds in cloud-request-engine.md, 2 by default. Requests that
-// arrive during a discovery attempt wait for that attempt. The first use
-// after the build's attempt has failed tries again, and once an attempt
-// since the build has failed, discovery waits for the recovery period,
-// RecoverySeconds, 60 by default, so requests fail at once rather than
-// queue. The servers here are local, one that accepts each connection
-// and never answers, and one that answers after a delay.
+// arrive during a discovery attempt wait for that attempt, and a cloud
+// engine takes the Cloud Request Engine's failure rather than asking
+// again. The first use after the build's attempt has failed tries again.
+// Once FailuresToEnterRecovery requests (10) have failed discovery within
+// FailuresWindowSeconds (100), discovery waits for the recovery period,
+// RecoverySeconds (60), so requests fail at once rather than queue. The
+// servers here are local, one that accepts each connection and never
+// answers, and one that answers after a delay.
 
 const path = require('path');
 const http = require('http');
@@ -51,15 +53,17 @@ const RESOURCE_KEY = 'AAAAAAAAAAAA';
 const DEFAULT_LIMIT_MILLISECONDS = 2000;
 
 // How long after its time limit a request may finish, to cover the timer,
-// closing the socket and the Pipeline recording the error. On a Windows
-// x64 desktop with Node.js 24, the slowest of 50 requests finished 85 to
-// 134 ms after the 2000 ms limit, and 27 to 94 ms after a 500 ms limit.
-// Each test logs what it measured, so a CI runner's figures are in its log.
+// closing the socket and the Pipeline recording the error. The slowest of
+// 50 requests finished under 140 ms after the limit on a Windows x64
+// desktop. Each test logs what it measured, so each CI runner's figures are
+// in its log.
 const MARGIN_MILLISECONDS = 1000;
 
 // How long a request held back by the recovery period may take, which
-// sends nothing. The slowest of 50 measured 21 to 29 ms on the same machine.
-const HELD_BACK_MILLISECONDS = 250;
+// sends nothing, and half the default time limit, so a request that waited
+// for the limit fails the test. The slowest of 50 took under 30 ms on the
+// same desktop.
+const HELD_BACK_MILLISECONDS = DEFAULT_LIMIT_MILLISECONDS / 2;
 
 // How many requests are processed at once.
 const CONCURRENT_REQUESTS = 50;
@@ -285,7 +289,11 @@ describe('a server that never answers', () => {
     expect(slowest(runs))
       .toBeLessThan(DEFAULT_LIMIT_MILLISECONDS + MARGIN_MILLISECONDS);
     for (const run of runs) {
-      expect(cloudError(run)).toContain('did not answer within 2 seconds');
+      expect(cloudError(run))
+        .toContain('did not complete its answer within 2 seconds');
+      // The cloud engine gives the same failure, without asking again.
+      expect(run.flowData.errors.device)
+        .toBe(run.flowData.errors.cloud);
     }
     // One attempt, shared by every request, so two more requests, and all
     // are closed.
@@ -295,7 +303,7 @@ describe('a server that never answers', () => {
   }, TEST_MILLISECONDS);
 
   test("requests that arrive during the build's attempt wait for it and " +
-    'for one more attempt at most', async () => {
+    'no more', async () => {
     const { pipeline } = pipelineFor({
       baseURL: server.baseURL,
       timeoutSeconds: 0.5
@@ -304,20 +312,21 @@ describe('a server that never answers', () => {
     expect(runs).not.toBe(STUCK);
     console.log(`${CONCURRENT_REQUESTS} requests during the build's ` +
       `attempt: slowest ${slowest(runs).toFixed(0)} ms, limit 500 ms`);
-    expect(slowest(runs)).toBeLessThan(2 * 500 + MARGIN_MILLISECONDS);
-    expect(server.accepted()).toBe(4);
+    expect(slowest(runs)).toBeLessThan(500 + MARGIN_MILLISECONDS);
+    expect(server.accepted()).toBe(2);
   }, TEST_MILLISECONDS);
 
-  test('after a failed attempt since the build, requests fail at once ' +
+  test('once enough requests have failed discovery, requests fail at once ' +
     'until the recovery period has passed, then one attempt is made',
   async () => {
     const { pipeline } = pipelineFor({
       baseURL: server.baseURL,
-      timeoutSeconds: 0.5,
       recoverySeconds: 1.5
     });
-    expect(await buildAttemptFailed(500)).toBe(true);
-    const first = await processMany(pipeline, 1);
+    expect(await buildAttemptFailed(DEFAULT_LIMIT_MILLISECONDS)).toBe(true);
+    // 50 requests fail one attempt, more than the 10 that start the
+    // recovery period.
+    const first = await processMany(pipeline, CONCURRENT_REQUESTS);
     expect(first).not.toBe(STUCK);
     const failedAt = performance.now();
     expect(server.accepted()).toBe(4);
@@ -329,7 +338,8 @@ describe('a server that never answers', () => {
     expect(slowest(heldBack)).toBeLessThan(HELD_BACK_MILLISECONDS);
     for (const run of heldBack) {
       expect(cloudError(run)).toContain('tries them again in');
-      expect(cloudError(run)).toContain('did not answer within 0.5 seconds');
+      expect(cloudError(run))
+        .toContain('did not complete its answer within 2 seconds');
     }
     expect(server.accepted()).toBe(4);
 
@@ -337,9 +347,29 @@ describe('a server that never answers', () => {
     const after = await processMany(pipeline, CONCURRENT_REQUESTS);
     expect(after).not.toBe(STUCK);
     console.log(`${CONCURRENT_REQUESTS} requests after the recovery ` +
-      `period: slowest ${slowest(after).toFixed(0)} ms, limit 500 ms`);
-    expect(slowest(after)).toBeLessThan(500 + MARGIN_MILLISECONDS);
+      `period: slowest ${slowest(after).toFixed(0)} ms, limit ` +
+      `${DEFAULT_LIMIT_MILLISECONDS} ms`);
+    expect(slowest(after))
+      .toBeLessThan(DEFAULT_LIMIT_MILLISECONDS + MARGIN_MILLISECONDS);
     // One more attempt, shared by every request, so two more requests.
+    expect(server.accepted()).toBe(6);
+  }, TEST_MILLISECONDS);
+
+  test('a quiet engine tries discovery again after a failure, until ' +
+    'failuresToEnterRecovery requests have failed', async () => {
+    const { pipeline } = pipelineFor({
+      baseURL: server.baseURL,
+      timeoutSeconds: 0.3,
+      failuresToEnterRecovery: 2
+    });
+    expect(await buildAttemptFailed(300)).toBe(true);
+    expect(await processMany(pipeline, 1)).not.toBe(STUCK);
+    expect(server.accepted()).toBe(4);
+    expect(await processMany(pipeline, 1)).not.toBe(STUCK);
+    expect(server.accepted()).toBe(6);
+    const heldBack = await processMany(pipeline, 1);
+    expect(heldBack).not.toBe(STUCK);
+    expect(cloudError(heldBack[0])).toContain('tries them again in');
     expect(server.accepted()).toBe(6);
   }, TEST_MILLISECONDS);
 
@@ -348,15 +378,43 @@ describe('a server that never answers', () => {
       const { pipeline } = pipelineFor({
         baseURL: server.baseURL,
         timeoutSeconds: 0.3,
-        recoverySeconds: 0
+        recoverySeconds: 0,
+        failuresToEnterRecovery: 1
       });
-      const first = await processMany(pipeline, 1);
-      expect(first).not.toBe(STUCK);
-      const sent = server.accepted();
-      const second = await processMany(pipeline, 1);
-      expect(second).not.toBe(STUCK);
-      expect(cloudError(second[0])).toContain('did not answer within');
-      expect(server.accepted()).toBeGreaterThan(sent);
+      expect(await buildAttemptFailed(300)).toBe(true);
+      for (let i = 0; i < 3; i++) {
+        expect(await processMany(pipeline, 1)).not.toBe(STUCK);
+      }
+      expect(server.accepted()).toBe(8);
+    }, TEST_MILLISECONDS);
+
+  test('a request client that ignores the signal is still stopped at the ' +
+    'time limit', async () => {
+    const never = () => new Promise(() => {});
+    const { pipeline } = pipelineFor({
+      baseURL: server.baseURL,
+      timeoutSeconds: 0.3,
+      requestClient: { get: never, post: never }
+    });
+    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
+    expect(runs).not.toBe(STUCK);
+    expect(slowest(runs)).toBeLessThan(300 + MARGIN_MILLISECONDS);
+    for (const run of runs) {
+      expect(cloudError(run))
+        .toContain('did not complete its answer within 0.3 seconds');
+    }
+  }, TEST_MILLISECONDS);
+
+  test('a request client that rejects with no value fails the request',
+    async () => {
+      const nothing = () => Promise.reject(undefined); // eslint-disable-line prefer-promise-reject-errors
+      const { pipeline } = pipelineFor({
+        baseURL: server.baseURL,
+        requestClient: { get: nothing, post: nothing }
+      });
+      const runs = await processMany(pipeline, 1);
+      expect(runs).not.toBe(STUCK);
+      expect(runs[0].flowData.errors.cloud).toBeDefined();
     }, TEST_MILLISECONDS);
 
   test('the request client stops a request when its signal is aborted',
@@ -407,17 +465,41 @@ describe('a server that answers after a delay', () => {
       `slowest ${slowest(runs).toFixed(0)} ms, limit 500 ms`);
     expect(slowest(runs)).toBeLessThan(500 + MARGIN_MILLISECONDS);
     for (const run of runs) {
-      expect(cloudError(run)).toContain('did not answer within 0.5 seconds');
+      expect(cloudError(run))
+        .toContain('did not complete its answer within 0.5 seconds');
     }
     expect(await waitFor(() => server.open() === 0, MARGIN_MILLISECONDS))
       .toBe(true);
+  }, TEST_MILLISECONDS);
+
+  test('a data request whose connection closes part way through the ' +
+    'answer fails', async () => {
+    server = await start(http.createServer((req, res) => {
+      const route = routeOf(req.url);
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (route === 'json') {
+        res.write('{"device": ');
+        setTimeout(() => req.socket.destroy(), 50);
+        return;
+      }
+      res.end(JSON.stringify(ANSWERS[route]));
+    }));
+    const { engine, pipeline } = pipelineFor({ baseURL: server.baseURL });
+    await engine.ready();
+    const runs = await processMany(pipeline, 1);
+    expect(runs).not.toBe(STUCK);
+    expect(slowest(runs)).toBeLessThan(DEFAULT_LIMIT_MILLISECONDS);
+    expect(runs[0].flowData.errors.cloud).toBeDefined();
   }, TEST_MILLISECONDS);
 });
 
 describe('options', () => {
   test.each([
     ['timeoutSeconds'],
-    ['recoverySeconds']
+    ['recoverySeconds'],
+    ['failuresToEnterRecovery'],
+    ['failuresWindowSeconds']
   ])('%s that is not a number is refused when the engine is built',
     (name) => {
       expect(() => new CloudRequestEngine({

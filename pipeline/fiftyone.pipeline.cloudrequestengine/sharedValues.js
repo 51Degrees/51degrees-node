@@ -25,9 +25,12 @@ module.exports = {
   // The path below the base URL of the data route that takes no resource
   // key, used when the engine authenticates on a license key alone.
   licenseDataPath: 'json',
-  // The longest a request to the cloud service may take, and how long
-  // discovery waits after a failed attempt, as TimeoutSeconds and
-  // RecoverySeconds in cloud-request-engine.md give them.
+  // The longest a request to the cloud service may take, and the recovery
+  // period for discovery, as TimeoutSeconds, RecoverySeconds,
+  // FailuresToEnterRecovery and FailuresWindowSeconds in
+  // cloud-request-engine.md give them.
   timeoutSecondsDefault: 2,
-  recoverySecondsDefault: 60
+  recoverySecondsDefault: 60,
+  failuresToEnterRecoveryDefault: 10,
+  failuresWindowSecondsDefault: 100
 };

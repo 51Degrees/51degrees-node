@@ -69,18 +69,16 @@ class RecoveringClient extends MockRequestClient {
  *
  * @param {MockRequestClient} requestClient the stand-in cloud service
  * @param {Array<string>} requestedProperties the Requested Properties
- * @param {number} [recoverySeconds] the engine's recovery period
  * @returns {object} the Pipeline and both engines
  */
-const build = (requestClient, requestedProperties, recoverySeconds) => {
+const build = (requestClient, requestedProperties) => {
   const device = new CloudEngine();
   device.dataKey = 'device';
   const request = new CloudRequestEngine({
     resourceKey: RESOURCE_KEY,
     baseURL: BASE_URL,
     requestClient,
-    requestedProperties,
-    recoverySeconds
+    requestedProperties
   });
   const pipeline = new PipelineBuilder({
     addJavaScriptBuilder: false,
@@ -114,8 +112,7 @@ test('Property metadata is the cloud service\'s, not the Requested Properties',
 test('metadata is absent while discovery fails and arrives once it succeeds',
   async () => {
     const client = new RecoveringClient();
-    // With no recovery period, the next request tries discovery again.
-    const { pipeline, request, device } = build(client, undefined, 0);
+    const { pipeline, request, device } = build(client);
 
     const failed = await processOne(pipeline);
 

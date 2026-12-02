@@ -87,9 +87,9 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
    * @param {number} [options.recoverySeconds] This setting only affects
    * cloud engine, not on-premise.
    * How long the cloud request engine waits before it tries discovery
-   * again, once an attempt made after the build has failed. Requests in
-   * that time fail at once. 60 by default, and zero or less means the next
-   * request tries again.
+   * again, once 10 requests within 100 seconds have failed discovery with
+   * no answer or a 5xx. Requests in that time fail at once. 60 by default,
+   * and zero or less means there is no wait.
    *
    */
   constructor (

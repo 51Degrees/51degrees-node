@@ -59,9 +59,10 @@ class DeviceDetectionCloudPipelineBuilder extends PipelineBuilder {
    * the cloud service may take before it is stopped and fails. 2 by
    * default, and zero or less means no limit.
    * @param {number} [options.recoverySeconds] how long the cloud request
-   * engine waits before it tries discovery again, once an attempt made
-   * after the build has failed. Requests in that time fail at once. 60 by
-   * default, and zero or less means the next request tries again.
+   * engine waits before it tries discovery again, once 10 requests within
+   * 100 seconds have failed discovery with no answer or a 5xx. Requests in
+   * that time fail at once. 60 by default, and zero or less means there is
+   * no wait.
    * @param {boolean} [options.suppressProcessExceptions] If false (the
    * default) the first error thrown while processing is re-thrown from
    * flowData.process(); if true, errors are stored on flowData.errors and

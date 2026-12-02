@@ -70,10 +70,19 @@ const unloggedBuildFailures = new WeakMap();
 const discoveredKeys = new WeakMap();
 const discoveredProperties = new WeakMap();
 
-// For an engine whose discovery failed again after the build, when
-// discovery may next be tried, as a performance.now() time, and the
-// failure, so that until then nothing waits for discovery.
+// For an engine in its recovery period, when discovery may next be tried,
+// as a performance.now() time, and the failure, so that until then nothing
+// waits for discovery.
 const discoveryHeldBack = new WeakMap();
+
+// For each engine, the performance.now() times of the requests whose
+// discovery failed since the build, within the failures window.
+const discoveryFailures = new WeakMap();
+
+// The failures of the attempt made when the engine was built, which the
+// specification answers with a retry on first use rather than a recovery
+// period, so they are not counted.
+const buildFailures = new WeakSet();
 
 // The errors given to a request that discoveryHeldBack stopped, which made
 // no request, so they are not logged as a failed discovery.
@@ -87,9 +96,9 @@ const LONGEST_TIMER_MILLISECONDS = 2147483647;
 
 // A request to the cloud service that reached the time limit, given the
 // address and the limit in seconds.
-const REQUEST_TIMED_OUT = "The cloud service at '%s' did not answer " +
-  'within %s seconds, so the request was stopped. The Cloud Request ' +
-  "Engine's timeoutSeconds option sets the time limit.";
+const REQUEST_TIMED_OUT = "The cloud service at '%s' did not complete its " +
+  'answer within %s seconds, so the request was stopped. The Cloud ' +
+  "Request Engine's timeoutSeconds option sets the time limit.";
 
 // A request made while discovery is held back, given the seconds left and
 // the failure.
@@ -101,22 +110,40 @@ const DISCOVERY_HELD_BACK = "The Cloud Request Engine's discovery " +
 const SECONDS_NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', " +
   'which is not a number of seconds.';
 
+// A number option that is not a number, given its name and value.
+const NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', which " +
+  'is not a number.';
+
 /**
- * Holds discovery back for the engine's recovery period after an attempt
- * made since the build has failed transiently. One attempt is shared by
- * every request waiting for it, so its failure is the failure of all of
- * them, and trying again at once would make the next requests wait for the
- * time limit too.
+ * Counts a request whose discovery failed since the build in a way that
+ * would not stop the build, such as no answer or a 5xx. Once
+ * failuresToEnterRecovery requests have failed within
+ * failuresWindowSeconds, discovery is held back for recoverySeconds, as
+ * Recovery Mode in cloud-request-engine.md describes. Each request waiting
+ * for a failed attempt counts, so a busy engine starts the recovery period
+ * after one failed attempt, and a quiet one after a few.
  *
  * @param {CloudRequestEngine} engine the engine
- * @param {*} errors what the attempt failed with
+ * @param {*} errors what the request's discovery failed with
  */
-function holdBackDiscovery (engine, errors) {
-  if (engine.recoverySeconds > 0 && transientFailures.has(errors)) {
+function countDiscoveryFailure (engine, errors) {
+  if (!(engine.recoverySeconds > 0) ||
+    transientFailures.has(errors) === false || buildFailures.has(errors)) {
+    return;
+  }
+  const now = performance.now();
+  const windowMilliseconds = engine.failuresWindowSeconds * 1000;
+  const times = (discoveryFailures.get(engine) || [])
+    .filter((time) => now - time < windowMilliseconds);
+  times.push(now);
+  if (times.length >= engine.failuresToEnterRecovery) {
+    discoveryFailures.delete(engine);
     discoveryHeldBack.set(engine, {
-      until: performance.now() + engine.recoverySeconds * 1000,
+      until: now + engine.recoverySeconds * 1000,
       failure: errors.map((error) => error.message).join(' ')
     });
+  } else {
+    discoveryFailures.set(engine, times);
   }
 }
 
@@ -187,6 +214,31 @@ function timedRequest (engine, url, send) {
 }
 
 /**
+ * Reads a number setting.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultValue the value when the setting is absent
+ * @param {string} [refusal] the error's text, given the name and value
+ * @returns {number} the number, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function numberSetting (value, name, defaultValue, refusal = NOT_NUMBER) {
+  if (value === undefined || value === null ||
+    (typeof value === 'string' && value.trim() === '')) {
+    return defaultValue;
+  }
+  const number = typeof value === 'number' || typeof value === 'string'
+    ? Number(value)
+    : NaN;
+  if (Number.isNaN(number)) {
+    throw new TypeError(util.format(refusal, name, value));
+  }
+  return number;
+}
+
+/**
  * Reads a setting given in seconds.
  *
  * @param {*} value the setting
@@ -197,18 +249,7 @@ function timedRequest (engine, url, send) {
  * @throws {TypeError} when the setting is not a number
  */
 function secondsSetting (value, name, defaultSeconds) {
-  if (value === undefined || value === null ||
-    (typeof value === 'string' && value.trim() === '')) {
-    return defaultSeconds;
-  }
-  const seconds = typeof value === 'number' || typeof value === 'string'
-    ? Number(value)
-    : NaN;
-  if (Number.isNaN(seconds)) {
-    throw new TypeError(util.format(
-      SECONDS_NOT_NUMBER, name, value));
-  }
-  return seconds;
+  return numberSetting(value, name, defaultSeconds, SECONDS_NOT_NUMBER);
 }
 
 /**
@@ -265,11 +306,9 @@ function useDiscoveryState (engine, state) {
  * next one asks again.
  *
  * The first use after the build's attempt has failed tries again, as
- * cloud-request-engine.md lines 259 to 264 require. Once an attempt made
- * since the build has failed transiently, no attempt is made for the
- * engine's recovery period, and callers are refused at once (see
- * holdBackDiscovery). So a caller that waited for the build's attempt can
- * wait for one more attempt, and every later caller waits for one at most.
+ * cloud-request-engine.md lines 259 to 264 require. While the engine is in
+ * its recovery period (see countDiscoveryFailure), no attempt is made and
+ * callers other than the build are refused at once.
  *
  * @param {CloudRequestEngine} engine the engine
  * @param {boolean} [forBuild] true for the attempt made when the engine is
@@ -289,8 +328,12 @@ function discover (engine, forBuild = false) {
       [engine.getEvidenceKeys(), engine.fetchProperties()])
       .then(() => engine)
       .finally(() => discoveryAttempts.delete(engine));
-    if (forBuild === false) {
-      attempt.catch((errors) => holdBackDiscovery(engine, errors));
+    if (forBuild) {
+      attempt.catch((errors) => {
+        if (errors !== null && typeof errors === 'object') {
+          buildFailures.add(errors);
+        }
+      });
     }
     discoveryAttempts.set(engine, attempt);
   }
@@ -540,11 +583,18 @@ class CloudRequestEngine extends Engine {
    * the cloud service may take, from when it starts until its answer has
    * arrived in full, after which it is stopped and fails. 2 by default.
    * Zero or less means no limit.
-   * @param {number} [options.recoverySeconds] how long the engine waits
-   * before it tries discovery again, once an attempt made after the build
-   * has failed in a way that would not stop the build, such as no answer
-   * or a 5xx. Requests in that time fail at once. 60 by default. Zero or
-   * less means discovery is tried again by the next request.
+   * @param {number} [options.recoverySeconds] the recovery period, being
+   * how long the engine waits before it tries discovery again once
+   * failuresToEnterRecovery requests have failed discovery within
+   * failuresWindowSeconds, counting failures that would not stop the
+   * build, such as no answer or a 5xx. Requests in that time fail at once.
+   * 60 by default. Zero or less means there is no recovery period.
+   * @param {number} [options.failuresToEnterRecovery] how many requests
+   * must fail discovery within failuresWindowSeconds to start the recovery
+   * period. 10 by default.
+   * @param {number} [options.failuresWindowSeconds] the time within which
+   * failuresToEnterRecovery requests must fail discovery to start the
+   * recovery period. 100 by default.
    */
   constructor (
     {
@@ -556,7 +606,9 @@ class CloudRequestEngine extends Engine {
       requestClient,
       discoveryState,
       timeoutSeconds,
-      recoverySeconds
+      recoverySeconds,
+      failuresToEnterRecovery,
+      failuresWindowSeconds
     }) {
     super(...arguments);
 
@@ -569,12 +621,19 @@ class CloudRequestEngine extends Engine {
     this.requestedProperties = propertyNames(requestedProperties);
     refuseInvalidCredentials(this);
 
-    // TimeoutSeconds and RecoverySeconds in cloud-request-engine.md.
+    // TimeoutSeconds, RecoverySeconds, FailuresToEnterRecovery and
+    // FailuresWindowSeconds in cloud-request-engine.md.
     this.timeoutSeconds = secondsSetting(
       timeoutSeconds, 'timeoutSeconds', sharedValues.timeoutSecondsDefault);
     this.recoverySeconds = secondsSetting(
       recoverySeconds, 'recoverySeconds',
       sharedValues.recoverySecondsDefault);
+    this.failuresToEnterRecovery = numberSetting(
+      failuresToEnterRecovery, 'failuresToEnterRecovery',
+      sharedValues.failuresToEnterRecoveryDefault);
+    this.failuresWindowSeconds = secondsSetting(
+      failuresWindowSeconds, 'failuresWindowSeconds',
+      sharedValues.failuresWindowSecondsDefault);
 
     // Set once the requested properties have been compared with an answer.
     this.notCoveredReported = false;
@@ -829,7 +888,10 @@ class CloudRequestEngine extends Engine {
         this.discovery = undefined;
       });
     }
-    return this.discovery.then(() => super.process(flowData));
+    return this.discovery.then(() => super.process(flowData), (errors) => {
+      countDiscoveryFailure(this, errors);
+      throw errors;
+    });
   }
 
   /**
@@ -918,6 +980,10 @@ class CloudRequestEngine extends Engine {
       Object.prototype.hasOwnProperty.call(response, 'content')) {
       content = response.content;
     }
+    // A request client given in the options can reject with no value.
+    const answer = response !== null && typeof response === 'object'
+      ? response
+      : {};
 
     // The cloud's errors can name the license key it was sent, so the key
     // is masked before the text goes into an error.
@@ -927,8 +993,8 @@ class CloudRequestEngine extends Engine {
     errors.forEach(function (errorText) {
       cloudErrors.push(new CloudRequestError(
         LicenseKeys.mask(errorText, licenseKey),
-        response.headers,
-        response.statusCode));
+        answer.headers,
+        answer.statusCode));
     });
 
     // With no entry to give, a failed answer is described by its status,
@@ -936,9 +1002,9 @@ class CloudRequestEngine extends Engine {
     // stopped at the time limit says so in its own words.
     if (cloudErrors.length === 0) {
       let message;
-      if (response.statusCode > 299) {
+      if (answer.statusCode > 299) {
         message = `Cloud service at '${url}' returned status code ` +
-          `'${response.statusCode}' with content ${content}`;
+          `'${answer.statusCode}' with content ${content}`;
       } else if (timeLimitErrors.has(response)) {
         message = content;
       } else {
@@ -946,8 +1012,8 @@ class CloudRequestEngine extends Engine {
       }
       cloudErrors.push(new CloudRequestError(
         LicenseKeys.mask(message, licenseKey),
-        response.headers,
-        response.statusCode));
+        answer.headers,
+        answer.statusCode));
     }
 
     return cloudErrors;
