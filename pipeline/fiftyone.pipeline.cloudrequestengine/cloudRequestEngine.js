@@ -252,6 +252,20 @@ function onlyAsyncReadersFollow (engine, pipeline) {
 }
 
 /**
+ * Whether the engine is a subclass that does not mark its own class with
+ * readsLazyPropertiesAsync. Such a subclass, such as one written for an
+ * earlier release, may read the response with get once this engine's
+ * processInternal has finished, so the engine waits for the response.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @returns {boolean} true when the engine is such a subclass
+ */
+function isUnmarkedSubclass (engine) {
+  return !Object.prototype.hasOwnProperty.call(
+    Object.getPrototypeOf(engine), 'readsLazyPropertiesAsync');
+}
+
+/**
  * Logs, once for an engine, that its endpoint came from the deprecated
  * variable name. An engine has no Pipeline to log to when it is built, so
  * the first FlowData it processes carries the message.
@@ -622,7 +636,9 @@ class CloudRequestEngine extends Engine {
    * When an element that runs after this engine is not one that reads lazy
    * properties with getAsync (see onlyAsyncReadersFollow), such as a
    * customer's own element or an engine from an earlier release, the
-   * response is waited for here, so that element can read it with get.
+   * response is waited for here, so that element can read it with get. So
+   * it is when this engine is a subclass that is not marked (see
+   * isUnmarkedSubclass), which may read it with get once this returns.
    *
    * @param {FlowData} flowData flowData to process
    * @returns {Promise<void>} resolves once the Element Data is set, and the
@@ -638,7 +654,8 @@ class CloudRequestEngine extends Engine {
       madeForOneRequest.add(data);
     }
     flowData.setElementData(data);
-    if (onlyAsyncReadersFollow(this, flowData.pipeline)) {
+    if (onlyAsyncReadersFollow(this, flowData.pipeline) &&
+      !isUnmarkedSubclass(this)) {
       return Promise.resolve();
     }
     // A failed request is recorded once, by the Pipeline, as this engine's

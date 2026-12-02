@@ -303,6 +303,34 @@ describe('The Cloud Request Engine response, before an element that reads ' +
       expect(oldStyle.seen).toEqual(client.json);
     });
 
+  // A subclass of the engine written for an earlier release reads the
+  // response with get once the engine's own processing has finished.
+  test.each([
+    ['a marked engine', () => [deviceEngine()]],
+    ['nothing', () => []]
+  ])('is waited for by a subclass of the engine that reads it with get, ' +
+    'followed by %s', async (after, followers) => {
+    class OldStyleRequestEngine extends CloudRequestEngine {
+      processInternal (flowData) {
+        return super.processInternal(flowData).then(() => {
+          this.seen = JSON.parse(flowData.get('cloud').get('cloud'));
+        });
+      }
+    }
+    const client = new HeldClient();
+    const engine = new OldStyleRequestEngine({
+      resourceKey: 'AAAAAAAAAAAA',
+      requestClient: client
+    });
+    const builder = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(engine);
+    followers().forEach((element) => builder.add(element));
+    const flowData = await processHeld(builder.build(), client,
+      () => client.answer());
+    expect(Object.keys(flowData.errors)).toEqual([]);
+    expect(engine.seen).toEqual(client.json);
+  });
+
   test('is not waited for when only marked elements follow', async () => {
     const client = new HeldClient();
     const engine = new CloudRequestEngine({
