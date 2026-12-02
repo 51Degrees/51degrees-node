@@ -120,8 +120,7 @@ const AGE_WARNING = 'This example is using a data file that is more ' +
 const withoutAgeWarning = (stderr) => stderr
   .split(/\r?\n/)
   .filter((line) => !line.startsWith(AGE_WARNING))
-  .join('\n')
-  .trim();
+  .join('\n');
 
 // Checks the example finished and wrote nothing to its error output
 // other than the data file age warning, wrote each of the texts, and
