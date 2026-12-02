@@ -20,5 +20,8 @@ try {
         Write-Host "::error title=Unit tests failed::$_"
         New-Item -ItemType Directory -Force 'test-results' | Out-Null
         Set-Content -Path $unitTestsFailed -Value "$_"
+        # The failure is recorded, so the exit code npm left must not stop
+        # the run before the integration tests.
+        $global:LASTEXITCODE = 0
     }
 } finally { Pop-Location }
