@@ -32,6 +32,7 @@ const LicenseKeys = require('fiftyone.pipeline.core').LicenseKeys;
 const sharedValues = require('./sharedValues');
 const errorMessages = require('./errorMessages');
 const RequestClient = require('./requestClient');
+const RequestClientError = require('./requestClientError');
 const CloudRequestError = require('./cloudRequestError');
 const CloudDiscoveryState = require('./cloudDiscoveryState');
 
@@ -68,6 +69,147 @@ const unloggedBuildFailures = new WeakMap();
 // accessible properties answer as JSON text, for getDiscoveryState.
 const discoveredKeys = new WeakMap();
 const discoveredProperties = new WeakMap();
+
+// For an engine whose discovery failed again after the build, when
+// discovery may next be tried, as a performance.now() time, and the
+// failure, so that until then nothing waits for discovery.
+const discoveryHeldBack = new WeakMap();
+
+// The errors given to a request that discoveryHeldBack stopped, which made
+// no request, so they are not logged as a failed discovery.
+const heldBackErrors = new WeakSet();
+
+// The errors the time limit gives, whose message is used as it is.
+const timeLimitErrors = new WeakSet();
+
+// The longest delay setTimeout accepts. A longer one fires straight away.
+const LONGEST_TIMER_MILLISECONDS = 2147483647;
+
+// A request to the cloud service that reached the time limit, given the
+// address and the limit in seconds.
+const REQUEST_TIMED_OUT = "The cloud service at '%s' did not answer " +
+  'within %s seconds, so the request was stopped. The Cloud Request ' +
+  "Engine's timeoutSeconds option sets the time limit.";
+
+// A request made while discovery is held back, given the seconds left and
+// the failure.
+const DISCOVERY_HELD_BACK = "The Cloud Request Engine's discovery " +
+  'requests failed, so it tries them again in %s seconds and sends no ' +
+  'request to the cloud service until then. %s';
+
+// A seconds option that is not a number, given its name and value.
+const SECONDS_NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', " +
+  'which is not a number of seconds.';
+
+/**
+ * Holds discovery back for the engine's recovery period after an attempt
+ * made since the build has failed transiently. One attempt is shared by
+ * every request waiting for it, so its failure is the failure of all of
+ * them, and trying again at once would make the next requests wait for the
+ * time limit too.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {*} errors what the attempt failed with
+ */
+function holdBackDiscovery (engine, errors) {
+  if (engine.recoverySeconds > 0 && transientFailures.has(errors)) {
+    discoveryHeldBack.set(engine, {
+      until: performance.now() + engine.recoverySeconds * 1000,
+      failure: errors.map((error) => error.message).join(' ')
+    });
+  }
+}
+
+/**
+ * The errors for a request made while discovery is held back, saying when
+ * it is tried again and why it failed, or undefined when it is not held
+ * back.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @returns {Array<CloudRequestError>|undefined} the errors, or undefined
+ */
+function heldBackRefusal (engine) {
+  const held = discoveryHeldBack.get(engine);
+  if (held === undefined) {
+    return undefined;
+  }
+  const left = held.until - performance.now();
+  if (left <= 0) {
+    discoveryHeldBack.delete(engine);
+    return undefined;
+  }
+  const errors = [new CloudRequestError(util.format(
+    DISCOVERY_HELD_BACK, (left / 1000).toFixed(1),
+    held.failure))];
+  heldBackErrors.add(errors);
+  return errors;
+}
+
+/**
+ * Makes a request through the engine's request client within the engine's
+ * time limit. At the limit the promise rejects with an error that says so,
+ * whatever the client does, and the signal given to the client is aborted,
+ * which stops the request wherever it has got to.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {string} url the address, for the error
+ * @param {Function} send makes the request, given the options for the
+ * client, and returns its promise
+ * @returns {Promise<string>} the answer
+ */
+function timedRequest (engine, url, send) {
+  const limit = Math.min(engine.timeoutSeconds * 1000,
+    LONGEST_TIMER_MILLISECONDS);
+  if (!(limit > 0)) {
+    return send(undefined);
+  }
+  const controller = new AbortController();
+  // A client that throws before it has sent anything throws to the caller
+  // as it would with no time limit.
+  const sent = send({ signal: controller.signal });
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () {
+      const message = util.format(REQUEST_TIMED_OUT, url,
+        engine.timeoutSeconds);
+      const error = new RequestClientError(message, { content: message });
+      timeLimitErrors.add(error);
+      reject(error);
+      controller.abort();
+    }, limit);
+    Promise.resolve(sent).then(function (body) {
+      clearTimeout(timer);
+      resolve(body);
+    }, function (error) {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+/**
+ * Reads a setting given in seconds.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultSeconds the value when the setting is absent
+ * @returns {number} the seconds, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function secondsSetting (value, name, defaultSeconds) {
+  if (value === undefined || value === null ||
+    (typeof value === 'string' && value.trim() === '')) {
+    return defaultSeconds;
+  }
+  const seconds = typeof value === 'number' || typeof value === 'string'
+    ? Number(value)
+    : NaN;
+  if (Number.isNaN(seconds)) {
+    throw new TypeError(util.format(
+      SECONDS_NOT_NUMBER, name, value));
+  }
+  return seconds;
+}
 
 /**
  * The properties of each product in an accessible properties answer, as
@@ -118,18 +260,38 @@ function useDiscoveryState (engine, state) {
 
 /**
  * Makes both discovery requests, or gives the attempt the engine is already
- * making, so that one attempt is made at a time. An attempt that has ended
- * is forgotten, so the next one asks again.
+ * making, so that one attempt is made at a time and no caller waits for
+ * longer than one attempt. An attempt that has ended is forgotten, so the
+ * next one asks again.
+ *
+ * The first use after the build's attempt has failed tries again, as
+ * cloud-request-engine.md lines 259 to 264 require. Once an attempt made
+ * since the build has failed transiently, no attempt is made for the
+ * engine's recovery period, and callers are refused at once (see
+ * holdBackDiscovery). So a caller that waited for the build's attempt can
+ * wait for one more attempt, and every later caller waits for one at most.
  *
  * @param {CloudRequestEngine} engine the engine
+ * @param {boolean} [forBuild] true for the attempt made when the engine is
+ * built
  * @returns {Promise<CloudRequestEngine>} the engine, once both are answered
  */
-function discover (engine) {
+function discover (engine, forBuild = false) {
   let attempt = discoveryAttempts.get(engine);
   if (attempt === undefined) {
-    attempt = Promise.all([engine.getEvidenceKeys(), engine.fetchProperties()])
+    if (forBuild === false) {
+      const refusal = heldBackRefusal(engine);
+      if (refusal !== undefined) {
+        return Promise.reject(refusal);
+      }
+    }
+    attempt = Promise.all(
+      [engine.getEvidenceKeys(), engine.fetchProperties()])
       .then(() => engine)
       .finally(() => discoveryAttempts.delete(engine));
+    if (forBuild === false) {
+      attempt.catch((errors) => holdBackDiscovery(engine, errors));
+    }
     discoveryAttempts.set(engine, attempt);
   }
   return attempt;
@@ -374,6 +536,15 @@ class CloudRequestEngine extends Engine {
    * discovery request.
    * A blank value is the option unset, so the engine discovers for
    * itself, and text that is not the copy's JSON is refused.
+   * @param {number} [options.timeoutSeconds] the longest each request to
+   * the cloud service may take, from when it starts until its answer has
+   * arrived in full, after which it is stopped and fails. 2 by default.
+   * Zero or less means no limit.
+   * @param {number} [options.recoverySeconds] how long the engine waits
+   * before it tries discovery again, once an attempt made after the build
+   * has failed in a way that would not stop the build, such as no answer
+   * or a 5xx. Requests in that time fail at once. 60 by default. Zero or
+   * less means discovery is tried again by the next request.
    */
   constructor (
     {
@@ -383,7 +554,9 @@ class CloudRequestEngine extends Engine {
       baseURL,
       cloudRequestOrigin,
       requestClient,
-      discoveryState
+      discoveryState,
+      timeoutSeconds,
+      recoverySeconds
     }) {
     super(...arguments);
 
@@ -395,6 +568,13 @@ class CloudRequestEngine extends Engine {
     this.licenseKey = keyText(licenseKey);
     this.requestedProperties = propertyNames(requestedProperties);
     refuseInvalidCredentials(this);
+
+    // TimeoutSeconds and RecoverySeconds in cloud-request-engine.md.
+    this.timeoutSeconds = secondsSetting(
+      timeoutSeconds, 'timeoutSeconds', sharedValues.timeoutSecondsDefault);
+    this.recoverySeconds = secondsSetting(
+      recoverySeconds, 'recoverySeconds',
+      sharedValues.recoverySecondsDefault);
 
     // Set once the requested properties have been compared with an answer.
     this.notCoveredReported = false;
@@ -455,7 +635,8 @@ class CloudRequestEngine extends Engine {
       // Both discovery requests are made now, so that in the normal case
       // the engine is ready to process once it is built
       // (cloud-request-engine.md line 241).
-      discover(this).catch((errors) => reportBuildFailure(this, errors));
+      discover(this, true)
+        .catch((errors) => reportBuildFailure(this, errors));
     }
   }
 
@@ -507,6 +688,11 @@ class CloudRequestEngine extends Engine {
     discover(this).then(function () {
       resolveCallback(self);
     }).catch(function (errors) {
+      if (heldBackErrors.has(errors)) {
+        // No request was made, so there is no failure to log.
+        rejectCallback(errors);
+        return;
+      }
       self.errors = errors;
       if (self.pipelines) {
         // Log error on all pipelines engine is attached to
@@ -625,8 +811,9 @@ class CloudRequestEngine extends Engine {
    * is in the pipeline, because the cache key is built from the evidence
    * keys. A process that starts while a discovery attempt is under way,
    * such as the one made when the engine was built, shares its answer. A
-   * process that starts after discovery failed tries again, and a failure
-   * is the process error.
+   * process that starts after discovery failed tries again, unless the
+   * engine is waiting out its recovery period, and a failure is the process
+   * error.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise} resolved once the FlowData is processed
@@ -745,12 +932,18 @@ class CloudRequestEngine extends Engine {
     });
 
     // With no entry to give, a failed answer is described by its status,
-    // and a request that got no answer by the reason it failed.
+    // and a request that got no answer by the reason it failed. A request
+    // stopped at the time limit says so in its own words.
     if (cloudErrors.length === 0) {
-      const message = response.statusCode > 299
-        ? `Cloud service at '${url}' returned status code ` +
-          `'${response.statusCode}' with content ${content}`
-        : 'Error parsing response - ' + content;
+      let message;
+      if (response.statusCode > 299) {
+        message = `Cloud service at '${url}' returned status code ` +
+          `'${response.statusCode}' with content ${content}`;
+      } else if (timeLimitErrors.has(response)) {
+        message = content;
+      } else {
+        message = 'Error parsing response - ' + content;
+      }
       cloudErrors.push(new CloudRequestError(
         LicenseKeys.mask(message, licenseKey),
         response.headers,
@@ -804,19 +997,23 @@ class CloudRequestEngine extends Engine {
       const url = engine.baseURL + 'accessibleproperties';
       let request;
       if (engine.licenseKey === '') {
-        request = engine.requestClient.get(
-          url + '?resource=' + engine.resourceKey,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.get(
+            url + '?resource=' + engine.resourceKey,
+            engine.cloudRequestOrigin,
+            options));
       } else {
         const credentials = {};
         if (engine.resourceKey !== '') {
           credentials.resource = engine.resourceKey;
         }
         credentials.license = engine.licenseKey;
-        request = engine.requestClient.post(
-          url,
-          credentials,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.post(
+            url,
+            credentials,
+            engine.cloudRequestOrigin,
+            options));
       }
 
       request
@@ -922,10 +1119,11 @@ class CloudRequestEngine extends Engine {
         content.values = engine.requestedProperties.join(',');
       }
 
-      engine.requestClient.post(
+      timedRequest(engine, url, (options) => engine.requestClient.post(
         url,
         content,
-        engine.cloudRequestOrigin)
+        engine.cloudRequestOrigin,
+        options))
         .then(function (body) {
           let answer;
           try {
@@ -998,7 +1196,8 @@ class CloudRequestEngine extends Engine {
     const engine = this;
     const url = this.baseURL + 'evidencekeys';
     return new Promise(function (resolve, reject) {
-      engine.requestClient.get(url, engine.cloudRequestOrigin)
+      timedRequest(engine, url, (options) =>
+        engine.requestClient.get(url, engine.cloudRequestOrigin, options))
         .then(function (body) {
           const failures = engine.answerErrors(body, url);
           if (failures.length > 0) {

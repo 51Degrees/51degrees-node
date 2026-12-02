@@ -108,6 +108,16 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * cloud engine, not on-premise.
    * Set the value to use for the Origin header when making requests to the
    * cloud service.
+   * @param {number} [options.timeoutSeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * The longest each request to the cloud service may take before it is
+   * stopped and fails. 2 by default, and zero or less means no limit.
+   * @param {number} [options.recoverySeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * How long the cloud request engine waits before it tries discovery
+   * again, once an attempt made after the build has failed. Requests in
+   * that time fail at once. 60 by default, and zero or less means the next
+   * request tries again.
    *
    */
   constructor (
@@ -131,7 +141,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
       allowUnmatched = false,
       updateOnStart = false,
       cloudEndPoint = null,
-      cloudRequestOrigin = null
+      cloudRequestOrigin = null,
+      timeoutSeconds = null,
+      recoverySeconds = null
     }) {
     super(...arguments);
 
@@ -189,7 +201,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
           requestedProperties,
           baseURL: cloudEndPoint,
           cloudRequestOrigin,
-          cache
+          cache,
+          timeoutSeconds,
+          recoverySeconds
         }));
 
       // Then add the cloud device detection engine
