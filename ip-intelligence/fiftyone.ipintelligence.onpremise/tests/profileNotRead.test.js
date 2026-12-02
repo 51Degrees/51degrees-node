@@ -21,9 +21,8 @@
  * ********************************************************************* */
 
 // The native profiles collection gives null for a profile it could not
-// load, such as when every entry of its cache is in use. The engine's
-// profiles() stops with an error naming the profile, and never gives the
-// null to the native metadata, which reads it.
+// load. The engine's profiles() then stops with an error naming the
+// profile, and never passes the null on to the native metadata.
 
 const IpIntelligenceOnPremise = require('../ipIntelligenceOnPremise');
 
