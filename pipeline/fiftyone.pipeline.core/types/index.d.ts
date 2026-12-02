@@ -10,7 +10,7 @@ export let ErrorMessages: {
     flowDataFinished: string;
     flowDataProcessed: string;
     elementDataFinished: string;
-    usageSharingNotLast: string;
+    usageSharingMoved: string;
 };
 export let Constants: {
     evidenceEnableCookies: string;
