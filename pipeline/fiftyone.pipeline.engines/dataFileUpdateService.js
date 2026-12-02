@@ -590,13 +590,21 @@ class DataFileUpdateService {
    * @param {string} status one of the AutoUpdateStatus values
    */
   complete (dataFile, status) {
-    report(this, dataFile, status);
-    // Watcher events held while the data file was updating follow the
-    // update's own result. One a listener starts holds the rest until it
-    // ends.
-    while (!dataFile.updating && dataFile.heldWatcherEvents > 0) {
-      dataFile.heldWatcherEvents--;
-      report(this, dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    dataFile.reportDepth = (dataFile.reportDepth || 0) + 1;
+    try {
+      report(this, dataFile, status);
+      // Watcher events held while the data file was updating follow the
+      // update's own result. Only the outermost report gives them, so a
+      // check a listener starts and ends within its report cannot put them
+      // ahead of that result for the listeners after it. An update a
+      // listener starts and leaves running holds them until it ends.
+      while (dataFile.reportDepth === 1 && !dataFile.updating &&
+        dataFile.heldWatcherEvents > 0) {
+        dataFile.heldWatcherEvents--;
+        report(this, dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+      }
+    } finally {
+      dataFile.reportDepth--;
     }
   }
 

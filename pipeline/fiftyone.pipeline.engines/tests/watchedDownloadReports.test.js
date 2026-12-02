@@ -172,9 +172,8 @@ describe('a watcher event while the service is downloading', () => {
     await until(() => watched.statuses.length > 0,
       DownloadTestMilliseconds);
     // The held events are reported straight after the result. The
-    // service's own write raises events of its own, which are held too or
-    // arrive once the download has finished and report a refresh, so more
-    // reports may follow.
+    // service's own write raises events while the watcher is paused, and
+    // those are passed over.
     expect(watched.statuses[0])
       .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
     expect(watched.statuses[1])
@@ -215,8 +214,8 @@ describe('a watcher event while the service is downloading', () => {
         .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
     }, DownloadTestMilliseconds);
 
-  // A caller that waits for a status that ends a check is handed the result
-  // of its own check too.
+  // A caller that waits for the first status that ends a check is handed
+  // the result of its own check, whatever order the reports come in.
   test('is passed over by a caller waiting for a status that ends a check',
     async () => {
       watched = await watchedDownload();
