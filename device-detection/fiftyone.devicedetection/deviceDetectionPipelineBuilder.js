@@ -72,14 +72,12 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * @param {string} options.performanceProfile used to control the tradeoff
    * between performance and system memory usage (Only applies to on-premise,
    * not cloud) options are: LowMemory, MaxPerformance, Balanced,
-   * BalancedTemp, HighPerformance. Balanced by default, as in the native
-   * code.
+   * BalancedTemp, HighPerformance. LowMemory by default.
    * @param {boolean} options.updateMatchedUserAgent This setting only affects
    * on-premise engines, not cloud.
    * True if the detection should record the matched characters from the
-   * target User-Agent, which the UserAgents property returns. On by default,
-   * as the native code sets it. Set it to false where UserAgents is not
-   * needed, which saves recording the characters.
+   * target User-Agent, which the UserAgents property returns. Off by
+   * default. Set it to true where UserAgents is needed.
    * @param {number} options.maxMatchedUserAgentLength This setting only affects
    * on-premise engines, not cloud.
    * Number of characters to consider in the matched User-Agent. Ignored
@@ -123,8 +121,8 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
       requestedProperties = null,
       cacheSize = null,
       restrictedProperties,
-      performanceProfile = 'Balanced',
-      updateMatchedUserAgent,
+      performanceProfile = 'LowMemory',
+      updateMatchedUserAgent = false,
       maxMatchedUserAgentLength,
       drift,
       difference,
