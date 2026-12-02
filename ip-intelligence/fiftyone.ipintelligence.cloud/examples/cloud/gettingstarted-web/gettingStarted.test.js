@@ -36,7 +36,7 @@ const fs = require('fs');
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));
 
-const shared = require51('fiftyone.ipintelligence.shared');
+const shared = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared'));
 const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const OptionsExtension = shared.optionsExtension;

@@ -38,8 +38,8 @@ const DeviceDetectionOnPremisePipelineBuilder =
 
 const { ExampleUtils } =
   require(path.join(__dirname, '/../exampleUtils'));
-const ExampleConstants = require51('fiftyone.devicedetection.shared').exampleConstants;
-const KeyUtils = require51('fiftyone.devicedetection.shared').keyUtils;
+const ExampleConstants = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).exampleConstants;
+const KeyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).keyUtils;
 
 /**
  * @example onpremise/updatedatafile-console/updatedatafile.js

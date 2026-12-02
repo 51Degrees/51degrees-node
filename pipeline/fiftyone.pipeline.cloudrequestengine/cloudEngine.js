@@ -193,6 +193,15 @@ class CloudEngine extends Engine {
   processInternal (flowData) {
     const engine = this;
 
+    // Where the Cloud Request Engine failed before it added its data, such
+    // as when its discovery failed, that failure is this engine's too,
+    // rather than a reason to ask for discovery again.
+    const request = engine._cloudRequestEngine;
+    if (request && flowData.tryGet(request.dataKey) === undefined &&
+      flowData.errors && flowData.errors[request.dataKey] !== undefined) {
+      return Promise.reject(flowData.errors[request.dataKey]);
+    }
+
     return engine.ready().then(function () {
       return engine.readResponse(flowData);
     }).then(function (response) {
@@ -285,5 +294,11 @@ function productHint (flowData, dataKey) {
     ? errorMessages.productHintLicenseKey
     : errorMessages.productHintResourceKey, dataKey);
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(CloudEngine.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = CloudEngine;

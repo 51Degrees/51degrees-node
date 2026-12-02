@@ -37,8 +37,8 @@ const IpIntelligenceOnPremisePipelineBuilder =
   require51('fiftyone.ipintelligence.onpremise').IpIntelligenceOnPremisePipelineBuilder;
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils')).ExampleUtils;
-const ExampleConstants = require51('fiftyone.ipintelligence.shared').exampleConstants;
-const KeyUtils = require51('fiftyone.ipintelligence.shared').keyUtils;
+const ExampleConstants = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).exampleConstants;
+const KeyUtils = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).keyUtils;
 
 /**
  * @example onpremise/updatedatafile-console/updatedatafile.js

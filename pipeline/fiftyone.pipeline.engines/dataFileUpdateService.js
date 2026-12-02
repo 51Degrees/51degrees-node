@@ -1130,12 +1130,11 @@ class DataFileUpdateService {
 
     fs.readFile(filename, function (err, data) {
       if (err) {
-        // Reading the download has no row of its own, so it is any other
-        // error.
+        // The download could not be read.
         dataFileUpdateService.unhandled(dataFile, err);
         dataFileUpdateService.fail(
           dataFile,
-          AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
+          AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME);
         return;
       }
 
@@ -1193,12 +1192,11 @@ class DataFileUpdateService {
     if (dataFile.decompress) {
       fs.readFile(filename, function (err, buffer) {
         if (err) {
-          // Reading the download has no row of its own, so it is any other
-          // error.
+          // The download could not be read.
           dataFileUpdateService.unhandled(dataFile, err);
           dataFileUpdateService.fail(
             dataFile,
-            AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
+            AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM);
           return;
         }
 

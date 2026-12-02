@@ -38,7 +38,7 @@ const EngineBuilder = require51('fiftyone.devicedetection.cloud').DeviceDetectio
 
 const DeviceDetectionCloudPipelineBuilder = require51('fiftyone.devicedetection.cloud').DeviceDetectionCloudPipelineBuilder;
 
-const errorMessages = require51('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).errorMessages;
 
 const fs = require('fs');
 const each = require('jest-each').default;

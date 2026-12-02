@@ -18,7 +18,7 @@ Both options use the same evidence values and expose (almost all) the same prope
 
 - [**fiftyone.ipintelligence.cloud**](fiftyone.ipintelligence.cloud) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees cloud service. A cloud builder is also included to build a pipeline for the IP intelligence cloud engine.
 - [**fiftyone.ipintelligence.onpremise**](fiftyone.ipintelligence.onpremise) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees data file. An on-premise builder is also included to build a pipeline for the IP intelligence on-premise engine.
-- [**fiftyone.ipintelligence.shared**](fiftyone.ipintelligence.shared) - A Node.js module which contains shared functionality to build cloud and on-premise engines.
+- [**fiftyone.ipintelligence.shared**](fiftyone.ipintelligence.shared) - Helpers the examples and tests in this repository share. It is not published to npm.
 - [**fiftyone.ipintelligence**](fiftyone.ipintelligence) - A Node.js pipeline builder which builds a pipeline for either the cloud or on-premise engine based on the input.
 
 ### Dependencies

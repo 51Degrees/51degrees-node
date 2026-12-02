@@ -28,7 +28,7 @@ const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.ipintelligence.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 class IpIntelligencePipelineBuilder extends PipelineBuilder {
   /**
@@ -42,8 +42,8 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence-ipintelligencepipelinebuilder.js&utm_term=constructor.
    * A key is needed only when autoUpdate or updateOnStart is on with the
-   * default dataUpdateUrl, and the engine refuses to build without one
-   * then. The file system watcher needs no key.
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {Array<string>|string} options.requestedProperties the fully
    * qualified names of the properties to ask the cloud service for, such
    * as ip.registeredcountry. Required with a license key and no resource key.
@@ -80,6 +80,16 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
    * cloud engine, not on-premise.
    * Set the value to use for the Origin header when making requests to the
    * cloud service.
+   * @param {number} [options.timeoutSeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * The longest each request to the cloud service may take before it is
+   * stopped and fails. 2 by default, and zero or less means no limit.
+   * @param {number} [options.recoverySeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * How long the cloud request engine waits before it tries discovery
+   * again, once 10 requests within 100 seconds have failed discovery with
+   * no answer or a 5xx. Requests in that time fail at once. 60 by default,
+   * and zero or less means there is no wait.
    *
    */
   constructor (
@@ -98,7 +108,9 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
       performanceProfile = 'Balanced',
       updateOnStart = false,
       cloudEndPoint = null,
-      cloudRequestOrigin = null
+      cloudRequestOrigin = null,
+      timeoutSeconds = null,
+      recoverySeconds = null
     }) {
     super(...arguments);
 
@@ -144,7 +156,9 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
           requestedProperties,
           baseURL: cloudEndPoint,
           cloudRequestOrigin,
-          cache
+          cache,
+          timeoutSeconds,
+          recoverySeconds
         }));
 
       // Then add the cloud IP intelligence engine

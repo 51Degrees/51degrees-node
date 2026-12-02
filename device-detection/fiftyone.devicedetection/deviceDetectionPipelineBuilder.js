@@ -28,7 +28,7 @@ const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 class DeviceDetectionPipelineBuilder extends PipelineBuilder {
   /**
@@ -42,8 +42,8 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-devicedetectionpipelinebuilder.js&utm_term=constructor.
    * A key is needed only when autoUpdate or updateOnStart is on with the
-   * default dataUpdateUrl, and the engine refuses to build without one
-   * then. The file system watcher needs no key.
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {Array<string>|string} options.requestedProperties the fully
    * qualified names of the properties to ask the cloud service for, such
    * as device.ismobile. Required with a license key and no resource key.
@@ -72,14 +72,12 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * @param {string} options.performanceProfile used to control the tradeoff
    * between performance and system memory usage (Only applies to on-premise,
    * not cloud) options are: LowMemory, MaxPerformance, Balanced,
-   * BalancedTemp, HighPerformance. Balanced by default, as in the native
-   * code.
+   * BalancedTemp, HighPerformance. LowMemory by default.
    * @param {boolean} options.updateMatchedUserAgent This setting only affects
    * on-premise engines, not cloud.
    * True if the detection should record the matched characters from the
-   * target User-Agent, which the UserAgents property returns. On by default,
-   * as the native code sets it. Set it to false where UserAgents is not
-   * needed, which saves recording the characters.
+   * target User-Agent, which the UserAgents property returns. Off by
+   * default. Set it to true where UserAgents is needed.
    * @param {number} options.maxMatchedUserAgentLength This setting only affects
    * on-premise engines, not cloud.
    * Number of characters to consider in the matched User-Agent. Ignored
@@ -108,6 +106,16 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * cloud engine, not on-premise.
    * Set the value to use for the Origin header when making requests to the
    * cloud service.
+   * @param {number} [options.timeoutSeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * The longest each request to the cloud service may take before it is
+   * stopped and fails. 2 by default, and zero or less means no limit.
+   * @param {number} [options.recoverySeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * How long the cloud request engine waits before it tries discovery
+   * again, once 10 requests within 100 seconds have failed discovery with
+   * no answer or a 5xx. Requests in that time fail at once. 60 by default,
+   * and zero or less means there is no wait.
    *
    */
   constructor (
@@ -123,15 +131,17 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
       requestedProperties = null,
       cacheSize = null,
       restrictedProperties,
-      performanceProfile = 'Balanced',
-      updateMatchedUserAgent,
+      performanceProfile = 'LowMemory',
+      updateMatchedUserAgent = false,
       maxMatchedUserAgentLength,
       drift,
       difference,
       allowUnmatched = false,
       updateOnStart = false,
       cloudEndPoint = null,
-      cloudRequestOrigin = null
+      cloudRequestOrigin = null,
+      timeoutSeconds = null,
+      recoverySeconds = null
     }) {
     super(...arguments);
 
@@ -189,7 +199,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
           requestedProperties,
           baseURL: cloudEndPoint,
           cloudRequestOrigin,
-          cache
+          cache,
+          timeoutSeconds,
+          recoverySeconds
         }));
 
       // Then add the cloud device detection engine

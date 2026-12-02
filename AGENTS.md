@@ -381,7 +381,7 @@ when `rc` itself or the release pull request is built, which
 `.github/workflows/release-pull-request.yml` does on every entry.
 
 The Selenium contract tests run on .NET, so `ci/setup-environment.ps1` leaves
-it installed when it frees disk space, and `ci/run-integration-tests.ps1`
+it installed when it frees disk space, and `ci/run-contract-tests.ps1`
 fails unless `dotnet test` reports a test that passed.
 
 The Human Confidence web example's live tests call the staging cloud, because

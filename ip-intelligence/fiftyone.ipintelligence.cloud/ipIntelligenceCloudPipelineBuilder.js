@@ -55,6 +55,14 @@ class IpIntelligenceCloudPipelineBuilder extends PipelineBuilder {
    * for the cloud request engine
    * @param {string} options.cloudRequestOrigin The value to set the
    * Origin header to when making requests to the cloud service
+   * @param {number} [options.timeoutSeconds] the longest each request to
+   * the cloud service may take before it is stopped and fails. 2 by
+   * default, and zero or less means no limit.
+   * @param {number} [options.recoverySeconds] how long the cloud request
+   * engine waits before it tries discovery again, once 10 requests within
+   * 100 seconds have failed discovery with no answer or a 5xx. Requests in
+   * that time fail at once. 60 by default, and zero or less means there is
+   * no wait.
    */
   constructor (
     {
@@ -63,7 +71,9 @@ class IpIntelligenceCloudPipelineBuilder extends PipelineBuilder {
       requestedProperties = null,
       cacheSize = null,
       cloudEndPoint = null,
-      cloudRequestOrigin = null
+      cloudRequestOrigin = null,
+      timeoutSeconds = null,
+      recoverySeconds = null
     }) {
     super(...arguments);
 
@@ -82,7 +92,9 @@ class IpIntelligenceCloudPipelineBuilder extends PipelineBuilder {
         requestedProperties,
         baseURL: cloudEndPoint,
         cloudRequestOrigin,
-        cache
+        cache,
+        timeoutSeconds,
+        recoverySeconds
       }));
 
     // Then add the cloud IP intelligence engine

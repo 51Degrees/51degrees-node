@@ -43,7 +43,6 @@
   "dependencies": {
     "fiftyone.devicedetection.cloud": "file:../fiftyone.devicedetection.cloud",
     "fiftyone.devicedetection.onpremise": "file:../fiftyone.devicedetection.onpremise",
-    "fiftyone.devicedetection.shared": "file:../fiftyone.devicedetection.shared",
     "fiftyone.pipeline.cloudrequestengine": "file:../../pipeline/fiftyone.pipeline.cloudrequestengine",
     "fiftyone.pipeline.core": "file:../../pipeline/fiftyone.pipeline.core",
     "fiftyone.pipeline.engines": "file:../../pipeline/fiftyone.pipeline.engines",

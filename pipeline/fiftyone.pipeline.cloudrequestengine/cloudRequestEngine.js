@@ -32,6 +32,7 @@ const LicenseKeys = require('fiftyone.pipeline.core').LicenseKeys;
 const sharedValues = require('./sharedValues');
 const errorMessages = require('./errorMessages');
 const RequestClient = require('./requestClient');
+const RequestClientError = require('./requestClientError');
 const CloudRequestError = require('./cloudRequestError');
 const CloudDiscoveryState = require('./cloudDiscoveryState');
 
@@ -42,6 +43,7 @@ const reservedFields = ['resource', 'license', 'licence', 'values'];
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
  * @typedef {import('fiftyone.pipeline.core').Evidence} Evidence
+ * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  */
 
 // Whether an object has a member of its own by that name, so that a name
@@ -56,9 +58,13 @@ const cacheableData = new WeakMap();
 // process that starts while it is under way.
 const discoveryAttempts = new WeakMap();
 
-// The failures to a discovery request that got no answer or a 5xx, which
-// cloud-request-engine.md lines 259 to 264 treat as transient.
+// The failures to a discovery request that got no answer, a 5xx, or a 429
+// (rate limiting, RFC 6585 section 4), which are treated as transient.
 const transientFailures = new WeakSet();
+
+// The engines that read their endpoint from the deprecated variable name
+// and have not yet logged that they did.
+const oldEndpointVariableUnreported = new WeakSet();
 
 // For an engine in no Pipeline when its build attempt failed, what the
 // first process logs.
@@ -68,6 +74,188 @@ const unloggedBuildFailures = new WeakMap();
 // accessible properties answer as JSON text, for getDiscoveryState.
 const discoveredKeys = new WeakMap();
 const discoveredProperties = new WeakMap();
+
+// For an engine in its recovery period, when discovery may next be tried,
+// as a performance.now() time, and the failure, so that until then nothing
+// waits for discovery.
+const discoveryHeldBack = new WeakMap();
+
+// For each engine, the performance.now() times of the requests whose
+// discovery failed since the build, within the failures window.
+const discoveryFailures = new WeakMap();
+
+// The failures of the attempt made when the engine was built, which the
+// specification answers with a retry on first use rather than a recovery
+// period, so they are not counted.
+const buildFailures = new WeakSet();
+
+// The errors given to a request that discoveryHeldBack stopped, which made
+// no request, so they are not logged as a failed discovery.
+const heldBackErrors = new WeakSet();
+
+// The errors the time limit gives, whose message is used as it is.
+const timeLimitErrors = new WeakSet();
+
+// The longest delay setTimeout accepts. A longer one fires straight away.
+const LONGEST_TIMER_MILLISECONDS = 2147483647;
+
+// A request to the cloud service that reached the time limit, given the
+// address and the limit in seconds.
+const REQUEST_TIMED_OUT = "The cloud service at '%s' did not complete its " +
+  'answer within %s seconds, so the request was stopped. The Cloud ' +
+  "Request Engine's timeoutSeconds option sets the time limit.";
+
+// A request made while discovery is held back, given the seconds left and
+// the failure.
+const DISCOVERY_HELD_BACK = "The Cloud Request Engine's discovery " +
+  'requests failed, so it tries them again in %s seconds and sends no ' +
+  'request to the cloud service until then. %s';
+
+// A seconds option that is not a number, given its name and value.
+const SECONDS_NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', " +
+  'which is not a number of seconds.';
+
+// A number option that is not a number, given its name and value.
+const NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', which " +
+  'is not a number.';
+
+/**
+ * Counts a request whose discovery failed since the build in a way that
+ * would not stop the build, such as no answer or a 5xx. Once
+ * failuresToEnterRecovery requests have failed within
+ * failuresWindowSeconds, discovery is held back for recoverySeconds, as
+ * Recovery Mode in cloud-request-engine.md describes. Each request waiting
+ * for a failed attempt counts, so a busy engine starts the recovery period
+ * after one failed attempt, and a quiet one after a few.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {*} errors what the request's discovery failed with
+ */
+function countDiscoveryFailure (engine, errors) {
+  if (!(engine.recoverySeconds > 0) ||
+    transientFailures.has(errors) === false || buildFailures.has(errors)) {
+    return;
+  }
+  const now = performance.now();
+  const windowMilliseconds = engine.failuresWindowSeconds * 1000;
+  const times = (discoveryFailures.get(engine) || [])
+    .filter((time) => now - time < windowMilliseconds);
+  times.push(now);
+  if (times.length >= engine.failuresToEnterRecovery) {
+    discoveryFailures.delete(engine);
+    discoveryHeldBack.set(engine, {
+      until: now + engine.recoverySeconds * 1000,
+      failure: errors.map((error) => error.message).join(' ')
+    });
+  } else {
+    discoveryFailures.set(engine, times);
+  }
+}
+
+/**
+ * The errors for a request made while discovery is held back, saying when
+ * it is tried again and why it failed, or undefined when it is not held
+ * back.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @returns {Array<CloudRequestError>|undefined} the errors, or undefined
+ */
+function heldBackRefusal (engine) {
+  const held = discoveryHeldBack.get(engine);
+  if (held === undefined) {
+    return undefined;
+  }
+  const left = held.until - performance.now();
+  if (left <= 0) {
+    discoveryHeldBack.delete(engine);
+    return undefined;
+  }
+  const errors = [new CloudRequestError(util.format(
+    DISCOVERY_HELD_BACK, (left / 1000).toFixed(1),
+    held.failure))];
+  heldBackErrors.add(errors);
+  return errors;
+}
+
+/**
+ * Makes a request through the engine's request client within the engine's
+ * time limit. At the limit the promise rejects with an error that says so,
+ * whatever the client does, and the signal given to the client is aborted,
+ * which stops the request wherever it has got to.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {string} url the address, for the error
+ * @param {Function} send makes the request, given the options for the
+ * client, and returns its promise
+ * @returns {Promise<string>} the answer
+ */
+function timedRequest (engine, url, send) {
+  const limit = Math.min(engine.timeoutSeconds * 1000,
+    LONGEST_TIMER_MILLISECONDS);
+  if (!(limit > 0)) {
+    return send(undefined);
+  }
+  const controller = new AbortController();
+  // A client that throws before it has sent anything throws to the caller
+  // as it would with no time limit.
+  const sent = send({ signal: controller.signal });
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () {
+      const message = util.format(REQUEST_TIMED_OUT, url,
+        engine.timeoutSeconds);
+      const error = new RequestClientError(message, { content: message });
+      timeLimitErrors.add(error);
+      reject(error);
+      controller.abort();
+    }, limit);
+    Promise.resolve(sent).then(function (body) {
+      clearTimeout(timer);
+      resolve(body);
+    }, function (error) {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+/**
+ * Reads a number setting.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultValue the value when the setting is absent
+ * @param {string} [refusal] the error's text, given the name and value
+ * @returns {number} the number, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function numberSetting (value, name, defaultValue, refusal = NOT_NUMBER) {
+  if (value === undefined || value === null ||
+    (typeof value === 'string' && value.trim() === '')) {
+    return defaultValue;
+  }
+  const number = typeof value === 'number' || typeof value === 'string'
+    ? Number(value)
+    : NaN;
+  if (Number.isNaN(number)) {
+    throw new TypeError(util.format(refusal, name, value));
+  }
+  return number;
+}
+
+/**
+ * Reads a setting given in seconds.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultSeconds the value when the setting is absent
+ * @returns {number} the seconds, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function secondsSetting (value, name, defaultSeconds) {
+  return numberSetting(value, name, defaultSeconds, SECONDS_NOT_NUMBER);
+}
 
 /**
  * The properties of each product in an accessible properties answer, as
@@ -118,26 +306,65 @@ function useDiscoveryState (engine, state) {
 
 /**
  * Makes both discovery requests, or gives the attempt the engine is already
- * making, so that one attempt is made at a time. An attempt that has ended
- * is forgotten, so the next one asks again.
+ * making, so that one attempt is made at a time and no caller waits for
+ * longer than one attempt. An attempt that has ended is forgotten, so the
+ * next one asks again.
+ *
+ * The first use after the build's attempt has failed tries again, as
+ * cloud-request-engine.md lines 259 to 264 require. While the engine is in
+ * its recovery period (see countDiscoveryFailure), no attempt is made and
+ * callers other than the build are refused at once.
  *
  * @param {CloudRequestEngine} engine the engine
+ * @param {boolean} [forBuild] true for the attempt made when the engine is
+ * built
  * @returns {Promise<CloudRequestEngine>} the engine, once both are answered
  */
-function discover (engine) {
+function discover (engine, forBuild = false) {
   let attempt = discoveryAttempts.get(engine);
   if (attempt === undefined) {
-    attempt = Promise.all([engine.getEvidenceKeys(), engine.fetchProperties()])
+    if (forBuild === false) {
+      const refusal = heldBackRefusal(engine);
+      if (refusal !== undefined) {
+        return Promise.reject(refusal);
+      }
+    }
+    attempt = Promise.all(
+      [engine.getEvidenceKeys(), engine.fetchProperties()])
       .then(() => engine)
       .finally(() => discoveryAttempts.delete(engine));
+    if (forBuild) {
+      attempt.catch((errors) => {
+        if (errors !== null && typeof errors === 'object') {
+          buildFailures.add(errors);
+        }
+      });
+    }
     discoveryAttempts.set(engine, attempt);
   }
   return attempt;
 }
 
 /**
+ * The errors for a discovery answer with a success status, marked as
+ * transient when the answer is empty, being a success status whose body
+ * could not be used, which "Failures that count" in cloud-request-engine.md
+ * lists. An answer that carries the cloud service's errors is not.
+ *
+ * @param {*} body the answer
+ * @param {Array<CloudRequestError>} failures the answer's errors
+ * @returns {Array<CloudRequestError>} the errors
+ */
+function emptyAnswerIsTransient (body, failures) {
+  if (typeof body !== 'string' || body.length === 0) {
+    transientFailures.add(failures);
+  }
+  return failures;
+}
+
+/**
  * The errors for a discovery request that failed before its answer could be
- * read, marked as transient when there was no answer or a 5xx.
+ * read, marked as transient when there was no answer, a 5xx or a 429.
  *
  * @param {CloudRequestEngine} engine the engine
  * @param {*} response what the request client rejected with
@@ -149,7 +376,7 @@ function requestFailure (engine, response, url) {
   const status = response !== null && typeof response === 'object'
     ? response.statusCode
     : undefined;
-  if (status === undefined || status >= 500) {
+  if (status === undefined || status >= 500 || status === 429) {
     transientFailures.add(errors);
   }
   return errors;
@@ -198,6 +425,79 @@ function reportUnloggedBuildFailure (engine, flowData) {
   if (report !== undefined) {
     unloggedBuildFailures.delete(engine);
     flowData.pipeline.log(report.level, report.message);
+  }
+}
+
+// For each Pipeline, whether only elements that read lazy properties with
+// getAsync run after each Cloud Request Engine in it.
+const asyncReadersFollow = new WeakMap();
+
+/**
+ * Whether every element that runs after the engine in the Pipeline, or
+ * alongside it in a parallel group, reads lazy properties only with
+ * getAsync. Such an element marks its own class with
+ * readsLazyPropertiesAsync. A subclass, or an element made from a plain
+ * FlowElement, does not inherit the mark, so the engine waits for its
+ * response before such an element runs.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {Pipeline} pipeline the Pipeline it is processing in
+ * @returns {boolean} true when the engine need not wait for its response
+ */
+function onlyAsyncReadersFollow (engine, pipeline) {
+  if (!pipeline || !Array.isArray(pipeline.flowElementsChain)) {
+    return true;
+  }
+  let engines = asyncReadersFollow.get(pipeline);
+  if (engines === undefined) {
+    engines = new WeakMap();
+    asyncReadersFollow.set(pipeline, engines);
+  }
+  let only = engines.get(engine);
+  if (only === undefined) {
+    const groups = pipeline.flowElementsChain.map((item) =>
+      Array.isArray(item) ? item : [item]);
+    const at = groups.findIndex((group) => group.includes(engine));
+    const followers = at < 0
+      ? []
+      : groups.slice(at).flat().filter((element) => element !== engine);
+    only = followers.every((element) => {
+      const own = element === null || typeof element !== 'object'
+        ? null
+        : Object.getPrototypeOf(element);
+      return own !== null &&
+        Object.prototype.hasOwnProperty.call(own, 'readsLazyPropertiesAsync');
+    });
+    engines.set(engine, only);
+  }
+  return only;
+}
+
+/**
+ * Whether the engine is a subclass that does not mark its own class with
+ * readsLazyPropertiesAsync. Such a subclass, such as one written for an
+ * earlier release, may read the response with get once this engine's
+ * processInternal has finished, so the engine waits for the response.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @returns {boolean} true when the engine is such a subclass
+ */
+function isUnmarkedSubclass (engine) {
+  return !Object.prototype.hasOwnProperty.call(
+    Object.getPrototypeOf(engine), 'readsLazyPropertiesAsync');
+}
+
+/**
+ * Logs, once for an engine, that its endpoint came from the deprecated
+ * variable name. An engine has no Pipeline to log to when it is built, so
+ * the first FlowData it processes carries the message.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data whose pipeline is logged to
+ */
+function reportOldEndpointVariable (engine, flowData) {
+  if (oldEndpointVariableUnreported.delete(engine)) {
+    flowData.pipeline.log('warn', errorMessages.oldEndpointVariable);
   }
 }
 
@@ -374,6 +674,22 @@ class CloudRequestEngine extends Engine {
    * discovery request.
    * A blank value is the option unset, so the engine discovers for
    * itself, and text that is not the copy's JSON is refused.
+   * @param {number} [options.timeoutSeconds] the longest each request to
+   * the cloud service may take, from when it starts until its answer has
+   * arrived in full, after which it is stopped and fails. 2 by default.
+   * Zero or less means no limit.
+   * @param {number} [options.recoverySeconds] the recovery period, being
+   * how long the engine waits before it tries discovery again once
+   * failuresToEnterRecovery requests have failed discovery within
+   * failuresWindowSeconds, counting failures that would not stop the
+   * build, such as no answer or a 5xx. Requests in that time fail at once.
+   * 60 by default. Zero or less means there is no recovery period.
+   * @param {number} [options.failuresToEnterRecovery] how many requests
+   * must fail discovery within failuresWindowSeconds to start the recovery
+   * period. 10 by default.
+   * @param {number} [options.failuresWindowSeconds] the time within which
+   * failuresToEnterRecovery requests must fail discovery to start the
+   * recovery period. 100 by default.
    */
   constructor (
     {
@@ -383,7 +699,11 @@ class CloudRequestEngine extends Engine {
       baseURL,
       cloudRequestOrigin,
       requestClient,
-      discoveryState
+      discoveryState,
+      timeoutSeconds,
+      recoverySeconds,
+      failuresToEnterRecovery,
+      failuresWindowSeconds
     }) {
     super(...arguments);
 
@@ -395,6 +715,20 @@ class CloudRequestEngine extends Engine {
     this.licenseKey = keyText(licenseKey);
     this.requestedProperties = propertyNames(requestedProperties);
     refuseInvalidCredentials(this);
+
+    // TimeoutSeconds, RecoverySeconds, FailuresToEnterRecovery and
+    // FailuresWindowSeconds in cloud-request-engine.md.
+    this.timeoutSeconds = secondsSetting(
+      timeoutSeconds, 'timeoutSeconds', sharedValues.timeoutSecondsDefault);
+    this.recoverySeconds = secondsSetting(
+      recoverySeconds, 'recoverySeconds',
+      sharedValues.recoverySecondsDefault);
+    this.failuresToEnterRecovery = numberSetting(
+      failuresToEnterRecovery, 'failuresToEnterRecovery',
+      sharedValues.failuresToEnterRecoveryDefault);
+    this.failuresWindowSeconds = secondsSetting(
+      failuresWindowSeconds, 'failuresWindowSeconds',
+      sharedValues.failuresWindowSecondsDefault);
 
     // Set once the requested properties have been compared with an answer.
     this.notCoveredReported = false;
@@ -416,8 +750,18 @@ class CloudRequestEngine extends Engine {
     // everything built on this engine works unchanged once
     // _51DEGREES_CLOUD_ENDPOINT names the other host's API base including the
     // /api/v4/ segment.
+    //
+    // FOD_CLOUD_API_URL is the deprecated name of the same variable. It is
+    // read only when _51DEGREES_CLOUD_ENDPOINT is unset or empty, and the
+    // first process logs that it was.
     if (!baseURL) {
       baseURL = process.env._51DEGREES_CLOUD_ENDPOINT;
+      if (!baseURL) {
+        baseURL = process.env.FOD_CLOUD_API_URL;
+        if (baseURL) {
+          oldEndpointVariableUnreported.add(this);
+        }
+      }
       if (!baseURL) {
         baseURL = sharedValues.baseURLDefault;
       }
@@ -455,7 +799,8 @@ class CloudRequestEngine extends Engine {
       // Both discovery requests are made now, so that in the normal case
       // the engine is ready to process once it is built
       // (cloud-request-engine.md line 241).
-      discover(this).catch((errors) => reportBuildFailure(this, errors));
+      discover(this, true)
+        .catch((errors) => reportBuildFailure(this, errors));
     }
   }
 
@@ -507,6 +852,11 @@ class CloudRequestEngine extends Engine {
     discover(this).then(function () {
       resolveCallback(self);
     }).catch(function (errors) {
+      if (heldBackErrors.has(errors)) {
+        // No request was made, so there is no failure to log.
+        rejectCallback(errors);
+        return;
+      }
       self.errors = errors;
       if (self.pipelines) {
         // Log error on all pipelines engine is attached to
@@ -545,7 +895,16 @@ class CloudRequestEngine extends Engine {
    * response. Readers wait for it with getAsync('cloud'), and the Pipeline
    * waits for it before processing finishes.
    *
+   * When an element that runs after this engine is not one that reads lazy
+   * properties with getAsync (see onlyAsyncReadersFollow), such as a
+   * customer's own element or an engine from an earlier release, the
+   * response is waited for here, so that element can read it with get. So
+   * it is when this engine is a subclass that is not marked (see
+   * isUnmarkedSubclass), which may read it with get once this returns.
+   *
    * @param {FlowData} flowData flowData to process
+   * @returns {Promise<void>} resolves once the Element Data is set, and the
+   * response has arrived where an element after this one needs it
    */
   processInternal (flowData) {
     const data = new AspectDataDictionary({
@@ -557,6 +916,13 @@ class CloudRequestEngine extends Engine {
       madeForOneRequest.add(data);
     }
     flowData.setElementData(data);
+    if (onlyAsyncReadersFollow(this, flowData.pipeline) &&
+      !isUnmarkedSubclass(this)) {
+      return Promise.resolve();
+    }
+    // A failed request is recorded once, by the Pipeline, as this engine's
+    // error, so it is not raised here.
+    return data.getAsync('cloud').then(() => undefined, () => undefined);
   }
 
   /**
@@ -625,14 +991,16 @@ class CloudRequestEngine extends Engine {
    * is in the pipeline, because the cache key is built from the evidence
    * keys. A process that starts while a discovery attempt is under way,
    * such as the one made when the engine was built, shares its answer. A
-   * process that starts after discovery failed tries again, and a failure
-   * is the process error.
+   * process that starts after discovery failed tries again, unless the
+   * engine is waiting out its recovery period, and a failure is the process
+   * error.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise} resolved once the FlowData is processed
    */
   process (flowData) {
     reportUnloggedBuildFailure(this, flowData);
+    reportOldEndpointVariable(this, flowData);
     if (this.keysAndPropertiesFetched) {
       return super.process(flowData);
     }
@@ -642,7 +1010,10 @@ class CloudRequestEngine extends Engine {
         this.discovery = undefined;
       });
     }
-    return this.discovery.then(() => super.process(flowData));
+    return this.discovery.then(() => super.process(flowData), (errors) => {
+      countDiscoveryFailure(this, errors);
+      throw errors;
+    });
   }
 
   /**
@@ -678,7 +1049,7 @@ class CloudRequestEngine extends Engine {
    * getErrorsFromResponse describes the failure by its status.
    *
    * @param {string} responseBody the response data to process
-   * @param {string} url the address the request went to
+   * @param {string} [url] the address the request went to
    * @returns {Array} The error messages
    */
   getErrorMessages (responseBody, url) {
@@ -722,7 +1093,7 @@ class CloudRequestEngine extends Engine {
    * Used to handle errors from http requests
    *
    * @param {import('http').ServerResponse} response Responce to get errors from
-   * @param {string} url the address the request went to
+   * @param {string} [url] the address the request went to
    * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
    */
   getErrorsFromResponse (response, url) {
@@ -731,6 +1102,10 @@ class CloudRequestEngine extends Engine {
       Object.prototype.hasOwnProperty.call(response, 'content')) {
       content = response.content;
     }
+    // A request client given in the options can reject with no value.
+    const answer = response !== null && typeof response === 'object'
+      ? response
+      : {};
 
     // The cloud's errors can name the license key it was sent, so the key
     // is masked before the text goes into an error.
@@ -740,21 +1115,27 @@ class CloudRequestEngine extends Engine {
     errors.forEach(function (errorText) {
       cloudErrors.push(new CloudRequestError(
         LicenseKeys.mask(errorText, licenseKey),
-        response.headers,
-        response.statusCode));
+        answer.headers,
+        answer.statusCode));
     });
 
     // With no entry to give, a failed answer is described by its status,
-    // and a request that got no answer by the reason it failed.
+    // and a request that got no answer by the reason it failed. A request
+    // stopped at the time limit says so in its own words.
     if (cloudErrors.length === 0) {
-      const message = response.statusCode > 299
-        ? `Cloud service at '${url}' returned status code ` +
-          `'${response.statusCode}' with content ${content}`
-        : 'Error parsing response - ' + content;
+      let message;
+      if (answer.statusCode > 299) {
+        message = `Cloud service at '${url}' returned status code ` +
+          `'${answer.statusCode}' with content ${content}`;
+      } else if (timeLimitErrors.has(response)) {
+        message = content;
+      } else {
+        message = 'Error parsing response - ' + content;
+      }
       cloudErrors.push(new CloudRequestError(
         LicenseKeys.mask(message, licenseKey),
-        response.headers,
-        response.statusCode));
+        answer.headers,
+        answer.statusCode));
     }
 
     return cloudErrors;
@@ -804,26 +1185,30 @@ class CloudRequestEngine extends Engine {
       const url = engine.baseURL + 'accessibleproperties';
       let request;
       if (engine.licenseKey === '') {
-        request = engine.requestClient.get(
-          url + '?resource=' + engine.resourceKey,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.get(
+            url + '?resource=' + engine.resourceKey,
+            engine.cloudRequestOrigin,
+            options));
       } else {
         const credentials = {};
         if (engine.resourceKey !== '') {
           credentials.resource = engine.resourceKey;
         }
         credentials.license = engine.licenseKey;
-        request = engine.requestClient.post(
-          url,
-          credentials,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.post(
+            url,
+            credentials,
+            engine.cloudRequestOrigin,
+            options));
       }
 
       request
         .then(function (properties) {
           const failures = engine.answerErrors(properties, url);
           if (failures.length > 0) {
-            reject(failures);
+            reject(emptyAnswerIsTransient(properties, failures));
             return;
           }
           properties = JSON.parse(properties);
@@ -922,10 +1307,11 @@ class CloudRequestEngine extends Engine {
         content.values = engine.requestedProperties.join(',');
       }
 
-      engine.requestClient.post(
+      timedRequest(engine, url, (options) => engine.requestClient.post(
         url,
         content,
-        engine.cloudRequestOrigin)
+        engine.cloudRequestOrigin,
+        options))
         .then(function (body) {
           let answer;
           try {
@@ -998,11 +1384,12 @@ class CloudRequestEngine extends Engine {
     const engine = this;
     const url = this.baseURL + 'evidencekeys';
     return new Promise(function (resolve, reject) {
-      engine.requestClient.get(url, engine.cloudRequestOrigin)
+      timedRequest(engine, url, (options) =>
+        engine.requestClient.get(url, engine.cloudRequestOrigin, options))
         .then(function (body) {
           const failures = engine.answerErrors(body, url);
           if (failures.length > 0) {
-            reject(failures);
+            reject(emptyAnswerIsTransient(body, failures));
             return;
           }
           const keys = JSON.parse(body);
@@ -1352,5 +1739,11 @@ function compareOtherKeys (a, b) {
   const lowerB = b.toLowerCase();
   return lowerA < lowerB ? -1 : (lowerA > lowerB ? 1 : 0);
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(CloudRequestEngine.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = CloudRequestEngine;

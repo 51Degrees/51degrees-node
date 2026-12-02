@@ -39,13 +39,6 @@
  */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const fs = require('fs');
 
@@ -54,10 +47,10 @@ const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
 const OptionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 const DataExtension =
-  require51('fiftyone.devicedetection.shared').dataExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 const constants = require(path.join(__dirname, '/../../../constants.js'));
 

@@ -28,15 +28,7 @@ const path = require('path');
 
 const swigHelpers = require(path.join(__dirname, '/../../swigHelpers'));
 
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
-
-const dataExtension = require51('fiftyone.devicedetection.shared').dataExtension;
+const dataExtension = require(path.join(__dirname, '../../../fiftyone.devicedetection.shared')).dataExtension;
 
 // Timeout used when searching for file
 const FIND_FILE_TIMEOUT_MS = 10000;

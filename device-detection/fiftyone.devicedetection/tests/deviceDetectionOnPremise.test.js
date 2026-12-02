@@ -69,10 +69,10 @@ function buildAtDefaults () {
 }
 
 describe('deviceDetectionOnPremise', () => {
-  // The matched characters of the User-Agent are recorded unless the
-  // option turns them off. A UserAgents value has the User-Agent's
+  // The matched characters of the User-Agent are recorded only when the
+  // option turns them on. A UserAgents value has the User-Agent's
   // character where it was matched and an underscore where it was not.
-  testWithLite('a builder left at its defaults returns the matched ' +
+  testWithLite('a builder left at its defaults records no matched ' +
     'characters of the User-Agent', async () => {
     const pipeline = buildAtDefaults();
     const flowData = pipeline.createFlowData();
@@ -89,12 +89,12 @@ describe('deviceDetectionOnPremise', () => {
         }
       }
     }
-    expect(matched).toBeGreaterThan(0);
+    expect(matched).toBe(0);
   });
 
   // The engine does not expose the performance profile it uses, so this
   // watches the profile setter it calls on the native configuration.
-  testWithLite('a builder left at its defaults uses the Balanced ' +
+  testWithLite('a builder left at its defaults uses the LowMemory ' +
     'performance profile', () => {
     const ConfigHashSwig =
       buildAtDefaults().flowElements.device.swigWrapper.ConfigHashSwig;
@@ -103,8 +103,8 @@ describe('deviceDetectionOnPremise', () => {
       jest.spyOn(ConfigHashSwig.prototype, 'setLowMemory');
     try {
       buildAtDefaults();
-      expect(setBalanced).toHaveBeenCalledTimes(1);
-      expect(setLowMemory).not.toHaveBeenCalled();
+      expect(setLowMemory).toHaveBeenCalledTimes(1);
+      expect(setBalanced).not.toHaveBeenCalled();
     } finally {
       jest.restoreAllMocks();
     }

@@ -40,6 +40,44 @@ const failureReason = function (err) {
   return err.code || '';
 };
 
+/**
+ * Settles a request from its response. It rejects with a
+ * {@link RequestClientError} for a failure status, or when the connection
+ * fails before the content has all arrived, and otherwise resolves with
+ * the content.
+ *
+ * @param {import('http').IncomingMessage} resp the response
+ * @param {Function} resolve resolves the request's promise
+ * @param {Function} reject rejects the request's promise
+ */
+const readResponse = function (resp, resolve, reject) {
+  let data = '';
+  const result = {
+    headers: resp.headers,
+    statusCode: resp.statusCode
+  };
+
+  resp.on('data', (chunk) => {
+    data += chunk;
+  });
+
+  resp.on('error', (err) => {
+    const reason = failureReason(err);
+    reject(new RequestClientError(reason, { content: reason }, err));
+  });
+
+  resp.on('end', () => {
+    result.content = data;
+    // If response from cloud is not 2** / 3**, reject with error
+    if (resp.statusCode > 399) {
+      reject(new RequestClientError(
+        `The request failed with status ${resp.statusCode}`, result));
+    } else {
+      resolve(data);
+    }
+  });
+};
+
 class RequestClient {
   /**
    * Make a POST request to the specified url
@@ -48,12 +86,15 @@ class RequestClient {
    * @param {object | null} data The data to send in the body of the request
    * @param {string | null} origin The value to use for the Origin header when
    * making the request
+   * @param {object} [options] how the request is made
+   * @param {AbortSignal} [options.signal] stops the request, wherever it
+   * has got to, when it is aborted
    * @returns {Promise<string>} the content of the response. A response with
    * a failure status, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
    * content of the response, or the reason there was none
    */
-  post (url, data, origin) {
+  post (url, data, origin, options) {
     let httpModule;
 
     if (url.indexOf('https') !== -1) {
@@ -83,28 +124,12 @@ class RequestClient {
       if (requestData) {
         httpOptions.headers['Content-Length'] = requestData.length;
       }
+      if (options && options.signal) {
+        httpOptions.signal = options.signal;
+      }
 
       const req = httpModule.request(url, httpOptions, function (resp) {
-        let data = '';
-        const result = {
-          headers: resp ? resp.headers : undefined,
-          statusCode: resp ? resp.statusCode : undefined
-        };
-
-        resp.on('data', (chunk) => {
-          data += chunk;
-        });
-
-        resp.on('end', () => {
-          result.content = data;
-          // If response from cloud is not 2** / 3**, reject with error
-          if (resp.statusCode > 399) {
-            reject(new RequestClientError(
-              `The request failed with status ${resp.statusCode}`, result));
-          } else {
-            resolve(data);
-          }
-        });
+        readResponse(resp, resolve, reject);
       });
 
       req.on('error', (err) => {
@@ -123,12 +148,15 @@ class RequestClient {
    * @param {string} url The url to send a request to
    * @param {string | null} origin The value to use for the Origin header when
    * making the request
+   * @param {object} [options] how the request is made
+   * @param {AbortSignal} [options.signal] stops the request, wherever it
+   * has got to, when it is aborted
    * @returns {Promise<string>} the content of the response. A response with
    * a failure status, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
    * content of the response, or the reason there was none
    */
-  get (url, origin) {
+  get (url, origin, options) {
     let httpModule;
 
     if (url.indexOf('https') !== -1) {
@@ -146,28 +174,12 @@ class RequestClient {
           Origin: origin
         };
       }
+      if (options && options.signal) {
+        httpOptions.signal = options.signal;
+      }
 
       httpModule.get(url, httpOptions, function (resp) {
-        let data = '';
-        const result = {
-          headers: resp ? resp.headers : undefined,
-          statusCode: resp ? resp.statusCode : undefined
-        };
-
-        resp.on('data', (chunk) => {
-          data += chunk;
-        });
-
-        resp.on('end', () => {
-          result.content = data;
-          // If response from cloud is not 2** / 3**, reject with error
-          if (resp.statusCode > 399) {
-            reject(new RequestClientError(
-              `The request failed with status ${resp.statusCode}`, result));
-          } else {
-            resolve(data);
-          }
-        });
+        readResponse(resp, resolve, reject);
       }).on('error', (err) => {
         const reason = failureReason(err);
         reject(new RequestClientError(reason, { content: reason }, err));
