@@ -707,7 +707,13 @@ class DeviceDetectionOnPremise extends Engine {
     const engineMetadata = this.engine.getMetaData();
     const profilesInternal = engineMetadata.getProfiles();
     for (let i = 0; i < profilesInternal.getSize(); i++) {
-      yield new Profile(profilesInternal.getByIndex(i), engineMetadata);
+      const profile = profilesInternal.getByIndex(i);
+      // The native collection gives null for a profile it could not
+      // load, which the native metadata must never be given.
+      if (profile === null || profile === undefined) {
+        throw new Error(util.format(constants.profileNotRead, i));
+      }
+      yield new Profile(profile, engineMetadata);
     }
   }
 

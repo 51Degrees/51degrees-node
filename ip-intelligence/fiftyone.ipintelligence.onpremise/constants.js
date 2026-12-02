@@ -21,6 +21,10 @@
  * ********************************************************************* */
 
 module.exports = {
+  /* A profile the native collection could not load */
+  profileNotRead: 'The profile at index %d could not be read. Read the ' +
+    'profiles again, or use a performance profile that holds them in ' +
+    'memory, such as MaxPerformance.',
   /* Default params */
   dataUpdateUrl: 'https://distributor.51degrees.com/api/v2/download'
 };
