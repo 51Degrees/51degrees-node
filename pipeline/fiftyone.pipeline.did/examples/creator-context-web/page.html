@@ -430,10 +430,13 @@
     // 2. Verify from THIS browser, so the cloud observes this live
     // connection. The verdict returns only as an encrypted result.
     return fetch(API + "id/verify-full/" + RESOURCE + "/"
-        + owid + "?challenge=" + CHALLENGE + snippetQuery())
+        + owid + "?transaction=" + CHALLENGE + "&challenge=" + CHALLENGE
+        + snippetQuery())
       .then(asJson)
       .then(function (verified) {
-        if (!verified.result) {
+        // sealedResult is the current name, and result the obsolete one.
+        var sealed = verified.sealedResult || verified.result;
+        if (!sealed) {
           // A deployment holding no context secret answers in the
           // open, so there is nothing to redeem and both answers
           // are already here.
@@ -451,8 +454,8 @@
         // 3. Redeem on OUR server, which adds the licence key the
         // browser never sees.
         return fetch("/redeem?51did=" + owid
-            + "&result=" + encodeURIComponent(verified.result)
-            + "&challenge=" + CHALLENGE)
+            + "&sealedResult=" + encodeURIComponent(sealed)
+            + "&transaction=" + CHALLENGE)
           .then(asJson)
           .then(function (redeemed) {
             // The signature outcome comes out of the seal with the

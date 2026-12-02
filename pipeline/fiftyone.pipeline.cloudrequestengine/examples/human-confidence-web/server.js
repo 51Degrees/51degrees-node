@@ -171,8 +171,11 @@ function sendJson (response, status, body) {
  * routes
  */
 function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
+  // No call follows a redirect, so the License Key is only ever sent to
+  // the configured address.
   const call = (url, options) => fetch(url, Object.assign(
-    { signal: AbortSignal.timeout(TIMEOUT_MS) }, options));
+    { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual' },
+    options));
 
   const noRedeem = `The service at ${api} doesn't redeem Human Confidence.`;
 

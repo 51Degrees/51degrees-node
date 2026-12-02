@@ -2140,6 +2140,19 @@ describe('DidClient redeem', () => {
     expect(result.toJSON().context).toBe('unreadable');
   });
 
+  test('an unknown status word fails closed and keeps the word as sent', async () => {
+    const { client } = redeemClient(200, { status: 'splendid', context: 'verified' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.status).toBe(RedeemStatus.UNREADABLE);
+    expect(result.statusRaw).toBe('splendid');
+  });
+
+  test('an answer with no status has no status word', async () => {
+    const { client } = redeemClient(200, { context: 'verified' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.statusRaw).toBeUndefined();
+  });
+
   test('a missing context fails closed', async () => {
     const { client } = redeemClient(200, {});
     const result = await client.redeem(fod, RESULT, TRANSACTION);

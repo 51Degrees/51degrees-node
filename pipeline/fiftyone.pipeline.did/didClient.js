@@ -397,6 +397,13 @@ class RedeemResult {
      * `unconfirmed`, whatever its body says.
      */
     this.status = readStatus(body.status, this.context);
+    /**
+     * @type {string | undefined} the `status` exactly as the cloud sent it,
+     * so a word this package does not know is still visible beside
+     * {@link RedeemResult#status}. Not present where the answer has no
+     * `status`.
+     */
+    this.statusRaw = typeof body.status === 'string' ? body.status : undefined;
     const fields = readHumanConfidenceFields(body,
       statusCode === 200 && this.status === RedeemStatus.SUCCESS);
     /**

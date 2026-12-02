@@ -126,6 +126,9 @@ describe('creator context demo page', () => {
     expect(verify[0]).toContain('51D_ScreenPixelsHeight=1080');
     expect(verify[0]).toContain('51D_ProfileIds=1-2-3');
     expect(verify[0]).not.toContain('unrelated=ignored');
+    // The transaction goes under its current name and its obsolete one.
+    expect(verify[0]).toContain('transaction=test-challenge');
+    expect(verify[0]).toContain('challenge=test-challenge');
   });
 
   // The licence key lives on the server, so the sealed result goes there
@@ -135,7 +138,8 @@ describe('creator context demo page', () => {
     const redeem = record.fetches
       .filter((address) => address.startsWith('/redeem?'));
     expect(redeem).toHaveLength(1);
-    expect(redeem[0]).toContain('result=sealed-result');
+    expect(redeem[0]).toContain('sealedResult=sealed-result');
+    expect(redeem[0]).toContain('transaction=test-challenge');
     expect(record.rows['s-signature']).toBe('verified');
     expect(record.rows['s-context']).toBe('verified');
   });

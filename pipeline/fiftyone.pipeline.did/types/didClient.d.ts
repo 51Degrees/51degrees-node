@@ -487,6 +487,13 @@ export class RedeemResult {
      */
     contextRaw: string;
     /**
+     * @type {string | undefined} the `status` exactly as the cloud sent it,
+     * so a word this package does not know is still visible beside
+     * {@link RedeemResult#status}. Not present where the answer has no
+     * `status`.
+     */
+    statusRaw: string | undefined;
+    /**
      * @type {string} one of {@link ContextResult}. A string this package
      * does not know maps to `unreadable`, so an unrecognised outcome is
      * never mistaken for a good one.
