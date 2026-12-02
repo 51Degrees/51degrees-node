@@ -330,17 +330,18 @@ function carriesPerRequestEvidence (flowData) {
 }
 
 /**
- * Whether an evidence key names a query or cookie value whose name starts
- * 51D_, in any case, including the name 51D_ alone. The page sends the
- * browser's answers under such names, which no list of evidence keys can
- * hold, so they are added to the cache key on their own.
+ * Whether an evidence key names a value whose name, after its prefix,
+ * starts 51D_, in any case, including the name 51D_ alone. The page sends
+ * the browser's answers under such names, which no list of evidence keys
+ * can hold, and the engine sends them to the cloud whatever their prefix,
+ * so they are added to the cache key on their own.
  *
  * @param {string} key the evidence key
- * @returns {boolean} true for a query or cookie 51D_ value
+ * @returns {boolean} true for a 51D_ value under any prefix
  */
 function isPageValueKey (key) {
   const lower = String(key).toLowerCase();
-  return lower.startsWith('query.51d_') || lower.startsWith('cookie.51d_');
+  return lower.slice(lower.indexOf('.') + 1).startsWith('51d_');
 }
 
 // Engine that makes a call to the 51Degrees cloud service
@@ -588,7 +589,7 @@ class CloudRequestEngine extends Engine {
 
   /**
    * The cache key, made from the evidence the cloud service lists and from
-   * every query and cookie value whose name starts 51D_ (see
+   * every value whose name starts 51D_, under any prefix (see
    * isPageValueKey), accepted or not, so two requests that differ only in
    * such a value never share a response. Keys are in lower case and in
    * order, and values keep their letters.

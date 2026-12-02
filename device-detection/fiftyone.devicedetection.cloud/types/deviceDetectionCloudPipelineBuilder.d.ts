@@ -22,7 +22,9 @@ declare class DeviceDetectionCloudPipelineBuilder extends DeviceDetectionCloudPi
      * as device.ismobile. Required with a license key and no resource key.
      * @param {string} options.resourceKey resourceKey
      * @param {number} options.cacheSize size of the default cache
-     * (includes cache if set).
+     * (includes cache if set). The cache serves no request that carries a
+     * session id, which the Sequence element adds to every request while
+     * addJavaScriptBuilder is true, the default.
      * @param {string} options.cloudEndPoint Choose a non default endpoint
      * for the cloud request engine
      * @param {string} options.cloudRequestOrigin The value to set the

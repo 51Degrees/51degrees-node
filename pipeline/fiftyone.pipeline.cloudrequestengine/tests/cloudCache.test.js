@@ -224,15 +224,19 @@ describe('cloud request engine cache', () => {
     return JSON.parse(flowData.cloud.cloud);
   };
 
-  // A query or cookie value whose name starts 51D_ is part of the cache
-  // key, in any case and including the name 51D_ alone, whether or not the
-  // cloud service lists it.
+  // A value whose name starts 51D_ is part of the cache key, under any
+  // prefix, in any case and including the name 51D_ alone, whether or not
+  // the cloud service lists it, as the engine sends it to the cloud.
   test.each([
     'cookie.51D_BrowserTestsAnswer',
     'query.51D_BrowserTestsAnswer',
     'cookie.51D_',
     'query.51d_',
-    'COOKIE.51d_Anything'
+    'COOKIE.51d_Anything',
+    'session.51D_BrowserTestsAnswer',
+    'header.51D_BrowserTestsAnswer',
+    'server.51D_x',
+    'form.51d_x'
   ])('gives requests that differ only in %s their own answers',
     async (key) => {
       const client = new CountingClient(twoAnswers);
