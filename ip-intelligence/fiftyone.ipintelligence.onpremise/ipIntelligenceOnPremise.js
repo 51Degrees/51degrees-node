@@ -586,4 +586,10 @@ class IpIntelligenceOnPremise extends Engine {
   }
 }
 
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(IpIntelligenceOnPremise.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
+
 module.exports = IpIntelligenceOnPremise;

@@ -88,9 +88,16 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * response. Readers wait for it with getAsync('cloud'), and the Pipeline
      * waits for it before processing finishes.
      *
+     * When an element that runs after this engine is not one that reads lazy
+     * properties with getAsync (see onlyAsyncReadersFollow), such as a
+     * customer's own element or an engine from an earlier release, the
+     * response is waited for here, so that element can read it with get.
+     *
      * @param {FlowData} flowData flowData to process
+     * @returns {Promise<void>} resolves once the Element Data is set, and the
+     * response has arrived where an element after this one needs it
      */
-    processInternal(flowData: FlowData): void;
+    processInternal(flowData: FlowData): Promise<void>;
     /**
      * Whether the cloud service listed any evidence keys. With none, the
      * cache key would hold no evidence and every request would share one

@@ -43,6 +43,7 @@ const reservedFields = ['resource', 'license', 'licence', 'values'];
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
  * @typedef {import('fiftyone.pipeline.core').Evidence} Evidence
+ * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  */
 
 // Whether an object has a member of its own by that name, so that a name
@@ -425,6 +426,65 @@ function reportUnloggedBuildFailure (engine, flowData) {
     unloggedBuildFailures.delete(engine);
     flowData.pipeline.log(report.level, report.message);
   }
+}
+
+// For each Pipeline, whether only elements that read lazy properties with
+// getAsync run after each Cloud Request Engine in it.
+const asyncReadersFollow = new WeakMap();
+
+/**
+ * Whether every element that runs after the engine in the Pipeline, or
+ * alongside it in a parallel group, reads lazy properties only with
+ * getAsync. Such an element marks its own class with
+ * readsLazyPropertiesAsync. A subclass, or an element made from a plain
+ * FlowElement, does not inherit the mark, so the engine waits for its
+ * response before such an element runs.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {Pipeline} pipeline the Pipeline it is processing in
+ * @returns {boolean} true when the engine need not wait for its response
+ */
+function onlyAsyncReadersFollow (engine, pipeline) {
+  if (!pipeline || !Array.isArray(pipeline.flowElementsChain)) {
+    return true;
+  }
+  let engines = asyncReadersFollow.get(pipeline);
+  if (engines === undefined) {
+    engines = new WeakMap();
+    asyncReadersFollow.set(pipeline, engines);
+  }
+  let only = engines.get(engine);
+  if (only === undefined) {
+    const groups = pipeline.flowElementsChain.map((item) =>
+      Array.isArray(item) ? item : [item]);
+    const at = groups.findIndex((group) => group.includes(engine));
+    const followers = at < 0
+      ? []
+      : groups.slice(at).flat().filter((element) => element !== engine);
+    only = followers.every((element) => {
+      const own = element === null || typeof element !== 'object'
+        ? null
+        : Object.getPrototypeOf(element);
+      return own !== null &&
+        Object.prototype.hasOwnProperty.call(own, 'readsLazyPropertiesAsync');
+    });
+    engines.set(engine, only);
+  }
+  return only;
+}
+
+/**
+ * Whether the engine is a subclass that does not mark its own class with
+ * readsLazyPropertiesAsync. Such a subclass, such as one written for an
+ * earlier release, may read the response with get once this engine's
+ * processInternal has finished, so the engine waits for the response.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @returns {boolean} true when the engine is such a subclass
+ */
+function isUnmarkedSubclass (engine) {
+  return !Object.prototype.hasOwnProperty.call(
+    Object.getPrototypeOf(engine), 'readsLazyPropertiesAsync');
 }
 
 /**
@@ -835,7 +895,16 @@ class CloudRequestEngine extends Engine {
    * response. Readers wait for it with getAsync('cloud'), and the Pipeline
    * waits for it before processing finishes.
    *
+   * When an element that runs after this engine is not one that reads lazy
+   * properties with getAsync (see onlyAsyncReadersFollow), such as a
+   * customer's own element or an engine from an earlier release, the
+   * response is waited for here, so that element can read it with get. So
+   * it is when this engine is a subclass that is not marked (see
+   * isUnmarkedSubclass), which may read it with get once this returns.
+   *
    * @param {FlowData} flowData flowData to process
+   * @returns {Promise<void>} resolves once the Element Data is set, and the
+   * response has arrived where an element after this one needs it
    */
   processInternal (flowData) {
     const data = new AspectDataDictionary({
@@ -847,6 +916,13 @@ class CloudRequestEngine extends Engine {
       madeForOneRequest.add(data);
     }
     flowData.setElementData(data);
+    if (onlyAsyncReadersFollow(this, flowData.pipeline) &&
+      !isUnmarkedSubclass(this)) {
+      return Promise.resolve();
+    }
+    // A failed request is recorded once, by the Pipeline, as this engine's
+    // error, so it is not raised here.
+    return data.getAsync('cloud').then(() => undefined, () => undefined);
   }
 
   /**
@@ -1663,5 +1739,11 @@ function compareOtherKeys (a, b) {
   const lowerB = b.toLowerCase();
   return lowerA < lowerB ? -1 : (lowerA > lowerB ? 1 : 0);
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(CloudRequestEngine.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = CloudRequestEngine;
