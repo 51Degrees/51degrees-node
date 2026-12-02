@@ -22,8 +22,8 @@
 
 // The Cloud Request Engine makes both discovery requests when it is built,
 // so that a built engine is ready to process (cloud-request-engine.md line
-// 241). A transient failure then, being no answer or a 5xx, does not fail
-// the build. The engine logs a warning and tries discovery again on first
+// 241). A transient failure then, being no answer, a 5xx or a 429 (rate
+// limiting, RFC 6585 section 4), does not fail the build. The engine logs a warning and tries discovery again on first
 // use (lines 259 to 264).
 
 const path = require('path');
@@ -39,9 +39,14 @@ const BASE_URL = 'https://cloud.example/api/v4/';
 const DISCOVERY = ['accessibleproperties', 'evidencekeys'];
 
 // What the request client gives for a request that got no answer, and for
-// a 5xx and a 4xx answer.
+// a 5xx, a 429 and a 4xx answer.
 const NO_ANSWER = { content: 'connect ECONNREFUSED 192.0.2.1:443' };
 const UNAVAILABLE = { statusCode: 503, headers: {}, content: 'Unavailable' };
+const RATE_LIMITED = {
+  statusCode: 429,
+  headers: { 'retry-after': '30' },
+  content: 'Too Many Requests'
+};
 const REFUSED = {
   statusCode: 403,
   headers: {},
@@ -138,7 +143,8 @@ test('a process that starts while discovery is under way waits for it ' +
 
 describe.each([
   ['no answer', NO_ANSWER, 'ECONNREFUSED'],
-  ['a 5xx answer', UNAVAILABLE, '503']
+  ['a 5xx answer', UNAVAILABLE, '503'],
+  ['a 429 answer', RATE_LIMITED, '429']
 ])('after %s to discovery when the engine is built', (name, failure, says) => {
   test('the build completes and the engine logs one warning', async () => {
     const { logged } = pipelineFor(engineFor(new CountingClient(2, failure)));

@@ -109,6 +109,42 @@ const warningsFromTwoProcesses = async (options = {}) => {
   return warnings;
 };
 
+// Check that the deprecated name is read when the new one is unset, and
+// that the first process logs that it was, once.
+test('custom end point - deprecated name read with one warning',
+  async () => {
+    process.env._51DEGREES_CLOUD_ENDPOINT = '';
+    process.env.FOD_CLOUD_API_URL = testEnvVarEndPoint;
+    try {
+      const engine = new CloudRequestEngine({
+        resourceKey: testResourceKey,
+        requestClient: new MockRequestClient()
+      });
+      expect(engine.baseURL).toBe(testEnvVarEndPoint);
+      const warnings = await warningsFromTwoProcesses();
+      expect(warnings).toEqual([errorMessages.oldEndpointVariable]);
+    } finally {
+      delete process.env.FOD_CLOUD_API_URL;
+    }
+  });
+
+// Check that the new name wins over the deprecated one, with no warning
+test('custom end point - new name wins over the deprecated one',
+  async () => {
+    process.env._51DEGREES_CLOUD_ENDPOINT = testEnvVarEndPoint;
+    process.env.FOD_CLOUD_API_URL = 'https://oldhost/';
+    try {
+      const engine = new CloudRequestEngine({
+        resourceKey: testResourceKey,
+        requestClient: new MockRequestClient()
+      });
+      expect(engine.baseURL).toBe(testEnvVarEndPoint);
+      expect(await warningsFromTwoProcesses()).toEqual([]);
+    } finally {
+      delete process.env.FOD_CLOUD_API_URL;
+    }
+  });
+
 // Check that nothing is logged when the variable is not set
 test('custom end point - nothing logged for the default', async () => {
   delete process.env._51DEGREES_CLOUD_ENDPOINT;

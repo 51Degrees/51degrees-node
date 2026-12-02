@@ -44,9 +44,9 @@ describe('deviceDetectionOnPremise', () => {
   // As data-updates.md says at specifications d79bbe3b, lines 114 to 116
   // and 399, a license key is needed
   // only by polling (autoUpdate) and the update on start-up, which
-  // download from the Distributor, and the build fails naming the option
-  // to turn off when one of them is on with no key. The file system
-  // watcher needs no key.
+  // download from the Distributor. When one of them is on with no key it
+  // is turned off with a warning naming it, and the engine still builds.
+  // The file system watcher needs no key.
   const registered = (engine) => {
     let config;
     engine.registrationCallbacks[0]({
@@ -84,24 +84,64 @@ describe('deviceDetectionOnPremise', () => {
     ['', { updateOnStart: true }, /\(updateOnStart\)/],
     ['', { autoUpdate: true, updateOnStart: true },
       /\(autoUpdate, updateOnStart\)/]
-  ])('License key %p with %p is refused naming the option', (key, options,
-    named) => {
-    const build = () => new EngineBuilder({
-      dataFilePath: DataFile,
-      licenceKeys: key,
-      ...options
+  ])('License key %p with %p turns the option off with a warning',
+    (key, options, named) => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const config = registered(new EngineBuilder({
+          dataFilePath: DataFile,
+          licenceKeys: key,
+          ...options
+        }));
+        expect(config.autoUpdate).toBe(false);
+        expect(config.updateOnStart).toBe(false);
+        const warnings = warn.mock.calls.map((call) => String(call[0]))
+          .filter((text) => /require a license key/.test(text));
+        expect(warnings).toHaveLength(1);
+        expect(warnings[0]).toMatch(named);
+        expect(warnings[0]).toMatch(/turned off/);
+        expect(warnings[0]).toMatch(/to false/);
+      } finally {
+        warn.mockRestore();
+      }
     });
-    expect(build).toThrow(named);
-    expect(build).toThrow(/require a license key/);
-    expect(build).toThrow(/to false/);
-  });
 
-  test('The pipeline builder refuses its default autoUpdate with no key',
+  test('No warning when an unset autoUpdate is turned off with no key',
     () => {
-      const build = () => new FiftyOneDegreesDeviceDetectionOnPremise
-        .DeviceDetectionOnPremisePipelineBuilder({ dataFile: DataFile })
-        .build();
-      expect(build).toThrow(/\(autoUpdate\)/);
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const config = registered(new EngineBuilder({ dataFilePath: DataFile }));
+        expect(config.autoUpdate).toBe(false);
+        expect(warn.mock.calls.map((call) => String(call[0]))
+          .filter((text) => /require a license key/.test(text)))
+          .toHaveLength(0);
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+  test('An unset autoUpdate is left to the data file default with a key',
+    () => {
+      const config = registered(new EngineBuilder({
+        dataFilePath: DataFile,
+        licenceKeys: 'ABCDEFGHIJ'
+      }));
+      expect(config.autoUpdate).toBe(true);
+    });
+
+  test('The pipeline builder builds with its default autoUpdate and no key',
+    () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const pipeline = new FiftyOneDegreesDeviceDetectionOnPremise
+          .DeviceDetectionOnPremisePipelineBuilder({ dataFile: DataFile })
+          .build();
+        expect(pipeline.getElement('device')).toBeDefined();
+        expect(warn.mock.calls.map((call) => String(call[0]))
+          .some((text) => /\(autoUpdate\)/.test(text))).toBe(true);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
   test('The pipeline builder needs no key with autoUpdate off', () => {

@@ -113,7 +113,7 @@ class IpIntelligenceCloud extends CloudEngine {
    * engine gives it.
    *
    * @param {FlowData} flowData the flow data to process
-   * @returns {Promise<void>} resolves once the Element Data is set
+   * @returns {Promise<void>|void} resolves once the Element Data is set
    */
   processInternal (flowData) {
     const engine = this;

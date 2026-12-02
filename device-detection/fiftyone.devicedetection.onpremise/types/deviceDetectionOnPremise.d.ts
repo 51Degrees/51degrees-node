@@ -41,8 +41,8 @@ declare class DeviceDetectionOnPremise extends DeviceDetectionOnPremise_base {
      * data file update service. A key can be obtained from the
      * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-devicedetectiononpremise.js&utm_term=constructor.
      * A key is needed only when autoUpdate or updateOnStart is on with the
-     * default dataUpdateUrl, and the engine refuses to build without one
-     * then. The file system watcher needs no key.
+     * default dataUpdateUrl. Without one those options are turned off with
+     * a warning. The file system watcher needs no key.
      * @param {boolean} options.download whether to download the datafile
      * or store it in memory
      * @param {string} options.performanceProfile options are:

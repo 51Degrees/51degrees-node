@@ -16,9 +16,9 @@ declare class ShareUsageEvidenceKeyFilter extends ShareUsageEvidenceKeyFilter_ba
      * @param {object} options options for filter
      * @param {string} options.cookie the name of the cookie that identifies
      * the session
-     * @param {boolean} options.shareAllQueryStringParameters deprecated, and
+     * @param {boolean} [options.shareAllQueryStringParameters] deprecated, and
      * has no effect
-     * @param {Array<string>|null} options.queryWhitelist deprecated, and has
+     * @param {Array<string>|null} [options.queryWhitelist] deprecated, and has
      * no effect
      * @param {Array<string>} [options.keptQueryParameters] query string
      * parameters kept for the usage sharing element's own use, being the
@@ -32,8 +32,8 @@ declare class ShareUsageEvidenceKeyFilter extends ShareUsageEvidenceKeyFilter_ba
      */
     constructor({ cookie, shareAllQueryStringParameters, queryWhitelist, keptQueryParameters, headerBlacklist, includeSession, shareAll }?: {
         cookie: string;
-        shareAllQueryStringParameters: boolean;
-        queryWhitelist: Array<string> | null;
+        shareAllQueryStringParameters?: boolean;
+        queryWhitelist?: Array<string> | null;
         keptQueryParameters?: Array<string>;
         headerBlacklist: Array<string>;
         includeSession: boolean;
