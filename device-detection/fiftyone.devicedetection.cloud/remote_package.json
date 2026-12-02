@@ -42,6 +42,7 @@
   },
   "author": "51Degrees Engineering <engineering@51degrees.com>",
   "dependencies": {
+    "fiftyone.devicedetection.shared": "^4.5.0",
     "fiftyone.pipeline.cloudrequestengine": "^4.5.0",
     "fiftyone.pipeline.core": "^4.5.0",
     "fiftyone.pipeline.engines": "^4.5.0",

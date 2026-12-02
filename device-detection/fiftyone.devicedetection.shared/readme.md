@@ -9,7 +9,7 @@ The Pipeline is a generic web request intelligence and data processing solution 
 
 ## This folder - fiftyone.devicedetection.shared
 
-This folder holds the helpers that the examples and tests in this repository share, such as the example constants, the options and data helpers and the resource key helpers. It is not published to npm. The examples and tests require it by its path in the repository, so it is there wherever the repository is cloned.
+This folder holds the helpers that the examples and tests in this repository share, such as the example constants, the options and data helpers and the resource key helpers. It is not published to npm. The examples and tests require it by its path in the repository, so it is there wherever the repository is cloned. The packages fiftyone.devicedetection, fiftyone.devicedetection.cloud and fiftyone.devicedetection.onpremise still list it as a dependency, at a range its last version on npm (4.5.102) meets, so that code written against them that requires it still starts.
 
 ## Find out more
 

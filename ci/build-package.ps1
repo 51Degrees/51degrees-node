@@ -44,9 +44,13 @@ foreach ($release in $plan) {
         $manifest = Get-Content -Raw package.json | ConvertFrom-Json
 
         # A requirement on a package here that packages.json does not list
-        # would not be raised when that package is released.
+        # would not be raised when that package is released. A requirement on
+        # a package here that is no longer published is left as the manifest
+        # gives it, a range its last version on npm meets.
+        $publishedNames = @($packages | Where-Object { $_.Publish -eq $true } |
+            ForEach-Object { $_.Name })
         $required = @($manifest.dependencies.PSObject.Properties.Name |
-            Where-Object { $_ -in $packages.Name })
+            Where-Object { $_ -in $publishedNames })
         $missing = @($required | Where-Object { $_ -notin $package.DependsOn })
         $extra = @($package.DependsOn | Where-Object { $_ -notin $required })
         if ($missing -or $extra) {
