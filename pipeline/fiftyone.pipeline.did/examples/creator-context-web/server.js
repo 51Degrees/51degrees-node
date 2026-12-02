@@ -259,7 +259,7 @@ function main () {
   // environment, as it does for any caller.
   const client = new DidClient({
     resourceKey: resource,
-    licenceKey: licence
+    licenseKey: licence
   });
 
   // The cloud API base the client settled on, which ends in exactly one

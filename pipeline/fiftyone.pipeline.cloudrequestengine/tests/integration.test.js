@@ -103,19 +103,24 @@ test('post with sequence evidence', async () => {
 });
 
 /**
- * Verify that a server using the engine gets a 51Did on its first call.
- * The engine sends the end user's User-Agent as evidence and never as its
- * own HTTP User-Agent header, so the cloud service does not treat the call
- * as a browser page that still has snippets to run. The usage is sent as
+ * Makes the engine's first call for a server, with the given requested
+ * Properties. The engine sends
+ * the end user's User-Agent as evidence and never as its own HTTP
+ * User-Agent header, so the cloud service does not treat the call as a
+ * browser page that still has snippets to run. The usage is sent as
  * query.id.usage, whose name contains a dot and must reach the service
  * whole. The standard usage is a marketing one, so the key needs the
- * CloudV5FODiD product as well as FODid. This is an integration test that
- * uses the live cloud service.
+ * CloudV5FODiD product as well as FODid.
+ *
+ * @param {Array<string>} requestedProperties the Properties to request
+ * @returns {Promise<{cloud: CloudRequestEngine, fodid: object}>} the
+ * engine, and the fodid member of the answer
  */
-test('51Did on the first call', async () => {
-  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
-    'also needs the CloudV5FODiD product');
-  const cloud = new CloudRequestEngine({ resourceKey: myResourceKey });
+const firstCallFodid = async (requestedProperties) => {
+  const cloud = new CloudRequestEngine({
+    resourceKey: myResourceKey,
+    requestedProperties
+  });
   const pipeline = new PipelineBuilder()
     .add(cloud)
     .build();
@@ -136,8 +141,18 @@ test('51Did on the first call', async () => {
   data.evidence.add('server.client-ip', '81.2.69.142');
   data.evidence.add('query.id.usage', 'standard');
   await data.process();
+  return { cloud, fodid: JSON.parse(data.cloud.cloud).fodid };
+};
 
-  const fodid = JSON.parse(data.cloud.cloud).fodid;
+/**
+ * Verify that a server whose call leaves HumanConfidence out gets a 51Did
+ * on its first call. This is an integration test that uses the live cloud
+ * service.
+ */
+test('51Did on the first call without HumanConfidence', async () => {
+  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
+    'also needs the CloudV5FODiD product');
+  const { fodid } = await firstCallFodid(['FODiD.IdProbGlobal']);
   if (!fodid || typeof fodid.idprobglobal !== 'string' ||
     fodid.idprobglobal.length === 0) {
     throw new Error(keys.missingMessage('a 51Did for id.usage=standard',
@@ -145,4 +160,27 @@ test('51Did on the first call', async () => {
       fodid ? 'CloudV5FODiD' : 'FODid'));
   }
   expect(fodid.idprobglobalnullreason).toBeUndefined();
+});
+
+/**
+ * Verify that a server whose call requests HumanConfidence gets no 51Did on
+ * its first call. The cloud service hands that call the browser tests, and
+ * the 51Did comes on a later call that carries their answers, so only the
+ * 51Did waits. This is an integration test that uses the live cloud
+ * service.
+ */
+test('no 51Did on the first call with HumanConfidence', async () => {
+  requireKey('FODid and HumanConfidence', 'FODiD.IdProbGlobal and ' +
+    'HumanConfidence for the standard usage');
+  const { cloud, fodid } = await firstCallFodid(
+    ['FODiD.IdProbGlobal', 'derived.HumanConfidence']);
+  const derived = Object.entries(cloud.flowElementProperties)
+    .find(([name]) => name.toLowerCase() === 'derived');
+  if (!derived || !derived[1].humanconfidence) {
+    throw new Error(keys.missingMessage(
+      'derived.humanconfidence in the accessible properties', undefined,
+      'HumanConfidence'));
+  }
+  expect(fodid).toBeDefined();
+  expect(fodid.idprobglobal || null).toBeNull();
 });
