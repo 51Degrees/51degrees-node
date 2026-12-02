@@ -40,9 +40,10 @@ module.exports = {
   invalidFileExtension: 'dataFilePath must point to a file with a ".hash" ' +
     'extension',
   licenseKeyRequiredForUpdates: 'Some enabled features (%s) require a ' +
-    'license key but one has not been supplied. Supply one with the ' +
-    'licenceKeys option, or set %s to false to build without one. The file ' +
-    'system watcher needs no license key. A key can be obtained from the ' +
+    'license key but one has not been supplied, so they have been turned ' +
+    'off. Supply one with the licenceKeys option, or set %s to false to ' +
+    'stop this warning. The file system watcher needs no license key. A ' +
+    'key can be obtained from the ' +
     '51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-errormessages.js&utm_term=licensekeyrequiredforupdates.',
   invalidPerformanceProfile: 'The performance profile \'%s\' is not valid'
 };

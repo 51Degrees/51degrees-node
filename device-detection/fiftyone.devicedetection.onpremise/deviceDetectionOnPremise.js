@@ -282,8 +282,8 @@ class DeviceDetectionOnPremise extends Engine {
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-devicedetectiononpremise.js&utm_term=constructor.
    * A key is needed only when autoUpdate or updateOnStart is on with the
-   * default dataUpdateUrl, and the engine refuses to build without one
-   * then. The file system watcher needs no key.
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {boolean} options.download whether to download the datafile
    * or store it in memory
    * @param {string} options.performanceProfile options are:
@@ -372,11 +372,12 @@ class DeviceDetectionOnPremise extends Engine {
     }
     // Only polling and the update on start-up download from the
     // Distributor, so only they need a license key. The file system
-    // watcher needs none.
-    autoUpdate = Boolean(autoUpdate);
-    updateOnStart = Boolean(updateOnStart);
-    if (dataUpdateUrl === constants.dataUpdateUrl &&
-      !(licenceKeys && licenceKeys.length > 0)) {
+    // watcher needs none. Without a key they are turned off, with a
+    // warning naming each one that was asked for, and the engine still
+    // builds. An unset autoUpdate is left for DataFile's default (on).
+    const noKeyForUpdates = dataUpdateUrl === constants.dataUpdateUrl &&
+      !(licenceKeys && licenceKeys.length > 0);
+    if (noKeyForUpdates) {
       const needKey = [];
       if (autoUpdate) {
         needKey.push('autoUpdate');
@@ -385,7 +386,7 @@ class DeviceDetectionOnPremise extends Engine {
         needKey.push('updateOnStart');
       }
       if (needKey.length > 0) {
-        throw new Error(util.format(
+        console.warn(util.format(
           errorMessages.licenseKeyRequiredForUpdates,
           needKey.join(', '), needKey.join(' and ')));
       }
@@ -606,6 +607,11 @@ class DeviceDetectionOnPremise extends Engine {
       initMatchMetrics.call(current);
       initPropertyKeys.call(current);
     };
+
+    if (noKeyForUpdates) {
+      autoUpdate = false;
+      updateOnStart = false;
+    }
 
     // Construct datafile
     const dataFileSettings = {

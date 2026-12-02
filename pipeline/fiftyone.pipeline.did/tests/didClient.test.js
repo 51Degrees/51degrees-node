@@ -292,6 +292,34 @@ describe('DidClient construction', () => {
     expect(client.endpoint).toBe('https://other.example/api/v4/');
   });
 
+  test('endpoint reads the deprecated FOD_CLOUD_API_URL when ' +
+    '_51DEGREES_CLOUD_ENDPOINT is unset, with one DeprecationWarning', () => {
+    delete process.env._51DEGREES_CLOUD_ENDPOINT;
+    const savedOld = process.env.FOD_CLOUD_API_URL;
+    const warn = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    process.env.FOD_CLOUD_API_URL = 'https://old.example/api/v4';
+    try {
+      const first = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      const second = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      expect(first.endpoint).toBe('https://old.example/api/v4/');
+      expect(second.endpoint).toBe('https://old.example/api/v4/');
+      const deprecations = warn.mock.calls.filter((call) =>
+        call[1] === 'DeprecationWarning' &&
+        String(call[0]).includes('FOD_CLOUD_API_URL'));
+      expect(deprecations).toHaveLength(1);
+      process.env._51DEGREES_CLOUD_ENDPOINT = 'https://new.example/api/v4/';
+      const third = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      expect(third.endpoint).toBe('https://new.example/api/v4/');
+    } finally {
+      warn.mockRestore();
+      if (savedOld === undefined) {
+        delete process.env.FOD_CLOUD_API_URL;
+      } else {
+        process.env.FOD_CLOUD_API_URL = savedOld;
+      }
+    }
+  });
+
   test('endpoint option wins over the environment', () => {
     process.env._51DEGREES_CLOUD_ENDPOINT = 'https://other.example/api/v4';
     const client = new DidClient({

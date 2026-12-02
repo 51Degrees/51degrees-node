@@ -56,9 +56,13 @@ const cacheableData = new WeakMap();
 // process that starts while it is under way.
 const discoveryAttempts = new WeakMap();
 
-// The failures to a discovery request that got no answer or a 5xx, which
-// cloud-request-engine.md lines 259 to 264 treat as transient.
+// The failures to a discovery request that got no answer, a 5xx, or a 429
+// (rate limiting, RFC 6585 section 4), which are treated as transient.
 const transientFailures = new WeakSet();
+
+// The engines that read their endpoint from the deprecated variable name
+// and have not yet logged that they did.
+const oldEndpointVariableUnreported = new WeakSet();
 
 // For an engine in no Pipeline when its build attempt failed, what the
 // first process logs.
@@ -137,7 +141,7 @@ function discover (engine) {
 
 /**
  * The errors for a discovery request that failed before its answer could be
- * read, marked as transient when there was no answer or a 5xx.
+ * read, marked as transient when there was no answer, a 5xx or a 429.
  *
  * @param {CloudRequestEngine} engine the engine
  * @param {*} response what the request client rejected with
@@ -149,7 +153,7 @@ function requestFailure (engine, response, url) {
   const status = response !== null && typeof response === 'object'
     ? response.statusCode
     : undefined;
-  if (status === undefined || status >= 500) {
+  if (status === undefined || status >= 500 || status === 429) {
     transientFailures.add(errors);
   }
   return errors;
@@ -198,6 +202,20 @@ function reportUnloggedBuildFailure (engine, flowData) {
   if (report !== undefined) {
     unloggedBuildFailures.delete(engine);
     flowData.pipeline.log(report.level, report.message);
+  }
+}
+
+/**
+ * Logs, once for an engine, that its endpoint came from the deprecated
+ * variable name. An engine has no Pipeline to log to when it is built, so
+ * the first FlowData it processes carries the message.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data whose pipeline is logged to
+ */
+function reportOldEndpointVariable (engine, flowData) {
+  if (oldEndpointVariableUnreported.delete(engine)) {
+    flowData.pipeline.log('warn', errorMessages.oldEndpointVariable);
   }
 }
 
@@ -416,8 +434,18 @@ class CloudRequestEngine extends Engine {
     // everything built on this engine works unchanged once
     // _51DEGREES_CLOUD_ENDPOINT names the other host's API base including the
     // /api/v4/ segment.
+    //
+    // FOD_CLOUD_API_URL is the deprecated name of the same variable. It is
+    // read only when _51DEGREES_CLOUD_ENDPOINT is unset or empty, and the
+    // first process logs that it was.
     if (!baseURL) {
       baseURL = process.env._51DEGREES_CLOUD_ENDPOINT;
+      if (!baseURL) {
+        baseURL = process.env.FOD_CLOUD_API_URL;
+        if (baseURL) {
+          oldEndpointVariableUnreported.add(this);
+        }
+      }
       if (!baseURL) {
         baseURL = sharedValues.baseURLDefault;
       }
@@ -633,6 +661,7 @@ class CloudRequestEngine extends Engine {
    */
   process (flowData) {
     reportUnloggedBuildFailure(this, flowData);
+    reportOldEndpointVariable(this, flowData);
     if (this.keysAndPropertiesFetched) {
       return super.process(flowData);
     }
@@ -678,7 +707,7 @@ class CloudRequestEngine extends Engine {
    * getErrorsFromResponse describes the failure by its status.
    *
    * @param {string} responseBody the response data to process
-   * @param {string} url the address the request went to
+   * @param {string} [url] the address the request went to
    * @returns {Array} The error messages
    */
   getErrorMessages (responseBody, url) {
@@ -722,7 +751,7 @@ class CloudRequestEngine extends Engine {
    * Used to handle errors from http requests
    *
    * @param {import('http').ServerResponse} response Responce to get errors from
-   * @param {string} url the address the request went to
+   * @param {string} [url] the address the request went to
    * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
    */
   getErrorsFromResponse (response, url) {

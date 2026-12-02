@@ -71,6 +71,22 @@ const PLATFORM_NAMES = new Set([
   ...Object.keys(STAGING_NAMES)
 ]);
 
+// The deprecated names a library file still reads when the name that
+// replaced it is not set, each with the only files that may read it. They
+// warn when they are used, and are kept so that code setting the old name
+// keeps working.
+const DEPRECATED_NAMES = {
+  FOD_CLOUD_API_URL: new Set([
+    path.join('pipeline', 'fiftyone.pipeline.cloudrequestengine',
+      'cloudRequestEngine.js'),
+    path.join('pipeline', 'fiftyone.pipeline.cloudrequestengine', 'tests',
+      'cloudRequestEngine.test.js'),
+    path.join('pipeline', 'fiftyone.pipeline.did', 'didClient.js'),
+    path.join('pipeline', 'fiftyone.pipeline.did', 'tests',
+      'didClient.test.js')
+  ])
+};
+
 // Reading a binary file as text yields no useful name and wastes time, so
 // files that never carry one are skipped by extension.
 const SKIPPED_EXTENSIONS = new Set([
@@ -130,6 +146,14 @@ const otherNamesInRepository = () => {
     }
     fs.readFileSync(full, 'utf8').split('\n').forEach((line, index) => {
       for (const name of namesIn(line)) {
+        const deprecatedIn = Object.prototype.hasOwnProperty.call(
+          DEPRECATED_NAMES, name)
+          ? DEPRECATED_NAMES[name]
+          : undefined;
+        if (deprecatedIn !== undefined &&
+          deprecatedIn.has(path.normalize(file))) {
+          continue;
+        }
         if (!isAllowed(name)) {
           found.push(`${file}:${index + 1}: ${name}`);
         }
