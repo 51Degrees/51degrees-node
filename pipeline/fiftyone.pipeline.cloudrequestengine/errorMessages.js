@@ -60,6 +60,12 @@ module.exports = {
   // logged when the element is null and the cloud gave no reason, followed
   // by productHintResourceKey or productHintLicenseKey
   elementNullNoReason: 'The cloud service gave no reason. %s',
+  // Logged once when a cloud engine is given a cache, which it ignores.
+  // The argument is the engine's class name.
+  cloudEngineCache: '%s ignores the cache it was given, because a cloud ' +
+    'engine takes its results from the Cloud Request Engine and has no ' +
+    'cache of its own. Give the cache to the CloudRequestEngine instead, ' +
+    'or give cacheSize to a cloud Pipeline builder.',
   // how to check a product, where a resource key is in use
   productHintResourceKey: "To see whether the resource key includes the '%s' " +
     'product, open ' +
