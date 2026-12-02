@@ -92,6 +92,14 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      */
     processInternal(flowData: FlowData): void;
     /**
+     * Whether the cloud service listed any evidence keys. With none, the
+     * cache key would hold no evidence and every request would share one
+     * entry, so the cache is not used.
+     *
+     * @returns {boolean} true when the list of evidence keys is not empty
+     */
+    hasEvidenceKeys(): boolean;
+    /**
      * Has the evidence keys and properties before processing, whatever else
      * is in the pipeline, because the cache key is built from the evidence
      * keys. A process that starts while a discovery attempt is under way,
