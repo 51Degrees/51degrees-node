@@ -252,10 +252,9 @@ function isSealedHumanConfidence (value) {
 /**
  * Whether the response in an element data holds a value made for the one
  * visitor that asked for it, which no other request may be given. That is
- * a top level fodid member, which holds a 51Did, a browserderived member
- * holding the browser tests' script, or a derived member whose
- * HumanConfidence is a sealed result. Names are matched in any case. A
- * response that cannot be read is cached as before.
+ * a top level fodid member, which holds a 51Did, or any element holding
+ * the browser tests' script or a HumanConfidence that is a sealed result.
+ * Names are matched in any case. A response that cannot be read is cached.
  *
  * @param {object} data the element data of a response
  * @returns {boolean} true if the response holds such a value
@@ -264,7 +263,7 @@ function holdsPerRequestValue (data) {
   try {
     const text = data.get('cloud');
     if (typeof text !== 'string' ||
-      !/fodid|browserderived|humanconfidence/i.test(text)) {
+      !/fodid|browsertestsjavascript|humanconfidence/i.test(text)) {
       return false;
     }
     const response = JSON.parse(text);
@@ -279,17 +278,14 @@ function holdsPerRequestValue (data) {
       if (value === null || typeof value !== 'object') {
         return false;
       }
-      if (lower === 'browserderived') {
-        return Object.entries(value).some(([property, script]) =>
-          property.toLowerCase() === 'browsertestsjavascript' &&
-          typeof script === 'string' && script.length > 0);
-      }
-      if (lower === 'derived') {
-        return Object.entries(value).some(([property, confidence]) =>
-          property.toLowerCase() === 'humanconfidence' &&
-          isSealedHumanConfidence(confidence));
-      }
-      return false;
+      return Object.entries(value).some(([property, held]) => {
+        const lowerProperty = property.toLowerCase();
+        if (lowerProperty === 'browsertestsjavascript') {
+          return typeof held === 'string' && held.length > 0;
+        }
+        return lowerProperty === 'humanconfidence' &&
+          isSealedHumanConfidence(held);
+      });
     });
   } catch (e) {
     return false;
@@ -331,6 +327,20 @@ function carriesPerRequestEvidence (flowData) {
     }
   }
   return false;
+}
+
+/**
+ * Whether an evidence key names a query or cookie value whose name starts
+ * 51D_, in any case, including the name 51D_ alone. The page sends the
+ * browser's answers under such names, which no list of evidence keys can
+ * hold, so they are added to the cache key on their own.
+ *
+ * @param {string} key the evidence key
+ * @returns {boolean} true for a query or cookie 51D_ value
+ */
+function isPageValueKey (key) {
+  const lower = String(key).toLowerCase();
+  return lower.startsWith('query.51d_') || lower.startsWith('cookie.51d_');
 }
 
 // Engine that makes a call to the 51Degrees cloud service
@@ -558,10 +568,55 @@ class CloudRequestEngine extends Engine {
    * @returns {boolean} whether it was answered from the cache
    */
   inCache (flowData, key) {
-    if (carriesPerRequestEvidence(flowData)) {
+    if (carriesPerRequestEvidence(flowData) || !this.hasEvidenceKeys()) {
       return false;
     }
     return super.inCache(flowData, key);
+  }
+
+  /**
+   * Whether the cloud service listed any evidence keys. With none, the
+   * cache key would hold no evidence and every request would share one
+   * entry, so the cache is not used.
+   *
+   * @returns {boolean} true when the list of evidence keys is not empty
+   */
+  hasEvidenceKeys () {
+    const list = this.evidenceKeyFilter && this.evidenceKeyFilter.list;
+    return Array.isArray(list) && list.length > 0;
+  }
+
+  /**
+   * The cache key, made from the evidence the cloud service lists and from
+   * every query and cookie value whose name starts 51D_ (see
+   * isPageValueKey), accepted or not, so two requests that differ only in
+   * such a value never share a response. Keys are in lower case and in
+   * order, and values keep their letters.
+   *
+   * @param {FlowData} flowData the request
+   * @returns {string} the cache key
+   */
+  cacheKey (flowData) {
+    const evidence = flowData.evidence;
+    const unaccepted = typeof evidence.getUnaccepted === 'function'
+      ? evidence.getUnaccepted()
+      : {};
+    const entries = new Map();
+    const listed = this.evidenceKeyFilter.filterEvidence(evidence.getAll());
+    for (const [key, value] of Object.entries(listed)) {
+      entries.set(key.toLowerCase(), value);
+    }
+    for (const source of [evidence.getAll(), unaccepted]) {
+      for (const [key, value] of Object.entries(source)) {
+        const lower = key.toLowerCase();
+        if (isPageValueKey(lower) && !entries.has(lower)) {
+          entries.set(lower, value);
+        }
+      }
+    }
+    const sorted = Array.from(entries.entries());
+    sorted.sort((a, b) => (a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)));
+    return JSON.stringify(sorted);
   }
 
   /**
@@ -604,7 +659,7 @@ class CloudRequestEngine extends Engine {
     if (data === null || typeof data !== 'object') {
       return true;
     }
-    if (madeForOneRequest.has(data)) {
+    if (madeForOneRequest.has(data) || !this.hasEvidenceKeys()) {
       return false;
     }
     let cacheable = cacheableData.get(data);
