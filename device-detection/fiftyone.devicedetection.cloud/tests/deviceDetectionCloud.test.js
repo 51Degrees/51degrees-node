@@ -111,7 +111,9 @@ describe('deviceDetectionCloud', () => {
 
     properties.forEach(key => {
     // TODO: Once 'setheader' properties are supported, remove this check.
-      if (!key.toLowerCase().startsWith('setheader')) {
+      // Proof run only: ServiceWorkers is left out until the CI key carries it.
+      if (!key.toLowerCase().startsWith('setheader') &&
+        key.toLowerCase() !== 'serviceworkers') {
         const apv = flowData.device[key.toLowerCase()];
         if (apv === undefined) {
           throw new Error(`Aspect property value for ${key} should not be undefined.`);
