@@ -23,8 +23,8 @@
 // The usage sharing element is the last Flow Element in a Pipeline and never
 // in a parallel group, so it shares the Evidence every other Flow Element
 // has added, while nothing else changes it. A builder puts it last, and
-// refuses a Pipeline that puts it anywhere else, built in code or from a
-// configuration. A query string or form parameter is shared only when its
+// moves it there, with a warning, from anywhere else, built in code or from
+// a configuration. A query string or form parameter is shared only when its
 // name starts with 51D_ or a Flow Element of the Pipeline accepts it.
 
 const path = require('path');
@@ -33,8 +33,7 @@ const {
 } = require('fiftyone.pipeline.core');
 const ShareUsage = require('../shareUsage');
 
-const NOT_LAST = 'The usage sharing element must be the last Flow ' +
-  'Element in a Pipeline, and outside any parallel group.';
+const MOVED = 'The usage sharing element was moved to run last';
 
 const usage = () => new ShareUsage({ requestedPackageSize: 1000 });
 
@@ -46,13 +45,24 @@ const element = (dataKey, keys = []) => new FlowElement({
 const lastOf = (pipeline) =>
   pipeline.flowElementsChain[pipeline.flowElementsChain.length - 1];
 
+// The warnings written to the console while building.
+const warningsOf = (build) => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    return { pipeline: build(), warnings: warn.mock.calls.map(String) };
+  } finally {
+    warn.mockRestore();
+  }
+};
+
 describe('The usage sharing element', () => {
   test('stays last after the elements the builder adds', () => {
     const sharing = usage();
-    const pipeline = new PipelineBuilder()
+    const { pipeline, warnings } = warningsOf(() => new PipelineBuilder()
       .add(element('first'))
       .add(sharing)
-      .build();
+      .build());
+    expect(warnings).toEqual([]);
     expect(lastOf(pipeline)).toBe(sharing);
     expect(pipeline.flowElementsChain.map((slot) => slot.dataKey))
       .toEqual(['sequence', 'first', 'jsonbundler', 'javascriptbuilder',
@@ -72,31 +82,58 @@ describe('The usage sharing element', () => {
       .toHaveLength(1);
   });
 
-  test('anywhere but last is refused', () => {
-    expect(() => new PipelineBuilder()
-      .add(usage())
+  test('anywhere but last is moved last, with one warning', () => {
+    const sharing = usage();
+    const { pipeline, warnings } = warningsOf(() => new PipelineBuilder()
+      .add(sharing)
       .add(element('after'))
-      .build()).toThrow(NOT_LAST);
+      .build());
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(MOVED);
+    expect(lastOf(pipeline)).toBe(sharing);
+    expect(pipeline.flowElementsChain.map((slot) => slot.dataKey))
+      .toEqual(['sequence', 'after', 'jsonbundler', 'javascriptbuilder',
+        'set-headers', 'shareUsage']);
   });
 
-  test('in a parallel group is refused', () => {
-    expect(() => new PipelineBuilder()
-      .addParallel([element('member'), usage()])
-      .build()).toThrow(NOT_LAST);
+  test('in a parallel group is moved out and last, with one warning, and ' +
+    'the group keeps its other members', () => {
+    const sharing = usage();
+    const member = element('member');
+    const other = element('other');
+    const { pipeline, warnings } = warningsOf(() =>
+      new PipelineBuilder({ addJavaScriptBuilder: false })
+        .addParallel([member, sharing, other])
+        .build());
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(MOVED);
+    expect(lastOf(pipeline)).toBe(sharing);
+    expect(pipeline.flowElementsChain[0]).toEqual([member, other]);
+    expect(pipeline.flowElementsChain.map((slot) => Array.isArray(slot)
+      ? slot.map((inGroup) => inGroup.dataKey)
+      : slot.dataKey))
+      .toEqual([['member', 'other'], 'set-headers', 'shareUsage']);
   });
 
-  test('anywhere but last in a configuration is refused', () => {
+  test('anywhere but last in a configuration is moved last, with one ' +
+    'warning', () => {
     const shareUsagePath = path.resolve(__dirname, '../shareUsage');
     const elementPath = path.resolve(__dirname,
       '../../fiftyone.pipeline.core/tests/configTestFlowElement');
-    expect(() => new PipelineBuilder().buildFromConfiguration({
-      PipelineOptions: {
-        Elements: [
-          { elementName: shareUsagePath },
-          { elementName: elementPath, elementParameters: { built: 'x' } }
-        ]
-      }
-    })).toThrow(NOT_LAST);
+    const { pipeline, warnings } = warningsOf(() =>
+      new PipelineBuilder().buildFromConfiguration({
+        PipelineOptions: {
+          Elements: [
+            { elementName: shareUsagePath },
+            { elementName: elementPath, elementParameters: { built: 'x' } }
+          ]
+        }
+      }));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(MOVED);
+    expect(lastOf(pipeline).isUsageSharing).toBe(true);
+    expect(pipeline.flowElementsChain
+      .filter((slot) => slot.isUsageSharing === true)).toHaveLength(1);
   });
 
   test('shares a parameter whose name starts with 51D_ or that a Flow ' +

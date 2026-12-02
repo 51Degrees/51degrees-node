@@ -36,23 +36,37 @@ const isUsageSharing = (element) => element !== null &&
   typeof element === 'object' && element.isUsageSharing === true;
 
 /**
- * Refuses a list of Flow Elements that puts the usage sharing element
- * anywhere but last, or in a parallel group, because it shares the Evidence
- * every other Flow Element has added and must read it while nothing else
- * changes it.
+ * Moves the usage sharing element to the end of a list of Flow Elements,
+ * out of any parallel group, because it shares the Evidence every other
+ * Flow Element has added and must read it while nothing else changes it.
+ * A list that puts it anywhere else still builds, with a warning.
  *
  * @param {Array} flowElements the Flow Elements, with each parallel group as
  * an array
- * @throws {Error} when the usage sharing element is anywhere else
+ * @returns {Array} the Flow Elements with the usage sharing element last
  */
-function refuseMisplacedUsageSharing (flowElements) {
-  flowElements.forEach((slot, index) => {
-    if (Array.isArray(slot)
-      ? slot.some(isUsageSharing)
-      : isUsageSharing(slot) && index !== flowElements.length - 1) {
-      throw new Error(errorMessages.usageSharingNotLast);
+function moveUsageSharingLast (flowElements) {
+  const sharing = [];
+  const others = [];
+  flowElements.forEach((slot) => {
+    if (Array.isArray(slot)) {
+      const members = slot.filter((member) => !isUsageSharing(member));
+      sharing.push(...slot.filter(isUsageSharing));
+      if (members.length > 0) {
+        others.push(members.length === slot.length ? slot : members);
+      }
+    } else if (isUsageSharing(slot)) {
+      sharing.push(slot);
+    } else {
+      others.push(slot);
     }
   });
+  const result = others.concat(sharing);
+  if (result.length !== flowElements.length ||
+    result.some((slot, i) => slot !== flowElements[i])) {
+    console.warn(errorMessages.usageSharingMoved);
+  }
+  return result;
 }
 
 /**
@@ -237,12 +251,11 @@ class PipelineBuilder {
    * used and building twice adds nothing more. A JSON Builder goes
    * immediately before a JavaScript Builder the caller added, which reads
    * what it writes. The usage sharing element is always last, so it shares
-   * the Evidence every other element has added.
+   * the Evidence every other element has added. One placed anywhere else,
+   * or in a parallel group, is moved there with a warning.
    *
    * @param {FlowElement[]} flowElements array of elements to add to
    * @returns {FlowElement[]} resulting array with required elements
-   * @throws {Error} when the usage sharing element is anywhere but last, or
-   * in a parallel group
    */
   addRequiredElements (flowElements) {
     const keyOf = (element) => String(element.dataKey).toLowerCase();
@@ -275,8 +288,7 @@ class PipelineBuilder {
       }
     }
     const all = elements.concat(this.getHttpElements().filter(absent), last);
-    refuseMisplacedUsageSharing(all);
-    return all;
+    return moveUsageSharingLast(all);
   }
 
   /**
