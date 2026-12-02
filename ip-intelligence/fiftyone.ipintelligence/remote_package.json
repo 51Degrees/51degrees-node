@@ -39,6 +39,7 @@
   "dependencies": {
     "fiftyone.ipintelligence.cloud": "^4.5.0",
     "fiftyone.ipintelligence.onpremise": "^4.5.0",
+    "fiftyone.ipintelligence.shared": "^4.5.0",
     "fiftyone.pipeline.cloudrequestengine": "^4.5.0",
     "fiftyone.pipeline.core": "^4.5.0",
     "fiftyone.pipeline.engines": "^4.5.0",

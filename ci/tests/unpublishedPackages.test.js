@@ -23,7 +23,10 @@
 // A package that is not published, such as a helper the examples and tests
 // share, stays in this repository, where they require it by path. A published
 // package must not need one, because a consumer installing it from npm could
-// not get it.
+// not get a new version of it. The packages that listed a helper as a
+// dependency keep listing it in remote_package.json, the manifest they are
+// published with, at a range its last version on npm meets, so that code
+// written against those packages that requires the helper still starts.
 
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -37,6 +40,35 @@ const HELPERS = [
   'fiftyone.ipintelligence.shared'
 ];
 const MANIFESTS = ['package.json', 'remote_package.json'];
+
+// The published packages that keep a helper as a dependency in
+// remote_package.json, and the range, which the helper's last version on npm
+// meets.
+const KEPT = {
+  'fiftyone.devicedetection.shared': {
+    range: '^4.5.0',
+    by: [
+      'fiftyone.devicedetection',
+      'fiftyone.devicedetection.cloud',
+      'fiftyone.devicedetection.onpremise'
+    ]
+  },
+  'fiftyone.ipintelligence.shared': {
+    range: '^4.5.0',
+    by: [
+      'fiftyone.ipintelligence',
+      'fiftyone.ipintelligence.cloud',
+      'fiftyone.ipintelligence.onpremise'
+    ]
+  }
+};
+
+// Whether a published package's manifest field lists the helper as it is
+// allowed to: only in remote_package.json's dependencies, at the kept range.
+const isKept = (packageName, file, field, name, range) =>
+  file === 'remote_package.json' && field === 'dependencies' &&
+  Object.prototype.hasOwnProperty.call(KEPT, name) &&
+  KEPT[name].by.includes(packageName) && KEPT[name].range === range;
 const DEPENDENCY_FIELDS = [
   'dependencies',
   'peerDependencies',
@@ -103,8 +135,9 @@ describe('unpublished packages', () => {
         }
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
         for (const field of DEPENDENCY_FIELDS) {
-          for (const name of Object.keys(manifest[field] || {})) {
-            if (unpublished.includes(name)) {
+          for (const [name, range] of Object.entries(manifest[field] || {})) {
+            if (unpublished.includes(name) &&
+              !isKept(p.Name, file, field, name, range)) {
               found.push(`${p.Path}/${file}: ${field} ${name}`);
             }
           }
@@ -112,6 +145,21 @@ describe('unpublished packages', () => {
       }
     }
     expect(found).toEqual([]);
+  });
+
+  test('the packages that listed a helper keep it, so 4.5 code starts', () => {
+    const missing = [];
+    for (const [name, kept] of Object.entries(KEPT)) {
+      for (const by of kept.by) {
+        const entry = published.find((p) => p.Name === by);
+        const manifest = JSON.parse(fs.readFileSync(
+          path.join(ROOT, entry.Path, 'remote_package.json'), 'utf8'));
+        if ((manifest.dependencies || {})[name] !== kept.range) {
+          missing.push(`${entry.Path}/remote_package.json: ${name}`);
+        }
+      }
+    }
+    expect(missing).toEqual([]);
   });
 
   test('no file a published package ships names one', () => {
