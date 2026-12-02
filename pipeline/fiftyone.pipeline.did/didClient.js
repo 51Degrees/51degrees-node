@@ -478,9 +478,10 @@ class RedeemResult {
   /**
    * Builds a result from a redeem response body. This is the one place a
    * 503 is handled. A 503 means first use could not be confirmed, whatever
-   * its body holds, so it is `unconfirmed` in both `status` and `context`,
-   * and nothing else is read from the body, which may be empty, not JSON,
-   * or claim another outcome. A 200 whose body is not a JSON object, or
+   * its body holds, so it is `unconfirmed` in both `status` and `context`.
+   * Only a `status` word in a JSON body is read from it, into `statusRaw`,
+   * and the body may be empty, not JSON, or claim another outcome. A 200
+   * whose body is not a JSON object, or
    * holds neither `status` nor `context`, is `unreadable` in both, with
    * the signature `unknown`, and nothing else is read from it. The body is
    * kept in `raw`.
