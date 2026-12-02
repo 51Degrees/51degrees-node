@@ -47,12 +47,11 @@ jobs:
         with:
           node-version: '24'
 
-      # The free data files, from the assets common-ci fetches and keeps in
-      # the Actions cache for the day, so no example downloads one.
+      # The free data files, from the one shared copy common-ci's fetch-assets
+      # step restores, so no example downloads one.
       - name: Fetch the free data files
         uses: 51Degrees/common-ci/actions/fetch-assets@main
         with:
-          cache: true
           assets: |
             51Degrees-LiteV4.1.hash
             20000 Evidence Records.yml
