@@ -26,7 +26,7 @@ const IpIntelligenceOnPremise = require('./ipIntelligenceOnPremise');
 const constants = require('./constants');
 const PipelineBuilder = core.PipelineBuilder;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.ipintelligence.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 /**
  * @typedef {import('fiftyone.pipeline.engines').DataFileUpdateService} DataFileUpdateService

@@ -28,7 +28,7 @@ const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.ipintelligence.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 class IpIntelligencePipelineBuilder extends PipelineBuilder {
   /**

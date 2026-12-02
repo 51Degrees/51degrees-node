@@ -18,7 +18,7 @@ Both options use the same evidence values and expose (almost all) the same prope
 
 - [**fiftyone.devicedetection.cloud**](fiftyone.devicedetection.cloud) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees cloud service. A cloud builder is also included to build a pipeline for device detection cloud engine.
 - [**fiftyone.devicedetection.onpremise**](fiftyone.devicedetection.onpremise) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees data file. A on-premise builder is also included to build a pipeline for device detection on-premise engine.
-- [**fiftyone.devicedetection.shared**](fiftyone.devicedetection.shared) - A Node.js module which contains shared functionality to build cloud and on-premise engines.
+- [**fiftyone.devicedetection.shared**](fiftyone.devicedetection.shared) - Helpers the examples and tests in this repository share. It is not published to npm.
 - [**fiftyone.devicedetection**](fiftyone.devicedetection) - A Node.js pipeline builder which build pipeline for either cloud or on-premise engine based on the input.
 
 ### Dependencies

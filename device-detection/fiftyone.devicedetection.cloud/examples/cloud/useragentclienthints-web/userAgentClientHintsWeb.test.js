@@ -31,9 +31,9 @@ const require51 = (requestedPackage) => {
 
 const request = require('supertest');
 // Test constants
-const tc = require51('fiftyone.devicedetection.shared').testConstants;
+const tc = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).testConstants;
 
-const keyUtils = require51('fiftyone.devicedetection.shared').keyUtils;
+const keyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).keyUtils;
 
 const DeviceDetectionCloudPipelineBuilder =
   require51('fiftyone.devicedetection.cloud').DeviceDetectionCloudPipelineBuilder;

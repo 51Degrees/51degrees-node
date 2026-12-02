@@ -20,50 +20,12 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+// The messages the tests expect from the native engine and the cloud
+// service.
 module.exports = {
-  cacheNotSupport: 'A results cache cannot be configured in the ' +
-    'on-premise Ipi engine. The overhead of having to manage native object ' +
-    'lifetimes when a cache is enabled outweighs the benefit of the cache.',
   evidenceNotFound: 'The evidence required to determine this property was ' +
     'not supplied. The most common evidence passed to this engine is ' +
     '\'server.client-ip\' or \'query.client-ip\'.',
-  dataFilePathRequired: 'dataFilePath is required',
-  fileNotFound: 'There is no file at \'%s\'',
-  fileNotFoundNotDownloaded: 'There is no file at \'%s\' and the ' +
-    'download of a new one ended with the status \'%s\'',
-  moduleDirNotFound: 'There is no directory at \'%s\'. This is ' +
-    'expected to contain the native modules for the IP intelligence ' +
-    'engine. For example, %s',
-  nativeModuleNotFound: 'Failed to load native module \'%s\'. This is probably ' +
-    'because a module for this platform and Node version has not been ' +
-    'included with this distribution. Try changing to a platform and Node ' +
-    'version from the list of available modules: %s. If the platform/version ' +
-    'you want is not listed then please contact us directly for assistance: ' +
-    'https://51degrees.com/contact-us?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.shared-errormessages.js&utm_term=nativemodulenotfound. Original error: \'%s\'',
-  invalidFileExtension: 'dataFilePath must point to a file with a ".ipi" ' +
-    'extension',
-  /**
-   * @deprecated No longer thrown. The engines throw
-   * licenseKeyRequiredForUpdates, which names the options that need a key.
-   */
-  licenseKeyRequired: 'license key is required for automatic updates. A key ' +
-    'can be obtained from the 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.shared-errormessages.js&utm_term=licensekeyrequired.',
-  licenseKeyRequiredForUpdates: 'Some enabled features (%s) require a ' +
-    'license key but one has not been supplied. Supply one with the ' +
-    'licenceKeys option, or set %s to false to build without one. The file ' +
-    'system watcher needs no license key. A key can be obtained from the ' +
-    '51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.shared-errormessages.js&utm_term=licensekeyrequiredforupdates.',
-  invalidPerformanceProfile: 'The performance profile \'%s\' is not valid',
-  /**
-   * @deprecated No longer used. The engines' missing property messages
-   * are in fiftyone.pipeline.engines' errorMessages.
-   */
-  propertyKeyDataFiles: 'Property %s can be found in the following datafiles ' +
-    '%s not %s',
-  /**
-   * @deprecated No longer used, as above.
-   */
-  propertyNotFound: 'Property %s not found in %s',
   badDataUnsupportedVersion: 'The data %s is an unsupported version. Check ' +
     'you have the latest data and API.',
   badDataIncorrectFormat: 'The data was not in the correct format. ' +

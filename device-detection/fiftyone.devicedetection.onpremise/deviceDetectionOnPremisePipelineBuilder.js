@@ -26,7 +26,7 @@ const DeviceDetectionOnPremise = require('./deviceDetectionOnPremise');
 const constants = require('./constants');
 const PipelineBuilder = core.PipelineBuilder;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 /**
  * @typedef {import('fiftyone.pipeline.engines').DataFileUpdateService} DataFileUpdateService

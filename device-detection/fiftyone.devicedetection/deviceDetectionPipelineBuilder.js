@@ -28,7 +28,7 @@ const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 class DeviceDetectionPipelineBuilder extends PipelineBuilder {
   /**
