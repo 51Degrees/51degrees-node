@@ -26,7 +26,7 @@
 // reads the Flow Data, and a failed request is recorded once, as the Cloud
 // Request Engine's error.
 
-const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const { PipelineBuilder, FlowElement } = require('fiftyone.pipeline.core');
 const { LruCache } = require('fiftyone.pipeline.engines');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const CloudEngine = require('../cloudEngine');
@@ -233,5 +233,118 @@ describe('The Cloud Request Engine response', () => {
       expect(Object.keys(second.errors)).toEqual(['cloud']);
       expect(String(second.errors.cloud)).toContain('URI malformed');
       expect(client.posts).toBe(2);
+    });
+});
+
+// An element that is not marked as reading lazy properties with getAsync,
+// such as a customer's own element or an engine from an earlier release,
+// may read the response with get while it processes, so the Cloud Request
+// Engine waits for the response before such an element runs.
+describe('The Cloud Request Engine response, before an element that reads ' +
+  'it with get', () => {
+  // Processes one request, answering or failing it once it is held.
+  const processHeld = async (pipeline, client, respond) => {
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.user-agent', 'iPhone');
+    const processing = flowData.process();
+    while (client.held.length === 0) {
+      await pause(5);
+    }
+    await pause(20);
+    respond();
+    await processing;
+    return flowData;
+  };
+
+  test('is waited for before a plain FlowElement runs', async () => {
+    const client = new HeldClient();
+    const engine = new CloudRequestEngine({
+      resourceKey: 'AAAAAAAAAAAA',
+      requestClient: client
+    });
+    let seen;
+    const reader = new FlowElement({
+      dataKey: 'reader',
+      processInternal: (flowData) => {
+        seen = flowData.get('cloud').get('cloud');
+      }
+    });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(engine)
+      .add(reader)
+      .build();
+    const flowData = await processHeld(pipeline, client,
+      () => client.answer());
+    expect(Object.keys(flowData.errors)).toEqual([]);
+    expect(JSON.parse(seen)).toEqual(client.json);
+  });
+
+  test('is waited for before a cloud engine subclass that reads it with get',
+    async () => {
+      class OldStyleEngine extends CloudEngine {
+        processInternal (flowData) {
+          this.seen = JSON.parse(flowData.get('cloud').get('cloud'));
+        }
+      }
+      const client = new HeldClient();
+      const engine = new CloudRequestEngine({
+        resourceKey: 'AAAAAAAAAAAA',
+        requestClient: client
+      });
+      const oldStyle = new OldStyleEngine();
+      oldStyle.dataKey = 'device';
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine)
+        .add(oldStyle)
+        .build();
+      const flowData = await processHeld(pipeline, client,
+        () => client.answer());
+      expect(Object.keys(flowData.errors)).toEqual([]);
+      expect(oldStyle.seen).toEqual(client.json);
+    });
+
+  test('is not waited for when only marked elements follow', async () => {
+    const client = new HeldClient();
+    const engine = new CloudRequestEngine({
+      resourceKey: 'AAAAAAAAAAAA',
+      requestClient: client
+    });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(engine)
+      .add(deviceEngine())
+      .build();
+    await engine.ready();
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.user-agent', 'iPhone');
+    const outcome = await Promise.race([
+      engine.process(flowData).then(() => 'returned'),
+      pause(500).then(() => 'still waiting')]);
+    expect(outcome).toBe('returned');
+    client.answer();
+    expect(JSON.parse(await flowData.cloud.getAsync('cloud')))
+      .toEqual(client.json);
+  });
+
+  test('that fails is still recorded once, as the engine\'s error',
+    async () => {
+      const client = new HeldClient();
+      const engine = new CloudRequestEngine({
+        resourceKey: 'AAAAAAAAAAAA',
+        requestClient: client
+      });
+      const reader = new FlowElement({
+        dataKey: 'reader',
+        processInternal: () => {}
+      });
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine)
+        .add(reader)
+        .build();
+      pipeline.suppressProcessExceptions = true;
+      pipeline.on('error', () => {});
+      const flowData = await processHeld(pipeline, client,
+        () => client.fail({ statusCode: 500, headers: {}, content: '' }));
+      expect(Object.keys(flowData.errors)).toEqual(['cloud']);
+      expect(flowData.errors.cloud).toBe(engine.errors);
     });
 });
