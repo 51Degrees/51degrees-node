@@ -508,7 +508,7 @@ class DeviceDetectionOnPremise extends Engine {
 
     config.setReuseTempFile(reuseTempFile);
 
-    // Off unless set, as in 4.5.
+    // Off unless set.
     config.setUpdateMatchedUserAgent(updateMatchedUserAgent);
 
     if (typeof allowUnmatched === 'boolean') {
