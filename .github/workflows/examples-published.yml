@@ -1,0 +1,98 @@
+name: Examples against published packages
+
+# Runs the examples' own tests against the packages on npm, each at its
+# latest version, with nothing from this repository's packages. The other
+# workflows test the examples against the code in this repository, so this
+# is the check that what a customer installs works with the examples.
+#
+# Each package's examples come from the tag of its latest release, so they
+# match the code they run against. ci/test-examples-against-published.ps1
+# does the work and says how.
+#
+# It runs by hand, after each Publish, and on a pull request that changes
+# this workflow or its script. Publish is not changed to call it.
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: [Publish]
+    types: [completed]
+  pull_request:
+    paths:
+      - '.github/workflows/examples-published.yml'
+      - 'ci/test-examples-against-published.ps1'
+
+permissions:
+  contents: read
+
+jobs:
+  published:
+    name: examples vs published packages
+    # After Publish, only when it worked.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      # The tags give each release's examples. The data repository inside
+      # cxx holds a link for each free data file, which the examples look
+      # for.
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The published on-premise packages carry native modules built for
+      # Node 22 and 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # The free data files, from the one shared copy common-ci's fetch-assets
+      # step restores, so no example downloads one.
+      - name: Fetch the free data files
+        uses: 51Degrees/common-ci/actions/fetch-assets@main
+        with:
+          assets: |
+            51Degrees-LiteV4.1.hash
+            20000 Evidence Records.yml
+            51Degrees-LiteIpiV41.ipi
+            51Degrees-IPIV4AsnIpiV41.ipi
+
+      # A pull request from a fork has no secrets, so it warns and stops.
+      # Anywhere else a missing key is an error, because the cloud examples'
+      # tests would check nothing without it.
+      - name: Check the resource key is available
+        id: key
+        shell: pwsh
+        env:
+          _51DEGREES_RESOURCE_KEY_BESPOKE: ${{ secrets._51DEGREES_RESOURCE_KEY_BESPOKE }}
+          _51DEGREES_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
+        run: |
+          if ($env:_51DEGREES_RESOURCE_KEY_BESPOKE) {
+            'run=true' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          if ($env:_51DEGREES_FROM_FORK -eq 'true') {
+            Write-Host ("::warning title=No resource key::A fork has no " +
+              "_51DEGREES_RESOURCE_KEY_BESPOKE, so the examples are not tested.")
+            'run=false' >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          Write-Host ("::error title=Missing organization secret::" +
+            "_51DEGREES_RESOURCE_KEY_BESPOKE is not available to this workflow.")
+          exit 1
+
+      - name: Test the examples against the published packages
+        if: steps.key.outputs.run == 'true'
+        shell: pwsh
+        env:
+          _51DEGREES_RESOURCE_KEY_BESPOKE: ${{ secrets._51DEGREES_RESOURCE_KEY_BESPOKE }}
+          # The cloud service the examples ask. The name is removed when the
+          # variable is not set, so they ask the public one.
+          _51DEGREES_CLOUD_ENDPOINT: ${{ vars._51DEGREES_CLOUD_ENDPOINT }}
+        run: |
+          if (-not $env:_51DEGREES_CLOUD_ENDPOINT) {
+            Remove-Item -Path 'Env:_51DEGREES_CLOUD_ENDPOINT' -ErrorAction SilentlyContinue
+          }
+          ./ci/test-examples-against-published.ps1 -Assets assets `
+            -Destination "$env:RUNNER_TEMP/examples-published"
