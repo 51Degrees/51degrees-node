@@ -23,12 +23,12 @@
 // The Data update page of the pipeline specification says that a check for
 // an update MUST be reported to onUpdateCallbacks once it ends, including
 // the checks made by the file watcher, and that In progress is the status
-// of a file watcher event that found nothing left to do. A download writes
-// the new data to the path the watcher watches, so events arrive while the
-// service's own check is still being applied. Each is held and reported as
-// in progress once that check has reported its own result, so a caller
-// that takes the first report as its result is handed the result of the
-// check it asked for.
+// of a file watcher event that found nothing left to do. The watcher is
+// paused while the service writes and applies a download of its own, so
+// the events of that write are not reported. Any other event that arrives
+// while the check is under way is held and reported as in progress once the
+// check has reported its own result, so a caller that takes the first
+// report as its result is handed the result of the check it asked for.
 
 const fs = require('fs');
 const http = require('http');
@@ -179,6 +179,25 @@ describe('a watcher event while the service is downloading', () => {
       .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
     expect(watched.statuses[1])
       .toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    expect(watched.loaded[0]).toBe('version 2');
+  }, DownloadTestMilliseconds);
+
+  // The service's own write of the download raises watcher events of its
+  // own while the watcher is paused, so they are not reported. Held events
+  // are reported straight after the result, so the statuses are read once
+  // the report of the result has returned.
+  test('is not reported for the write of the download itself', async () => {
+    watched = await watchedDownload();
+    const reported = new Promise((resolve) => {
+      watched.service.on('updateComplete', (status) => {
+        if (status === AutoUpdateStatus.AUTO_UPDATE_SUCCESS) {
+          queueMicrotask(() => resolve(watched.statuses.slice()));
+        }
+      });
+    });
+    watched.service.updateDataFile(watched.dataFile);
+    await expect(reported).resolves
+      .toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
     expect(watched.loaded[0]).toBe('version 2');
   }, DownloadTestMilliseconds);
 

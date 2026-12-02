@@ -468,6 +468,12 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       watchers.forEach((watcher) => watcher.close());
       return;
     }
+    if (dataFile.watcherPaused) {
+      // The service is writing and applying a download of its own, and the
+      // watcher is paused while it does, as the specification's steps for a
+      // new file have it, so the events of that write are passed over.
+      return;
+    }
     if (!dataFile.updating) {
       // One change raises several events, so the data file is updating
       // until the change has been applied.
@@ -1138,6 +1144,7 @@ class DataFileUpdateService {
         return;
       }
 
+      dataFile.watcherPaused = true;
       fs.writeFile(dataFile.path, data, function (err) {
         if (err) {
           // A locked file and any other write failure are the same row,
@@ -1146,6 +1153,7 @@ class DataFileUpdateService {
             'An error occurred when copying a data file to replace the ' +
             "existing one at '" + dataFile.path + "'.", err));
           removeDownload(function () {
+            dataFile.watcherPaused = false;
             dataFileUpdateService.fail(
               dataFile,
               AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
@@ -1155,6 +1163,7 @@ class DataFileUpdateService {
 
         refreshFromFile(dataFileUpdateService, dataFile, function (refreshed) {
           if (!refreshed) {
+            dataFile.watcherPaused = false;
             dataFile.updating = false;
             dataFileUpdateService.complete(
               dataFile,
@@ -1162,12 +1171,12 @@ class DataFileUpdateService {
           }
           dataFileUpdateService.checkNextUpdate(dataFile);
 
-          // Delete the temp file. The data file is updating until the
-          // success is reported, so a watcher event raised by the write
-          // above is reported after it.
+          // Delete the temp file. The watcher stays paused and the data
+          // file updating until the success is reported.
           removeDownload(function () {
             // A failed refresh has been reported already.
             if (refreshed) {
+              dataFile.watcherPaused = false;
               dataFile.updating = false;
               dataFileUpdateService.complete(
                 dataFile,
