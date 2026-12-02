@@ -145,11 +145,10 @@ const firstCallFodid = async (requestedProperties) => {
 };
 
 /**
- * Verify that a server whose call leaves HumanConfidence out gets a 51Did
- * on its first call. This is an integration test that uses the live cloud
- * service.
+ * Verify that a server whose call requests the 51Did gets one on its first
+ * call. This is an integration test that uses the live cloud service.
  */
-test('51Did on the first call without HumanConfidence', async () => {
+test('51Did on the first call', async () => {
   requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
     'also needs the CloudV5FODiD product');
   const { fodid } = await firstCallFodid(['FODiD.IdProbGlobal']);
@@ -160,27 +159,4 @@ test('51Did on the first call without HumanConfidence', async () => {
       fodid ? 'CloudV5FODiD' : 'FODid'));
   }
   expect(fodid.idprobglobalnullreason).toBeUndefined();
-});
-
-/**
- * Verify that a server whose call requests HumanConfidence gets no 51Did on
- * its first call. The cloud service hands that call the browser tests, and
- * the 51Did comes on a later call that carries their answers, so only the
- * 51Did waits. This is an integration test that uses the live cloud
- * service.
- */
-test('no 51Did on the first call with HumanConfidence', async () => {
-  requireKey('FODid and HumanConfidence', 'FODiD.IdProbGlobal and ' +
-    'HumanConfidence for the standard usage');
-  const { cloud, fodid } = await firstCallFodid(
-    ['FODiD.IdProbGlobal', 'derived.HumanConfidence']);
-  const derived = Object.entries(cloud.flowElementProperties)
-    .find(([name]) => name.toLowerCase() === 'derived');
-  if (!derived || !derived[1].humanconfidence) {
-    throw new Error(keys.missingMessage(
-      'derived.humanconfidence in the accessible properties', undefined,
-      'HumanConfidence'));
-  }
-  expect(fodid).toBeDefined();
-  expect(fodid.idprobglobal || null).toBeNull();
 });

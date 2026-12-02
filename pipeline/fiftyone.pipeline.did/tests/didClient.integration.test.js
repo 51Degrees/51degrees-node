@@ -266,9 +266,7 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     async () => {
       // Created as a page creates it. Non-marketing, so every key with the
       // FODid product is entitled to it and the pass without a license key
-      // runs too. The call names the 51Did alone, because a call that
-      // requests HumanConfidence gets its 51Did only on a later call that
-      // carries the browser test answers.
+      // runs too. The call names the 51Did alone.
       const created = await browserGet('json', {
         resource: resourceKey,
         'id.usage': 'non-marketing',
