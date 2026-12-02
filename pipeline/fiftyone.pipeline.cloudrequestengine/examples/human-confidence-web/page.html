@@ -102,7 +102,8 @@
     return ((Date.now() - started) / 1000).toFixed(1) + " s";
   }
 
-  // Step 1. The server asks the cloud.
+  // Step 1. The server asks the cloud, and redeems the sealed result the
+  // cloud gives a call with the Resource Key alone.
   function passive() {
     fetch("passive").then(function (r) { return r.json(); })
       .then(function (answer) {
@@ -111,7 +112,8 @@
           show("passive-level", answer.error, NONE);
           return;
         }
-        show("passive-source", answer.source || "not returned", NONE);
+        show("passive-source", answer.source || answer.sourceReason
+          || "not returned", NONE);
         show("passive-level", answer.humanConfidence || "not returned",
           levelClass(answer.humanConfidence));
       })
@@ -141,13 +143,16 @@
       show("redeem-level", answer.humanConfidence,
         levelClass(answer.humanConfidence));
     } else {
+      // A sealed result that does not redeem gives Medium.
       show("redeem-detail", status || answer.error || "no answer", FAIL);
-      show("redeem-level", "no Value", NONE);
+      show("redeem-level", answer.humanConfidence || "Medium", PART);
     }
   }
 
   // Step 2. The client script runs the browser tests, sends the answers,
   // and calls back through its complete function with the final result.
+  // Through the browser HumanConfidence is always a sealed result, Active
+  // or Passive, so the page sends it to the server whatever the source.
   function active() {
     show("active-source", "running the tests…", NONE);
     var script = document.createElement("script");
@@ -164,18 +169,22 @@
       window.fod.complete(function (data) {
         var derived = (data && data.derived) || {};
         var source = derived.humanconfidencesource;
-        var value = derived.humanconfidence;
-        if (source !== "Active") {
+        var value = derived.humanconfidence == null
+          ? "" : String(derived.humanconfidence);
+        if (value.trim() === "") {
           show("active-source", (source || "not returned") + " after "
             + seconds(), NONE);
-          show("active-value", value || "not returned", levelClass(value));
+          show("active-value", "not returned", NONE);
           show("redeem-detail", "nothing to redeem", NONE);
           show("redeem-level", "", NONE);
-          document.getElementById("note").textContent = "The browser tests "
-            + "didn't run, so the result stays passive.";
           return;
         }
-        show("active-source", "Active after " + seconds(), PASS);
+        show("active-source", (source || "sealed") + " after " + seconds(),
+          source === "Active" ? PASS : NONE);
+        if (source !== "Active") {
+          document.getElementById("note").textContent = "The browser tests "
+            + "didn't run, so the sealed result is Passive.";
+        }
         show("active-value", "sealed value, " + String(value).length
           + " characters, unreadable here", NONE);
         redeem(value).then(function (answer) {

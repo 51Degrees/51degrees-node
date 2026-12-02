@@ -28,10 +28,11 @@
  * page. It comes in two ways, and this demo shows both.
  *
  * 1. Passive. This server asks the cloud itself, sending the visitor's
- *    request headers and IP address. HumanConfidenceSource is Passive and
- *    HumanConfidence is a plain Value. The server asks for it rather than
- *    reading it from the page, because a Value a browser sends can be
- *    forged.
+ *    request headers and IP address. The call presents the Resource Key
+ *    alone, so the cloud seals HumanConfidence, and this server redeems
+ *    the sealed result as in step 3. HumanConfidenceSource is then Passive.
+ *    The server asks for it rather than reading it from the page, because
+ *    a Value a browser sends can be forged.
  * 2. Active. The page loads the 51Degrees client script, which runs the
  *    browser tests and sends the answers to the cloud. When the script
  *    completes, HumanConfidenceSource is Active and HumanConfidence holds
@@ -68,6 +69,25 @@ const TIMEOUT_MS = 10000;
 
 // The most the page may send to be redeemed.
 const MAX_FORM_LENGTH = 100000;
+
+// The HumanConfidence Values, in lower case. Any other text that is not
+// blank, in any letter case, is a sealed result.
+const LEVELS = ['high', 'medium', 'low'];
+
+// HumanConfidence wherever a sealed result was not redeemed.
+const NOT_REDEEMED = 'Medium';
+
+/**
+ * Whether a HumanConfidence from the cloud is a sealed result, being text
+ * that is not blank and is not High, Medium or Low in any letter case.
+ *
+ * @param {any} value the humanconfidence the cloud gave
+ * @returns {boolean} true for a sealed result
+ */
+function isSealed (value) {
+  return typeof value === 'string' && value.trim() !== '' &&
+    !LEVELS.includes(value.toLowerCase());
+}
 
 // Where to go next, printed when the demo ends with no Resource Key. The
 // page holds the same links when the server runs.
@@ -154,6 +174,50 @@ function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
   const call = (url, options) => fetch(url, Object.assign(
     { signal: AbortSignal.timeout(TIMEOUT_MS) }, options));
 
+  const noRedeem = `The service at ${api} doesn't redeem Human Confidence.`;
+
+  // Calls hc/redeem with the sealed result and the License Key.
+  const redeemCall = (sealedResult) => {
+    const fields = { sealedResult, value: sealedResult };
+    if (license) {
+      fields.license = license;
+    }
+    return call(api + 'hc/redeem', {
+      method: 'POST',
+      body: new URLSearchParams(fields)
+    });
+  };
+
+  // What the passive step shows for a sealed result: the Value and source
+  // where it redeemed, and otherwise Medium and no source, with the
+  // status. The sealed result itself is never in the answer.
+  const redeemed = async (sealedResult) => {
+    const answer = await redeemCall(sealedResult);
+    const body = await answer.text();
+    if (answer.status === 404) {
+      return { error: noRedeem };
+    }
+    let result = null;
+    try {
+      result = JSON.parse(body);
+    } catch (notJson) {
+      result = null;
+    }
+    const status = read(result, 'status') || `HTTP ${answer.status}`;
+    const level = read(result, 'humanConfidence');
+    const source = read(result, 'humanConfidenceSource');
+    if (status === 'success' && level !== null && !isSealed(level) &&
+      source !== null) {
+      return { source, humanConfidence: level, status };
+    }
+    return {
+      source: null,
+      humanConfidence: NOT_REDEEMED,
+      status,
+      sourceReason: `The sealed result was not redeemed: ${status}.`
+    };
+  };
+
   // The request headers the cloud reads, from its own list, fetched once.
   // Only these are passed on, so headers such as Authorization stay here.
   let headerNames = null;
@@ -207,8 +271,10 @@ function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
 
     /**
      * Passive: this server asks the cloud for the visitor, with the
-     * visitor's headers and IP address, and reads the plain level from
-     * the answer.
+     * visitor's headers and IP address. Where the answer holds a sealed
+     * result, this server redeems it and answers with what the redeem
+     * gave, so the page never receives the sealed result. A sealed result
+     * that does not redeem gives Medium and no source, with the status.
      *
      * @param {import('http').IncomingMessage} request the visitor's
      * request
@@ -242,9 +308,14 @@ function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
           return;
         }
         const derived = JSON.parse(body).derived;
+        const level = read(derived, 'humanconfidence');
+        if (isSealed(level)) {
+          sendJson(response, 200, await redeemed(level));
+          return;
+        }
         sendJson(response, 200, {
           source: read(derived, 'humanconfidencesource'),
-          humanConfidence: read(derived, 'humanconfidence')
+          humanConfidence: level
         });
       } catch (error) {
         sendJson(response, 200, { error: messageOf(error) });
@@ -263,20 +334,11 @@ function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
      * write
      */
     async redeem (sealedResult, response) {
-      const fields = { sealedResult, value: sealedResult };
-      if (license) {
-        fields.license = license;
-      }
       try {
-        const answer = await call(api + 'hc/redeem', {
-          method: 'POST',
-          body: new URLSearchParams(fields)
-        });
+        const answer = await redeemCall(sealedResult);
         const body = await answer.text();
         if (answer.status === 404) {
-          sendJson(response, 200, {
-            error: `The service at ${api} doesn't redeem Human Confidence.`
-          });
+          sendJson(response, 200, { error: noRedeem });
           return;
         }
         response.writeHead(answer.status,

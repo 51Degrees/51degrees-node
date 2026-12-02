@@ -22,15 +22,16 @@
 
 // The Human Confidence web example's passive route, run against the
 // staging cloud service with a Bespoke resource key the staging cloud
-// resolves. The call presents the Resource Key alone. That is the browser
-// route, so the cloud seals HumanConfidence. Only a call with a License Key
-// valid for Human Confidence gets a plain level. The answer has to carry
-// HumanConfidenceSource as Passive, because no browser tests have run, and
-// a sealed result. The test reads the service from CLOUD_STAGING_ENDPOINT
-// and the key from RESOURCE_KEY_BESPOKE_STAGING. It fails rather than
-// skips when either is not set, because a cloud test that passes without
-// calling the cloud has proved nothing. The key and the sealed result are
-// never printed.
+// resolves. The call presents the Resource Key alone, so the cloud seals
+// HumanConfidence, and the route redeems the sealed result with no License
+// Key. The page has to get High, Medium or Low and never the sealed
+// result. Where the redeem succeeded the source is Passive, because no
+// browser tests have run, and otherwise HumanConfidence is Medium with no
+// source. The test reads the service from CLOUD_STAGING_ENDPOINT and the
+// key from RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when
+// either is not set, because a cloud test that passes without calling the
+// cloud has proved nothing. The key and the sealed result are never
+// printed.
 
 const { demoRoutes } = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
@@ -38,14 +39,13 @@ const live = require('./humanConfidenceLive');
 
 const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 
-// The levels HumanConfidence takes, in lower case. Any other text, in any
-// letter case, is a sealed result.
-const LEVELS = ['high', 'medium', 'low'];
+// The levels HumanConfidence takes.
+const LEVELS = ['High', 'Medium', 'Low'];
 
 describe('Human Confidence example against the staging cloud service', () => {
   jest.setTimeout(30000);
 
-  test('the passive answer carries the source Passive and a sealed result',
+  test('the passive answer redeems the sealed result and never shows it',
     async () => {
       const api = live.stagingApi();
       if (!resource) {
@@ -59,14 +59,13 @@ describe('Human Confidence example against the staging cloud service', () => {
 
       const answer = JSON.parse(response.body);
       expect(answer.error).toBeUndefined();
-      expect(answer.source).toBe('Passive');
-      // Sealed means text that is not a level. Each check fails without
-      // showing the sealed result itself.
-      const sealed = answer.humanConfidence;
-      expect(typeof sealed).toBe('string');
-      expect(sealed.trim()).not.toBe('');
-      expect(LEVELS).not.toContain(sealed.toLowerCase());
-      // Unknown is not a HumanConfidence value, so the cloud never sends it.
-      expect(sealed.toLowerCase()).not.toBe('unknown');
+      // Each check fails without showing the sealed result itself.
+      expect(LEVELS.includes(answer.humanConfidence)).toBe(true);
+      if (answer.status === 'success') {
+        expect(answer.source).toBe('Passive');
+      } else {
+        expect(answer.humanConfidence).toBe('Medium');
+        expect(answer.source).toBeNull();
+      }
     });
 });
