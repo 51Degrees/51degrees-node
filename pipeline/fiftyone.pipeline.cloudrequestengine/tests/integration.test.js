@@ -104,17 +104,14 @@ test('post with sequence evidence', async () => {
 
 /**
  * Makes the engine's first call for a server, with the given requested
- * Properties. The engine sends
- * the end user's User-Agent as evidence and never as its own HTTP
- * User-Agent header, so the cloud service does not treat the call as a
- * browser page that still has snippets to run. The usage is sent as
+ * Properties. The engine sends the end user's User-Agent as evidence and
+ * never as its own HTTP User-Agent header. The usage is sent as
  * query.id.usage, whose name contains a dot and must reach the service
  * whole. The standard usage is a marketing one, so the key needs the
  * CloudV5FODiD product as well as FODid.
  *
  * @param {Array<string>} requestedProperties the Properties to request
- * @returns {Promise<{cloud: CloudRequestEngine, fodid: object}>} the
- * engine, and the fodid member of the answer
+ * @returns {Promise<object>} the fodid member of the answer
  */
 const firstCallFodid = async (requestedProperties) => {
   const cloud = new CloudRequestEngine({
@@ -141,7 +138,7 @@ const firstCallFodid = async (requestedProperties) => {
   data.evidence.add('server.client-ip', '81.2.69.142');
   data.evidence.add('query.id.usage', 'standard');
   await data.process();
-  return { cloud, fodid: JSON.parse(data.cloud.cloud).fodid };
+  return JSON.parse(data.cloud.cloud).fodid;
 };
 
 /**
@@ -151,7 +148,7 @@ const firstCallFodid = async (requestedProperties) => {
 test('51Did on the first call', async () => {
   requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
     'also needs the CloudV5FODiD product');
-  const { fodid } = await firstCallFodid(['FODiD.IdProbGlobal']);
+  const fodid = await firstCallFodid(['FODiD.IdProbGlobal']);
   if (!fodid || typeof fodid.idprobglobal !== 'string' ||
     fodid.idprobglobal.length === 0) {
     throw new Error(keys.missingMessage('a 51Did for id.usage=standard',
