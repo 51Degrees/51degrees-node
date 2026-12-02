@@ -68,7 +68,7 @@ const DeviceDetectionOnPremisePipelineBuilder =
 const { ExampleUtils, NEEDS_ENTERPRISE } =
   require(path.join(__dirname, '/../exampleUtils'));
 
-const DataExtension = require51('fiftyone.devicedetection.shared').dataExtension;
+const DataExtension = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 // In this example, by default, the 51degrees "Lite" file needs to be somewhere in the
 // project space, or you may specify another file as a command line parameter.

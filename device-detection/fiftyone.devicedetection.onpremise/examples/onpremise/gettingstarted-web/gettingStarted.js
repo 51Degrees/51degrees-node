@@ -139,10 +139,10 @@ const tryServeStatic = (req, res) => {
 const core = require51('fiftyone.pipeline.core');
 
 const optionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 const dataExtension =
-  require51('fiftyone.devicedetection.shared').dataExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 const {
   DATA_FILE_AGE_WARNING,

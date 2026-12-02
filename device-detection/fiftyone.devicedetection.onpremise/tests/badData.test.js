@@ -30,7 +30,7 @@ const require51 = (requestedPackage) => {
   }
 };
 
-const errorMessages = require51('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).errorMessages;
 
 const FiftyOneDegreesDeviceDetectionOnPremise = require51('fiftyone.devicedetection.onpremise');
 

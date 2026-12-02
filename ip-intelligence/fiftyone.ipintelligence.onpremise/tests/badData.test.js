@@ -31,7 +31,7 @@ const require51 = (requestedPackage) => {
   }
 };
 
-const errorMessages = require51('fiftyone.ipintelligence.shared').errorMessages;
+const errorMessages = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).errorMessages;
 
 const FiftyOneDegreesIpIntelligenceOnPremise = require51('fiftyone.ipintelligence.onpremise');
 

@@ -50,7 +50,7 @@
     "Path": "device-detection/fiftyone.devicedetection.shared",
     "Ignore": ["**/__tests__/**"],
     "DependsOn": [],
-    "Publish": true
+    "Publish": false
   },
   {
     "Name": "fiftyone.devicedetection.cloud",
@@ -58,7 +58,6 @@
     "Ignore": ["**/__tests__/**"],
     "ExcludePaths": ["device-detection/fiftyone.devicedetection.cloud/examples"],
     "DependsOn": [
-      "fiftyone.devicedetection.shared",
       "fiftyone.pipeline.cloudrequestengine",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",
@@ -73,7 +72,6 @@
     "ExtraPaths": ["cxx"],
     "ExcludePaths": ["device-detection/fiftyone.devicedetection.onpremise/examples"],
     "DependsOn": [
-      "fiftyone.devicedetection.shared",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",
       "fiftyone.pipeline.engines.fiftyone"
@@ -88,7 +86,6 @@
     "DependsOn": [
       "fiftyone.devicedetection.cloud",
       "fiftyone.devicedetection.onpremise",
-      "fiftyone.devicedetection.shared",
       "fiftyone.pipeline.cloudrequestengine",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",
@@ -114,7 +111,7 @@
     "Path": "ip-intelligence/fiftyone.ipintelligence.shared",
     "Ignore": ["**/__tests__/**"],
     "DependsOn": [],
-    "Publish": true
+    "Publish": false
   },
   {
     "Name": "fiftyone.ipintelligence.cloud",
@@ -122,7 +119,6 @@
     "Ignore": ["**/__tests__/**"],
     "ExcludePaths": ["ip-intelligence/fiftyone.ipintelligence.cloud/examples"],
     "DependsOn": [
-      "fiftyone.ipintelligence.shared",
       "fiftyone.pipeline.cloudrequestengine",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",
@@ -137,7 +133,6 @@
     "ExtraPaths": ["cxx"],
     "ExcludePaths": ["ip-intelligence/fiftyone.ipintelligence.onpremise/examples"],
     "DependsOn": [
-      "fiftyone.ipintelligence.shared",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",
       "fiftyone.pipeline.engines.fiftyone"
@@ -159,7 +154,6 @@
     "DependsOn": [
       "fiftyone.ipintelligence.cloud",
       "fiftyone.ipintelligence.onpremise",
-      "fiftyone.ipintelligence.shared",
       "fiftyone.pipeline.cloudrequestengine",
       "fiftyone.pipeline.core",
       "fiftyone.pipeline.engines",

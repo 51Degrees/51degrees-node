@@ -20,13 +20,6 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const request = require('supertest');
 
@@ -36,7 +29,7 @@ const fs = require('fs');
 const example = require(path.join(__dirname, '/gettingStarted.js'));
 
 const OptionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 describe('Examples', () => {
   test('onpremise getting started web', async () => {

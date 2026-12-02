@@ -11,10 +11,6 @@ The Pipeline is a generic web request intelligence and data processing solution 
 
 This package provides a On-Premise implementation of Device Detection engine which makes use of a local data file. This includes a builder used to build a pipeline for On-Premise Device Detection engine.
 
-This package requires the following additional packages:
-
-- [**fiftyone.devicedetection.shared**](https://github.com/51Degrees/51degrees-node/tree/main/device-detection/fiftyone.devicedetection.shared) - A Node.js module which contains shared functionality to build cloud and on-premise engines.
-
 ### Installation
 
 Using NPM call:

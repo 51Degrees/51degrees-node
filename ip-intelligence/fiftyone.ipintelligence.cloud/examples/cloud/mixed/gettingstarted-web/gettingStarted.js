@@ -79,10 +79,10 @@ const compiledFunction =
 const core = require51('fiftyone.pipeline.core');
 
 const optionsExtension =
-  require51('fiftyone.ipintelligence.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../../fiftyone.ipintelligence.shared')).optionsExtension;
 
 const dataExtension =
-  require51('fiftyone.ipintelligence.shared').dataExtension;
+  require(path.join(__dirname, '../../../../../fiftyone.ipintelligence.shared')).dataExtension;
 
 const ExampleUtils = require(path.join(__dirname, '/../../exampleUtils'));
 

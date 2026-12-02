@@ -31,8 +31,8 @@ const require51 = (requestedPackage) => {
 
 const IpIntelligenceCloudPipelineBuilder =
   require51('fiftyone.ipintelligence.cloud').IpIntelligenceCloudPipelineBuilder;
-const keyUtils = require51('fiftyone.ipintelligence.shared').keyUtils;
-const tc = require51('fiftyone.ipintelligence.shared').testConstants;
+const keyUtils = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).keyUtils;
+const tc = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).testConstants;
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 
