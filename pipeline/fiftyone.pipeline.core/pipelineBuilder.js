@@ -49,12 +49,14 @@ function moveUsageSharingLast (flowElements) {
   const sharing = [];
   const others = [];
   flowElements.forEach((slot) => {
-    if (Array.isArray(slot)) {
+    if (Array.isArray(slot) && slot.some(isUsageSharing)) {
       const members = slot.filter((member) => !isUsageSharing(member));
       sharing.push(...slot.filter(isUsageSharing));
       if (members.length > 0) {
-        others.push(members.length === slot.length ? slot : members);
+        others.push(members);
       }
+    } else if (Array.isArray(slot)) {
+      others.push(slot);
     } else if (isUsageSharing(slot)) {
       sharing.push(slot);
     } else {

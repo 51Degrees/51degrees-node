@@ -118,12 +118,11 @@ declare class PipelineBuilder {
      * used and building twice adds nothing more. A JSON Builder goes
      * immediately before a JavaScript Builder the caller added, which reads
      * what it writes. The usage sharing element is always last, so it shares
-     * the Evidence every other element has added.
+     * the Evidence every other element has added. One placed anywhere else,
+     * or in a parallel group, is moved there with a warning.
      *
      * @param {FlowElement[]} flowElements array of elements to add to
      * @returns {FlowElement[]} resulting array with required elements
-     * @throws {Error} when the usage sharing element is anywhere but last, or
-     * in a parallel group
      */
     addRequiredElements(flowElements: FlowElement[]): FlowElement[];
     /**
