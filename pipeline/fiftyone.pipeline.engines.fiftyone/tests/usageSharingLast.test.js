@@ -115,6 +115,22 @@ describe('The usage sharing element', () => {
       .toEqual([['member', 'other'], 'set-headers', 'shareUsage']);
   });
 
+  test('leaves a parallel group without it as it was, with no warning',
+    () => {
+      const member = element('member');
+      const sharing = usage();
+      const { pipeline, warnings } = warningsOf(() =>
+        new PipelineBuilder({ addJavaScriptBuilder: false })
+          .addParallel([member])
+          .addParallel([])
+          .add(sharing)
+          .build());
+      expect(warnings).toEqual([]);
+      expect(pipeline.flowElementsChain[0]).toEqual([member]);
+      expect(pipeline.flowElementsChain[1]).toEqual([]);
+      expect(lastOf(pipeline)).toBe(sharing);
+    });
+
   test('anywhere but last in a configuration is moved last, with one ' +
     'warning', () => {
     const shareUsagePath = path.resolve(__dirname, '../shareUsage');
