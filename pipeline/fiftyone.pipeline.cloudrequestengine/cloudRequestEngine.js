@@ -341,6 +341,23 @@ function discover (engine, forBuild = false) {
 }
 
 /**
+ * The errors for a discovery answer with a success status, marked as
+ * transient when the answer is empty, being a success status whose body
+ * could not be used, which "Failures that count" in cloud-request-engine.md
+ * lists. An answer that carries the cloud service's errors is not.
+ *
+ * @param {*} body the answer
+ * @param {Array<CloudRequestError>} failures the answer's errors
+ * @returns {Array<CloudRequestError>} the errors
+ */
+function emptyAnswerIsTransient (body, failures) {
+  if (typeof body !== 'string' || body.length === 0) {
+    transientFailures.add(failures);
+  }
+  return failures;
+}
+
+/**
  * The errors for a discovery request that failed before its answer could be
  * read, marked as transient when there was no answer or a 5xx.
  *
@@ -1086,7 +1103,7 @@ class CloudRequestEngine extends Engine {
         .then(function (properties) {
           const failures = engine.answerErrors(properties, url);
           if (failures.length > 0) {
-            reject(failures);
+            reject(emptyAnswerIsTransient(properties, failures));
             return;
           }
           properties = JSON.parse(properties);
@@ -1267,7 +1284,7 @@ class CloudRequestEngine extends Engine {
         .then(function (body) {
           const failures = engine.answerErrors(body, url);
           if (failures.length > 0) {
-            reject(failures);
+            reject(emptyAnswerIsTransient(body, failures));
             return;
           }
           const keys = JSON.parse(body);

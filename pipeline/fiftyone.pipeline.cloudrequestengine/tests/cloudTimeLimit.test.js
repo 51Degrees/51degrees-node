@@ -405,6 +405,25 @@ describe('a server that never answers', () => {
     }
   }, TEST_MILLISECONDS);
 
+  test('an empty discovery answer counts towards the recovery period',
+    async () => {
+      const empty = () => Promise.resolve('');
+      const { pipeline } = pipelineFor({
+        baseURL: server.baseURL,
+        requestClient: { get: empty, post: empty },
+        failuresToEnterRecovery: 1
+      });
+      // The build's attempt fails and is not counted, the first request's
+      // retry is, and the next request is held back.
+      await sleep(50);
+      const first = await processMany(pipeline, 1);
+      expect(first).not.toBe(STUCK);
+      expect(cloudError(first[0])).toContain('No data in response');
+      const second = await processMany(pipeline, 1);
+      expect(second).not.toBe(STUCK);
+      expect(cloudError(second[0])).toContain('tries them again in');
+    }, TEST_MILLISECONDS);
+
   test('a request client that rejects with no value fails the request',
     async () => {
       const nothing = () => Promise.reject(undefined); // eslint-disable-line prefer-promise-reject-errors
