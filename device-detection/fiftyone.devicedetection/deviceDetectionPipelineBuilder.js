@@ -63,7 +63,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * usage element
    * @param {number} options.cacheSize size of the default cache
    * (includes cache if set). NOTE: This is not supported for on-premise
-   * engine.
+   * engine. The cache serves no request that carries a session id, which
+   * the Sequence element adds to every request while addJavaScriptBuilder
+   * is true, the default.
    * @param {Array} options.restrictedProperties This setting only affects
    * on-premise engines, not cloud.
    * list of properties the engine will be restricted to

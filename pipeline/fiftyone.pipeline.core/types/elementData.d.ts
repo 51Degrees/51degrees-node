@@ -7,9 +7,10 @@ export = ElementData;
  * into the contents object a dictionary keeps its values in, throws.
  *
  * Element data may come from a pool, and go back to it when the flow data
- * that holds it is disposed. Keeping a reference to element data after its
- * flow data is disposed is not supported, because the pool may give the
- * instance to another request. Nothing checks for that on a read.
+ * that holds it is disposed. The pool may then give the same storage to
+ * another request, behind a new reference. A reference kept after its flow
+ * data is disposed throws on every read and write, so it never gives
+ * another request's values. Read the values you need before dispose.
  */
 declare class ElementData {
     /**

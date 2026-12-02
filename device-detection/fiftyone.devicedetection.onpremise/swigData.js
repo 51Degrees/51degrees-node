@@ -29,6 +29,13 @@ const DataFileMissingPropertyService = require('./dataFileMissingPropertyService
 
 const constants = require('./constants');
 
+// The keys getInternal answers from the match rather than from a property
+// in the data file, so they have no stored text.
+const MATCH_METRICS = [
+  'deviceID', 'userAgents', 'matchedNodes', 'difference', 'method', 'drift',
+  'iterations'
+];
+
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowElement} FlowElement
  */
@@ -192,6 +199,43 @@ class SwigData extends AspectData {
     return engineKey === undefined || engineKey === key
       ? undefined
       : this.getInternal(engineKey);
+  }
+
+  /**
+   * The text the data file stores for a property, whatever the property's
+   * type. The typed boolean accessor is true only for the stored text
+   * True, so it reads Unknown, which a property measured by the 51Degrees
+   * JavaScript holds until that has run, as false. This gives the stored
+   * text instead, for a reader that has to tell the two apart.
+   *
+   * @param {string} key the property key, in any letter case
+   * @returns {AspectPropertyValue|undefined} the stored text, or the
+   * reason there is none, or undefined where the engine has no such
+   * single valued property
+   */
+  getStoredValueAsString (key) {
+    const properties = this.flowElement.properties;
+    const keys = this.flowElement.propertyKeys;
+    let engineKey = key;
+    if (properties[engineKey] === undefined && keys !== undefined &&
+      typeof key === 'string') {
+      engineKey = keys[key.toLowerCase()];
+    }
+    const property = engineKey === undefined
+      ? undefined
+      : properties[engineKey];
+    if (property === undefined || typeof property.name !== 'string' ||
+      property.type === 'string[]' || MATCH_METRICS.includes(engineKey)) {
+      return undefined;
+    }
+    const value = this.swigResults.getValueAsString(property.name);
+    const result = new AspectPropertyValue();
+    if (value.hasValue()) {
+      result.value = value.getValue();
+    } else {
+      result.noValueMessage = value.getNoValueMessage();
+    }
+    return result;
   }
 }
 

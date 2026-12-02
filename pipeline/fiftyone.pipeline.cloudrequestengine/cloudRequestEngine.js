@@ -205,26 +205,143 @@ function reportUnloggedBuildFailure (engine, flowData) {
 // the whole request and not a value to send, so it is left out.
 const webRequestKey = 'server.http-request';
 
+// The HumanConfidence Values, in lowercase, which the cloud gives when it
+// does not seal the Value. Any other text that is not blank, Unknown
+// included, is a sealed result.
+const humanConfidenceValues = ['high', 'medium', 'low'];
+
 /**
- * Whether the response in an element data has a top level member named
- * fodid, in any case. A response that cannot be read is cached as before.
+ * Whether a character is white space as .NET's Char.IsWhiteSpace decides,
+ * which is how the cloud decides that a value is blank. Written out so it
+ * stays the cloud's test whatever Unicode version Node.js moves to.
+ *
+ * @param {number} code the character's code point
+ * @returns {boolean} true if the character is white space
+ */
+function isWhiteSpace (code) {
+  return (code >= 0x09 && code <= 0x0D) || code === 0x20 ||
+    code === 0x85 || code === 0xA0 || code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200A) || code === 0x2028 ||
+    code === 0x2029 || code === 0x202F || code === 0x205F ||
+    code === 0x3000;
+}
+
+/**
+ * Whether a HumanConfidence Value from a response is a sealed result, being
+ * text that is not blank and is not High, Medium or Low in any letter
+ * case. The route a call takes decides whether the cloud seals the
+ * Value, so a sealed result can be Passive or Active, and
+ * HumanConfidenceSource says nothing about it.
+ *
+ * @param {*} value the derived member's humanconfidence
+ * @returns {boolean} true if the Value is a sealed result
+ */
+function isSealedHumanConfidence (value) {
+  if (typeof value !== 'string' ||
+    humanConfidenceValues.includes(value.toLowerCase())) {
+    return false;
+  }
+  for (const character of value) {
+    if (!isWhiteSpace(character.codePointAt(0))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether the response in an element data holds a value made for the one
+ * visitor that asked for it, which no other request may be given. That is
+ * a top level fodid member, which holds a 51Did, or any element holding
+ * the browser tests' script or a HumanConfidence that is a sealed result.
+ * Names are matched in any case. A response that cannot be read is cached.
  *
  * @param {object} data the element data of a response
- * @returns {boolean} true if the response has a top level fodid member
+ * @returns {boolean} true if the response holds such a value
  */
-function holdsFodId (data) {
+function holdsPerRequestValue (data) {
   try {
     const text = data.get('cloud');
-    if (typeof text !== 'string' || !/fodid/i.test(text)) {
+    if (typeof text !== 'string' ||
+      !/fodid|browsertestsjavascript|humanconfidence/i.test(text)) {
       return false;
     }
     const response = JSON.parse(text);
-    return response !== null &&
-      typeof response === 'object' &&
-      Object.keys(response).some((name) => name.toLowerCase() === 'fodid');
+    if (response === null || typeof response !== 'object') {
+      return false;
+    }
+    return Object.entries(response).some(([name, value]) => {
+      const lower = name.toLowerCase();
+      if (lower === 'fodid') {
+        return true;
+      }
+      if (value === null || typeof value !== 'object') {
+        return false;
+      }
+      return Object.entries(value).some(([property, held]) => {
+        const lowerProperty = property.toLowerCase();
+        if (lowerProperty === 'browsertestsjavascript') {
+          return typeof held === 'string' && held.length > 0;
+        }
+        return lowerProperty === 'humanconfidence' &&
+          isSealedHumanConfidence(held);
+      });
+    });
   } catch (e) {
     return false;
   }
+}
+
+// The element data made for a request carrying per request evidence, which
+// is never stored in the cache.
+const madeForOneRequest = new WeakSet();
+
+// The evidence names that make a request one of its own, being the session
+// id and sequence of a page's iterations, and the JA4 and HTTP/2 settings a
+// server supplies for its visitor. The cloud's evidence keys list none of
+// them, so the cache key can't tell apart two requests that differ only in
+// these.
+const perRequestEvidenceNames = ['session-id', 'sequence', 'ja4', 'h2'];
+
+/**
+ * Whether a request carries any of perRequestEvidenceNames, under any
+ * prefix and in any case. A Pipeline with the Sequence element adds a
+ * session id and sequence to every request, so there the cache serves only
+ * requests made outside it.
+ *
+ * @param {FlowData} flowData the request
+ * @returns {boolean} true where the request carries such a value
+ */
+function carriesPerRequestEvidence (flowData) {
+  const evidence = flowData.evidence;
+  const unaccepted = typeof evidence.getUnaccepted === 'function'
+    ? evidence.getUnaccepted()
+    : {};
+  for (const source of [evidence.getAll(), unaccepted]) {
+    for (const key of Object.keys(source)) {
+      const dot = key.indexOf('.');
+      const name = (dot === -1 ? key : key.substring(dot + 1)).toLowerCase();
+      if (perRequestEvidenceNames.includes(name)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether an evidence key names a value whose name, after its prefix,
+ * starts 51D_, in any case, including the name 51D_ alone. The page sends
+ * the browser's answers under such names, which no list of evidence keys
+ * can hold, and the engine sends them to the cloud whatever their prefix,
+ * so they are added to the cache key on their own.
+ *
+ * @param {string} key the evidence key
+ * @returns {boolean} true for a 51D_ value under any prefix
+ */
+function isPageValueKey (key) {
+  const lower = String(key).toLowerCase();
+  return lower.slice(lower.indexOf('.') + 1).startsWith('51d_');
 }
 
 // Engine that makes a call to the 51Degrees cloud service
@@ -436,7 +553,71 @@ class CloudRequestEngine extends Engine {
       contents: { properties: this.properties }
     });
     data.addLazyProperty('cloud', this.getData(flowData));
+    if (this.cache && carriesPerRequestEvidence(flowData)) {
+      madeForOneRequest.add(data);
+    }
     flowData.setElementData(data);
+  }
+
+  /**
+   * A request carrying per request evidence (see carriesPerRequestEvidence)
+   * is never answered from the cache, so each iteration of a page reaches
+   * the cloud.
+   *
+   * @param {FlowData} flowData the request
+   * @param {string} [key] its cache key
+   * @returns {boolean} whether it was answered from the cache
+   */
+  inCache (flowData, key) {
+    if (carriesPerRequestEvidence(flowData) || !this.hasEvidenceKeys()) {
+      return false;
+    }
+    return super.inCache(flowData, key);
+  }
+
+  /**
+   * Whether the cloud service listed any evidence keys. With none, the
+   * cache key would hold no evidence and every request would share one
+   * entry, so the cache is not used.
+   *
+   * @returns {boolean} true when the list of evidence keys is not empty
+   */
+  hasEvidenceKeys () {
+    const list = this.evidenceKeyFilter && this.evidenceKeyFilter.list;
+    return Array.isArray(list) && list.length > 0;
+  }
+
+  /**
+   * The cache key, made from the evidence the cloud service lists and from
+   * every value whose name starts 51D_, under any prefix (see
+   * isPageValueKey), accepted or not, so two requests that differ only in
+   * such a value never share a response. Keys are in lower case and in
+   * order, and values keep their letters.
+   *
+   * @param {FlowData} flowData the request
+   * @returns {string} the cache key
+   */
+  cacheKey (flowData) {
+    const evidence = flowData.evidence;
+    const unaccepted = typeof evidence.getUnaccepted === 'function'
+      ? evidence.getUnaccepted()
+      : {};
+    const entries = new Map();
+    const listed = this.evidenceKeyFilter.filterEvidence(evidence.getAll());
+    for (const [key, value] of Object.entries(listed)) {
+      entries.set(key.toLowerCase(), value);
+    }
+    for (const source of [evidence.getAll(), unaccepted]) {
+      for (const [key, value] of Object.entries(source)) {
+        const lower = key.toLowerCase();
+        if (isPageValueKey(lower) && !entries.has(lower)) {
+          entries.set(lower, value);
+        }
+      }
+    }
+    const sorted = Array.from(entries.entries());
+    sorted.sort((a, b) => (a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)));
+    return JSON.stringify(sorted);
   }
 
   /**
@@ -465,21 +646,26 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * A response with a top level `fodid` member, in any case, holds a 51Did
-   * created for the one request, so it is neither stored in the cache nor
-   * served from it. The answer is worked out once for each element data,
-   * so a cache hit does not parse the response again.
+   * A response made for one visitor, being one that holds a 51Did, the
+   * browser tests' script or a sealed Human Confidence result (see
+   * holdsPerRequestValue), or one made for a request carrying per request
+   * evidence (see carriesPerRequestEvidence), is neither stored in the cache
+   * nor served from it. The answer is worked out once for each element
+   * data, so a cache hit does not parse the response again.
    *
    * @param {object} data the element data of a response
-   * @returns {boolean} false if the response has a top level fodid member
+   * @returns {boolean} false if the response holds such a value
    */
   isCacheable (data) {
     if (data === null || typeof data !== 'object') {
       return true;
     }
+    if (madeForOneRequest.has(data) || !this.hasEvidenceKeys()) {
+      return false;
+    }
     let cacheable = cacheableData.get(data);
     if (cacheable === undefined) {
-      cacheable = !holdsFodId(data);
+      cacheable = !holdsPerRequestValue(data);
       cacheableData.set(data, cacheable);
     }
     return cacheable;

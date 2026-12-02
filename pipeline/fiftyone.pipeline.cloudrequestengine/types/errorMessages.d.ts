@@ -6,5 +6,6 @@ export let propertiesNotCovered: string;
 export let propertiesNotProperties: string;
 export let elementMissing: string;
 export let elementNullNoReason: string;
+export let cloudEngineCache: string;
 export let productHintResourceKey: string;
 export let productHintLicenseKey: string;
