@@ -95,7 +95,8 @@ export type DidClientOptions = {
     licenseKey?: string;
     /**
      * the same License Key under its obsolete name, used only where
-     * licenseKey is not given.
+     * licenseKey is not given. The first client given it raises a Node
+     * DeprecationWarning.
      * @deprecated Use licenseKey.
      */
     licenceKey?: string;
@@ -179,7 +180,8 @@ export type DidClientOptions = {
  * {@link DidClient#verifyDetailed} request, never in a URL.
  * @property {string} [licenceKey] deprecated, use licenseKey. The same
  * License Key under its obsolete name, used only where licenseKey is not
- * given. The type definitions mark it deprecated.
+ * given. The first client given it raises a Node DeprecationWarning, and
+ * the type definitions mark it deprecated.
  * @property {string} [endpoint] the API base including the `/api/v4/`
  * segment. Defaults to the _51DEGREES_CLOUD_ENDPOINT environment variable where
  * the runtime has environment variables, then to FOD_CLOUD_API_URL, the

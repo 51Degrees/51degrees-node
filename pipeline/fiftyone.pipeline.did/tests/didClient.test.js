@@ -1725,20 +1725,75 @@ describe('DidClient redeem', () => {
     expect(await sentLicense({ licenseKey: LICENCE })).toBe(LICENCE);
   });
 
-  test('still takes the obsolete licenceKey, with no warning', async () => {
+  /**
+   * The DeprecationWarnings raised while the function runs, with the module
+   * loaded afresh, as the warning is given once in a process.
+   *
+   * @param {function(object): Promise<void>} run called with a fresh
+   * DidClient class
+   * @returns {Promise<string[]>} the messages of the warnings
+   */
+  async function oldNameWarnings (run) {
+    let FreshDidClient;
+    jest.isolateModules(() => {
+      FreshDidClient = require('../index').DidClient;
+    });
     const spy = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
     try {
-      expect(await sentLicense({ licenceKey: LICENCE })).toBe(LICENCE);
-      expect(spy).not.toHaveBeenCalled();
+      await run(FreshDidClient);
+      return spy.mock.calls
+        .filter((call) => call[1] === 'DeprecationWarning')
+        .map((call) => String(call[0]));
     } finally {
       spy.mockRestore();
     }
+  }
+
+  test('gives no warning where only licenseKey is given', async () => {
+    const warnings = await oldNameWarnings(async (FreshDidClient) => {
+      const client = new FreshDidClient({
+        resourceKey: RESOURCE, licenseKey: LICENCE
+      });
+      expect(client.endpoint).toBeDefined();
+    });
+    expect(warnings).toEqual([]);
   });
 
-  test('uses licenseKey where both names are given', async () => {
-    expect(await sentLicense({ licenseKey: LICENCE, licenceKey: 'OTHER' }))
-      .toBe(LICENCE);
+  test('still takes the obsolete licenceKey, with one warning naming ' +
+    'licenseKey', async () => {
+    const warnings = await oldNameWarnings(async (FreshDidClient) => {
+      for (let i = 0; i < 2; i++) {
+        const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+        const client = new FreshDidClient({
+          resourceKey: RESOURCE, endpoint: ENDPOINT, fetch, licenceKey: LICENCE
+        });
+        await client.redeem(fod.asBase64(), RESULT, TRANSACTION);
+        expect(new URLSearchParams(fetch.calls[0].init.body).get('license'))
+          .toBe(LICENCE);
+      }
+    });
+    expect(warnings).toEqual([
+      'The licenceKey option of DidClient is obsolete. Use licenseKey.'
+    ]);
   });
+
+  test('uses licenseKey where both names are given, with the warning',
+    async () => {
+      const warnings = await oldNameWarnings(async (FreshDidClient) => {
+        const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+        const client = new FreshDidClient({
+          resourceKey: RESOURCE,
+          endpoint: ENDPOINT,
+          fetch,
+          licenseKey: LICENCE,
+          licenceKey: 'OTHER'
+        });
+        await client.redeem(fod.asBase64(), RESULT, TRANSACTION);
+        expect(new URLSearchParams(fetch.calls[0].init.body).get('license'))
+          .toBe(LICENCE);
+      });
+      expect(warnings).toHaveLength(1);
+    });
 
   test('the type definitions mark licenceKey deprecated in favor of ' +
     'licenseKey', () => {
