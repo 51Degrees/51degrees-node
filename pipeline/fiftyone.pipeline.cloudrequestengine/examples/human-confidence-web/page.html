@@ -1,8 +1,9 @@
 <!DOCTYPE html>
 <!-- Human Confidence demo page.
      Served by the small server beside this file, which puts in the
-     Resource Key and the cloud address. The server's Pipeline holds the
-     License Key and redeems the sealed result, and the server only reads
+     Resource Key and the cloud address. The Cloud Request Engine in the
+     server's Pipeline holds the License Key and redeems the sealed
+     result, and the server only reads
      two Properties. Styling is the 51Degrees example design system, vendored beside
      this page as the 51Did demo vendors it. -->
 <html lang="en">
@@ -18,7 +19,8 @@
   <p class="c-eg-page__lead">This page shows how likely it is that a
   person is looking at it. The server reads a passive level through its
   Pipeline first. Then your browser runs the 51Degrees browser tests and
-  always sends the sealed result to the server, whose Pipeline redeems it.
+  always sends the sealed result to the server, whose Cloud Request Engine
+  redeems it.
   The License Key stays on the server.</p>
 
   <div id="unavailable" class="c-eg-alert" style="display: none">
@@ -131,7 +133,7 @@
   }
 
   // Step 3. The page always sends the sealed result and its page id to the
-  // server, whose Pipeline redeems it, and the server reads the two
+  // server, whose Cloud Request Engine redeems it, and the server reads the two
   // Properties. These are the lines of page code a consumer writes.
   function send(value) {
     var body = new URLSearchParams();

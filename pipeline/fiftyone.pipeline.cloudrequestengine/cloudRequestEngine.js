@@ -459,20 +459,31 @@ function reportUnloggedBuildFailure (engine, flowData) {
 /**
  * Notes why a request's sealed Human Confidence result was not redeemed
  * where discovery failed before the call. A missing License Key or page
- * transaction comes first, as it would have stopped the redemption anyway,
- * and otherwise the request failed. The page's transaction is taken, as the
- * call would have taken it.
+ * transaction comes first, as it would have stopped the redemption anyway.
+ * In a recovery period no request was made, so the page's transaction is
+ * left for a later request. Otherwise the request failed, and the page's
+ * transaction is taken, as the call would have taken it.
  *
  * @param {CloudRequestEngine} engine the engine processing
  * @param {FlowData} flowData the flow data being processed
+ * @param {*} errors what discovery failed with
  */
-function noteDiscoveryFailed (engine, flowData) {
+function noteDiscoveryFailed (engine, flowData, errors) {
   if (humanConfidence.sealedResult(flowData.evidence) === undefined) {
     return;
   }
-  const transaction = transactionStores.get(engine)
-    .take(humanConfidence.pageOf(flowData.evidence));
+  const store = transactionStores.get(engine);
+  const page = humanConfidence.pageOf(flowData.evidence);
   const reasons = humanConfidence.notRedeemedReasons;
+  if (heldBackErrors.has(errors)) {
+    humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+      ? reasons.noLicenseKey
+      : store.holds(page)
+        ? reasons.noRequest
+        : reasons.noTransaction);
+    return;
+  }
+  const transaction = store.take(page);
   humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
     ? reasons.noLicenseKey
     : transaction === undefined
@@ -1097,7 +1108,7 @@ class CloudRequestEngine extends Engine {
     return this.discovery.then(() => this.processWithCache(flowData),
       (errors) => {
         countDiscoveryFailure(this, errors);
-        noteDiscoveryFailed(this, flowData);
+        noteDiscoveryFailed(this, flowData, errors);
         throw errors;
       });
   }

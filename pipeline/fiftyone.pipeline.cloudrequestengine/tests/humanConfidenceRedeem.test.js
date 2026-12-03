@@ -85,6 +85,8 @@ const REASONS = {
   noTransaction: 'No value: no transaction is kept for this page. Send the ' +
     'sealed result once, with its page id, to the server that served the ' +
     'page.',
+  noRequest: 'No value: the Cloud Request Engine made no request, because ' +
+    'it is in a recovery period. Try again later.',
   requestFailed: 'No value: the request to the remote server failed or ' +
     'timed out. Check the connection to the remote server and try again.',
   notCovered: 'No value: the License Key does not cover HumanConfidence. ' +
@@ -151,20 +153,27 @@ class Cloud {
  * @param {string} [options.licenseKey] the License Key to configure
  * @param {object} [options.cache] the Cloud Request Engine's cache
  * @param {Array<string>} [options.requestedProperties] the configured list
+ * @param {number} [options.recoverySeconds] the recovery period
+ * @param {number} [options.failuresToEnterRecovery] the failed requests
+ * that start the recovery period
  * @returns {object} the engine, the pipeline, the stand-in and the logs
  */
 function build ({
   cloud = new Cloud(),
   licenseKey = LICENSE,
   cache,
-  requestedProperties
+  requestedProperties,
+  recoverySeconds,
+  failuresToEnterRecovery
 } = {}) {
   const engine = new CloudRequestEngine({
     resourceKey: RESOURCE,
     licenseKey,
     requestedProperties,
     requestClient: cloud,
-    cache
+    cache,
+    recoverySeconds,
+    failuresToEnterRecovery
   });
   const pipeline = new PipelineBuilder({
     addJavaScriptBuilder: false,
@@ -175,6 +184,20 @@ function build ({
     pipeline.on(level, (message) => logs.push(message));
   }
   return { engine, pipeline, cloud, logs };
+}
+
+/**
+ * Starts the recovery period of a Pipeline whose stand-in cloud fails
+ * discovery. The first request waits for the build's attempt, which does
+ * not count, and the second's own failed attempt starts it.
+ *
+ * @param {object} pipeline the pipeline
+ * @returns {Promise<void>} once the period has started
+ */
+async function startRecovery (pipeline) {
+  for (let i = 0; i < 2; i++) {
+    await run(pipeline, { 'header.user-agent': 'Mozilla/5.0 (test)' });
+  }
 }
 
 /**
@@ -700,16 +723,59 @@ describe('a sealed Human Confidence result not redeemed', () => {
     }
   });
 
-  // The engine has no recovery period, so no case gives a message about
-  // one. A Flow Data for which nothing noted a reason is one nothing in the
+  // A Flow Data for which nothing noted a reason is one nothing in the
   // Pipeline redeemed.
   test('where nothing noted a reason, as nothing in the Pipeline redeems',
     () => {
       expect(humanConfidence.notRedeemedReason({}))
         .toBe(REASONS.nothingRedeems);
-      expect(Object.values(humanConfidence.notRedeemedReasons)
-        .filter((reason) => /recovery/i.test(reason))).toEqual([]);
     });
+
+  test('in a recovery period, as one, and the page keeps its transaction',
+    async () => {
+      const cloud = new Cloud({ getFailure: new Error('unreachable') });
+      const { engine, pipeline } = build({
+        cloud,
+        recoverySeconds: 0.3,
+        failuresToEnterRecovery: 1
+      });
+      await startRecovery(pipeline);
+      const { evidence, transaction } = sealedRequest(engine);
+
+      const { flowData } = await run(pipeline, evidence);
+      expectNotRedeemed(flowData, REASONS.noRequest);
+      expect(cloud.posts).toHaveLength(0);
+
+      cloud.getFailure = undefined;
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const later = await run(pipeline, evidence);
+      expect(read(later.flowData)).toEqual({
+        HumanConfidence: REDEEMED.derived.humanconfidence,
+        HumanConfidenceSource: REDEEMED.derived.humanconfidencesource
+      });
+      expect(cloud.posts[0].content).toMatchObject({ transaction });
+    });
+
+  test.each([
+    ['no License Key', '', REASONS.noLicenseKey],
+    ['no transaction kept', LICENSE, REASONS.noTransaction]
+  ])('in a recovery period with %s, as that', async (name, licenseKey, reason) => {
+    const cloud = new Cloud({ getFailure: new Error('unreachable') });
+    const { engine, pipeline } = build({
+      cloud,
+      licenseKey,
+      recoverySeconds: 30,
+      failuresToEnterRecovery: 1
+    });
+    await startRecovery(pipeline);
+    const { evidence } = sealedRequest(engine);
+    if (licenseKey !== '') {
+      evidence['query.humanconfidencepage'] = 'not-a-page-this-engine-issued';
+    }
+
+    const { flowData } = await run(pipeline, evidence);
+    expectNotRedeemed(flowData, reason);
+  });
 
   test('where discovery failed before the call, as a failed request',
     async () => {

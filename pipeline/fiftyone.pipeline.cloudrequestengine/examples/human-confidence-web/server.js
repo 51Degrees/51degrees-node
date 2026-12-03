@@ -395,7 +395,8 @@ function main () {
   }
   if (!license) {
     console.log('No _51DEGREES_LICENSE_KEY set. The server skips the ' +
-      'passive step, and the Pipeline needs a License Key to redeem a ' +
+      'passive step, and the Cloud Request Engine needs a License Key to ' +
+      'redeem a ' +
       'sealed result, so after the browser tests HumanConfidence will be ' +
       'Medium with no source.');
   }

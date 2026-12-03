@@ -61,8 +61,7 @@ const notRedeemedValue = 'Medium';
 // Why a sealed result was not redeemed, as HumanConfidenceSource's message
 // gives it. Where the response holds humanconfidencesource as null, its null
 // reason is given instead. Where more than one case is true, the message is
-// for the first of them in this list. The engine has no recovery period, so
-// it never gives the message for one. See
+// for the first of them in this list. See
 // https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#where-the-sealed-result-is-not-redeemed
 const notRedeemedReasons = Object.freeze({
   nothingRedeems: 'No value: nothing in the Pipeline redeems the sealed ' +
@@ -73,6 +72,8 @@ const notRedeemedReasons = Object.freeze({
   noTransaction: 'No value: no transaction is kept for this page. Send the ' +
     'sealed result once, with its page id, to the server that served the ' +
     'page.',
+  noRequest: 'No value: the Cloud Request Engine made no request, because ' +
+    'it is in a recovery period. Try again later.',
   requestFailed: 'No value: the request to the remote server failed or ' +
     'timed out. Check the connection to the remote server and try again.',
   notCovered: 'No value: the License Key does not cover HumanConfidence. ' +
@@ -195,6 +196,21 @@ class Transactions {
     const transaction = crypto.randomBytes(16).toString('base64url');
     this.kept.set(page, { transaction, expires: now + this.lifetimeMs });
     return { page, transaction };
+  }
+
+  /**
+   * Whether a transaction is kept for a page and has not expired, leaving
+   * it kept.
+   *
+   * @param {string|undefined} page the page
+   * @returns {boolean} true where a transaction is kept for the page
+   */
+  holds (page) {
+    if (page === undefined) {
+      return false;
+    }
+    const entry = this.kept.get(page);
+    return entry !== undefined && entry.expires >= Date.now();
   }
 
   /**
