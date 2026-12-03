@@ -55,10 +55,6 @@ const values = ['High', 'Medium', 'Low'];
 // the response and never sets either itself.
 const sources = ['Passive', 'Active'];
 
-// The Values HumanConfidence has on a request with no sealed result, as the
-// Property's metadata gives them.
-const passiveValues = values.concat(['Unknown']);
-
 // The Value for a sealed result that was not redeemed.
 const notRedeemedValue = 'Medium';
 
@@ -401,17 +397,15 @@ function notRedeemedContents (AspectPropertyValue, reason) {
  * HumanConfidenceSource other than Passive or Active with no message, gives
  * Medium and no source, with a message that says why. A source with no
  * value and a message keeps the message, with HumanConfidence Medium. On any
- * other request, a value that is not one of the Property's Values gives no
- * value and the reason a read gives for a Property the response leaves
- * out, and one with a null reason is left as it is.
+ * other request the values are left as the response gives them, a sealed
+ * result for the page included.
  *
  * @param {object} contents the AspectPropertyValues by key, which are
  * changed
  * @param {boolean} sealed whether the request carries a sealed result
  * @param {Function} AspectPropertyValue the class of the values
- * @param {Function} missingReason gives the reason for a key
  */
-function keepValues (contents, sealed, AspectPropertyValue, missingReason) {
+function keepValues (contents, sealed, AspectPropertyValue) {
   const property = contents[valueProperty];
   if (sealed) {
     const source = contents[sourceProperty];
@@ -432,12 +426,6 @@ function keepValues (contents, sealed, AspectPropertyValue, missingReason) {
       reason = notRedeemedReasons.noSource;
     }
     Object.assign(contents, notRedeemedContents(AspectPropertyValue, reason));
-    return;
-  }
-  if (property !== undefined && property.hasValue &&
-    passiveValues.includes(property.value) === false) {
-    contents[valueProperty] = new AspectPropertyValue(
-      missingReason(valueProperty));
   }
 }
 
