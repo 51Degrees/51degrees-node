@@ -12,9 +12,20 @@ declare const CloudEngine_base: typeof import("fiftyone.pipeline.engines/types/e
  *  pipeline before it. It takes that raw JSON response and
  * parses it to extract the part under its data key.
  * It also uses this data to generate a list of properties and an evidence key filter
+ *
+ * A cloud engine has no cache of its own, because it takes its results from
+ * the Cloud Request Engine, so the cache goes on the Cloud Request Engine.
+ *
+ * @see {@link https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-aspect-engine.md#configuration-options|Specification}
  **/
 declare class CloudEngine extends CloudEngine_base {
     constructor(...args: any[]);
+    /**
+     * Whether the warning that a given cache is ignored has been logged.
+     *
+     * @type {boolean}
+     */
+    _cacheIgnoredLogged: boolean;
     /**
      * Whether an answer without this engine's element has been logged.
      *
@@ -46,6 +57,34 @@ declare class CloudEngine extends CloudEngine_base {
      */
     updateEngineWhenCloudRequestEngineReady(resolve: Function, reject: Function): void;
     errors: any;
+    /**
+     * Drops a cache given to the engine, logging the warning once for the
+     * engine. The engine uses no evidence, so a cache would have no key to
+     * tell one request from another.
+     *
+     * @param {Function} warn logs the warning's text
+     * @returns {void}
+     */
+    ignoreCache(warn: Function): void;
+    /**
+     * Processes every request without a cache. A cache set on the engine
+     * since it was made is dropped, with the warning logged to the Pipeline,
+     * and never read from or stored in.
+     *
+     * @param {FlowData} flowData FlowData to process
+     * @returns {Promise<void>} Completion promise
+     */
+    process(flowData: FlowData): Promise<void>;
+    /**
+     * Waits for the Cloud Request Engine's raw JSON response. A failed
+     * request is recorded once, as the Cloud Request Engine's error, and
+     * gives undefined, so the cloud engine adds no data and no error of its
+     * own.
+     *
+     * @param {FlowData} flowData the Flow Data being processed
+     * @returns {Promise<string|undefined>} the response, or undefined
+     */
+    readResponse(flowData: FlowData): Promise<string | undefined>;
     /**
      * Internal process method for all cloud engines
      *

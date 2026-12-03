@@ -21,17 +21,10 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(requestedPackage);
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const example = require(path.join(__dirname, '/configurator.js'));
 
-const shared = require51('fiftyone.devicedetection.shared');
+const shared = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared'));
 const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
@@ -39,13 +32,13 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 describe('Examples', () => {
   test('cloud configurator', async () => {
     const resourceKey = keyUtils.getResourceKey(
-      tc.envVars.superResourceKeyEnvVar);
+      tc.envVars.resourceKeyBespokeEnvVar);
 
     if (!resourceKey) {
       // The message names the variable that was wanted, so whoever reads
       // the run knows what to set.
       throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.superResourceKeyEnvVar));
+        tc.envVars.resourceKeyBespokeEnvVar));
     }
 
     const output = new ExampleOutput();

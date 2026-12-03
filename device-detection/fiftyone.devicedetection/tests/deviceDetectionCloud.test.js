@@ -29,18 +29,10 @@ const require51 = (requestedPackage) => {
 };
 
 const DeviceDetectionPipelineBuilder = require51('fiftyone.devicedetection').DeviceDetectionPipelineBuilder;
-// The resource key is read from the '_51DEGREES_RESOURCE_KEY'
+// The resource key is read from the '_51DEGREES_RESOURCE_KEY_BESPOKE'
 // environment variable.
-// RESOURCE_KEY is the deprecated name of the same variable, read only
-// when _51DEGREES_RESOURCE_KEY is unset or empty.
-if (!process.env._51DEGREES_RESOURCE_KEY && process.env.RESOURCE_KEY) {
-  console.warn('The RESOURCE_KEY environment variable is deprecated and ' +
-    '_51DEGREES_RESOURCE_KEY replaces it. Set _51DEGREES_RESOURCE_KEY ' +
-    'instead.');
-}
-const myResourceKey = process.env._51DEGREES_RESOURCE_KEY ||
-  process.env.RESOURCE_KEY;
-const errorMessages = require51('fiftyone.devicedetection.shared').errorMessages;
+const myResourceKey = process.env._51DEGREES_RESOURCE_KEY_BESPOKE;
+const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).errorMessages;
 
 describe('deviceDetectionCloud', () => {
   // Check that if no evidence is provided for device

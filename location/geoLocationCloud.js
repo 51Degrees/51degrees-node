@@ -36,9 +36,15 @@ class GeoLocationCloud extends CloudEngine {
     } else if (locationProvider === 'digitalelement') {
       this.dataKey = 'location_digitalelement';
     } else {
-      throw "The location provider '" + locationProvider + "' was not recognized.";
+      throw new Error("The location provider '" + locationProvider + "' was not recognized.");
     }
   }
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(GeoLocationCloud.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = GeoLocationCloud;

@@ -28,19 +28,50 @@ const BasicListEvidenceKeyFilter = require('fiftyone.pipeline.core')
   .BasicListEvidenceKeyFilter;
 const EvidenceKeyFilter = require('fiftyone.pipeline.core')
   .EvidenceKeyFilter;
-const LicenseKeys = require('fiftyone.pipeline.core').LicenseKeys;
 const sharedValues = require('./sharedValues');
 const errorMessages = require('./errorMessages');
 const RequestClient = require('./requestClient');
+const RequestClientError = require('./requestClientError');
 const CloudRequestError = require('./cloudRequestError');
+const CloudDiscoveryState = require('./cloudDiscoveryState');
+const humanConfidence = require('./humanConfidence');
 
-// Names the cloud service reads its credentials and property list from,
-// which Evidence must not supply under any prefix or in any letter case.
-const reservedFields = ['resource', 'license', 'licence', 'values'];
+// Names the cloud service reads its credentials, property list and sealed
+// Human Confidence result from, which Evidence must not supply under any
+// prefix or in any letter case. The engine sends the sealed result itself,
+// and only from query.humanconfidence, so a value under a header, a cookie,
+// another prefix or none is never sent. The page a sealed result came from
+// is only for the engine, so it is not sent either.
+const reservedFields = [
+  'resource', 'license', 'licence', 'values',
+  'humanconfidence', 'humanconfidencepage'
+];
+
+// The transaction and its older name challenge, which Evidence must not
+// supply where the request holds a humanconfidence value. Any other request
+// sends them, as the cloud service reads a transaction the caller issued on
+// an ordinary call.
+const transactionFields = ['transaction', 'challenge'];
+
+// Names whose values are never written to a log entry: the sealed Human
+// Confidence result, the transaction and the License Key.
+const secretFields = [
+  'humanconfidence', 'transaction', 'challenge', 'license', 'licence'
+];
+
+// The transactions each engine has given to pages, kept where no consumer
+// can read them.
+const transactionStores = new WeakMap();
+
+// For a Flow Data whose request carries a sealed Human Confidence result,
+// the sealed result and the transaction, which no message built from its
+// Evidence may hold.
+const messageSecrets = new WeakMap();
 
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
  * @typedef {import('fiftyone.pipeline.core').Evidence} Evidence
+ * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  */
 
 // Whether an object has a member of its own by that name, so that a name
@@ -51,9 +82,473 @@ const hasOwn = (object, name) =>
 // Whether each element data the engine has made may be cached.
 const cacheableData = new WeakMap();
 
+// The discovery attempt each engine is making, shared by the build and every
+// process that starts while it is under way.
+const discoveryAttempts = new WeakMap();
+
+// The failures to a discovery request that got no answer, a 5xx, or a 429
+// (rate limiting, RFC 6585 section 4), which are treated as transient.
+const transientFailures = new WeakSet();
+
 // The engines that read their endpoint from the deprecated variable name
 // and have not yet logged that they did.
 const oldEndpointVariableUnreported = new WeakSet();
+
+// For an engine in no Pipeline when its build attempt failed, what the
+// first process logs.
+const unloggedBuildFailures = new WeakMap();
+
+// What each engine's discovery fetched, the evidence keys and the
+// accessible properties answer as JSON text, for getDiscoveryState.
+const discoveredKeys = new WeakMap();
+const discoveredProperties = new WeakMap();
+
+// For an engine in its recovery period, when discovery may next be tried,
+// as a performance.now() time, and the failure, so that until then nothing
+// waits for discovery.
+const discoveryHeldBack = new WeakMap();
+
+// For each engine, the performance.now() times of the requests whose
+// discovery failed since the build, within the failures window.
+const discoveryFailures = new WeakMap();
+
+// The failures of the attempt made when the engine was built, which the
+// specification answers with a retry on first use rather than a recovery
+// period, so they are not counted.
+const buildFailures = new WeakSet();
+
+// The errors given to a request that discoveryHeldBack stopped, which made
+// no request, so they are not logged as a failed discovery.
+const heldBackErrors = new WeakSet();
+
+// The errors the time limit gives, whose message is used as it is.
+const timeLimitErrors = new WeakSet();
+
+// The longest delay setTimeout accepts. A longer one fires straight away.
+const LONGEST_TIMER_MILLISECONDS = 2147483647;
+
+// A request to the cloud service that reached the time limit, given the
+// address and the limit in seconds.
+const REQUEST_TIMED_OUT = "The cloud service at '%s' did not complete its " +
+  'answer within %s seconds, so the request was stopped. The Cloud ' +
+  "Request Engine's timeoutSeconds option sets the time limit.";
+
+// A request made while discovery is held back, given the seconds left and
+// the failure.
+const DISCOVERY_HELD_BACK = "The Cloud Request Engine's discovery " +
+  'requests failed, so it tries them again in %s seconds and sends no ' +
+  'request to the cloud service until then. %s';
+
+// A seconds option that is not a number, given its name and value.
+const SECONDS_NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', " +
+  'which is not a number of seconds.';
+
+// A number option that is not a number, given its name and value.
+const NOT_NUMBER = "The Cloud Request Engine's %s option is '%s', which " +
+  'is not a number.';
+
+/**
+ * Counts a request whose discovery failed since the build in a way that
+ * would not stop the build, such as no answer or a 5xx. Once
+ * failuresToEnterRecovery requests have failed within
+ * failuresWindowSeconds, discovery is held back for recoverySeconds, as
+ * Recovery Mode in cloud-request-engine.md describes. Each request waiting
+ * for a failed attempt counts, so a busy engine starts the recovery period
+ * after one failed attempt, and a quiet one after a few.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {*} errors what the request's discovery failed with
+ */
+function countDiscoveryFailure (engine, errors) {
+  if (!(engine.recoverySeconds > 0) ||
+    transientFailures.has(errors) === false || buildFailures.has(errors)) {
+    return;
+  }
+  const now = performance.now();
+  const windowMilliseconds = engine.failuresWindowSeconds * 1000;
+  const times = (discoveryFailures.get(engine) || [])
+    .filter((time) => now - time < windowMilliseconds);
+  times.push(now);
+  if (times.length >= engine.failuresToEnterRecovery) {
+    discoveryFailures.delete(engine);
+    discoveryHeldBack.set(engine, {
+      until: now + engine.recoverySeconds * 1000,
+      failure: errors.map((error) => error.message).join(' ')
+    });
+  } else {
+    discoveryFailures.set(engine, times);
+  }
+}
+
+/**
+ * The errors for a request made while discovery is held back, saying when
+ * it is tried again and why it failed, or undefined when it is not held
+ * back.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @returns {Array<CloudRequestError>|undefined} the errors, or undefined
+ */
+function heldBackRefusal (engine) {
+  const held = discoveryHeldBack.get(engine);
+  if (held === undefined) {
+    return undefined;
+  }
+  const left = held.until - performance.now();
+  if (left <= 0) {
+    discoveryHeldBack.delete(engine);
+    return undefined;
+  }
+  const errors = [new CloudRequestError(util.format(
+    DISCOVERY_HELD_BACK, (left / 1000).toFixed(1),
+    held.failure))];
+  heldBackErrors.add(errors);
+  return errors;
+}
+
+/**
+ * Makes a request through the engine's request client within the engine's
+ * time limit. At the limit the promise rejects with an error that says so,
+ * whatever the client does, and the signal given to the client is aborted,
+ * which stops the request wherever it has got to.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {string} url the address, for the error
+ * @param {Function} send makes the request, given the options for the
+ * client, and returns its promise
+ * @returns {Promise<string>} the answer
+ */
+function timedRequest (engine, url, send) {
+  const limit = Math.min(engine.timeoutSeconds * 1000,
+    LONGEST_TIMER_MILLISECONDS);
+  if (!(limit > 0)) {
+    return send(undefined);
+  }
+  const controller = new AbortController();
+  // A client that throws before it has sent anything throws to the caller
+  // as it would with no time limit.
+  const sent = send({ signal: controller.signal });
+  return new Promise(function (resolve, reject) {
+    const timer = setTimeout(function () {
+      const message = util.format(REQUEST_TIMED_OUT, url,
+        engine.timeoutSeconds);
+      const error = new RequestClientError(message, { content: message });
+      timeLimitErrors.add(error);
+      reject(error);
+      controller.abort();
+    }, limit);
+    Promise.resolve(sent).then(function (body) {
+      clearTimeout(timer);
+      resolve(body);
+    }, function (error) {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+/**
+ * Reads a number setting.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultValue the value when the setting is absent
+ * @param {string} [refusal] the error's text, given the name and value
+ * @returns {number} the number, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function numberSetting (value, name, defaultValue, refusal = NOT_NUMBER) {
+  if (value === undefined || value === null ||
+    (typeof value === 'string' && value.trim() === '')) {
+    return defaultValue;
+  }
+  const number = typeof value === 'number' || typeof value === 'string'
+    ? Number(value)
+    : NaN;
+  if (Number.isNaN(number)) {
+    throw new TypeError(util.format(refusal, name, value));
+  }
+  return number;
+}
+
+/**
+ * Reads a setting given in seconds.
+ *
+ * @param {*} value the setting
+ * @param {string} name the setting's name, for the error
+ * @param {number} defaultSeconds the value when the setting is absent
+ * @returns {number} the seconds, or the default where the setting is
+ * absent, empty or only whitespace
+ * @throws {TypeError} when the setting is not a number
+ */
+function secondsSetting (value, name, defaultSeconds) {
+  return numberSetting(value, name, defaultSeconds, SECONDS_NOT_NUMBER);
+}
+
+/**
+ * The properties of each product in an accessible properties answer, as
+ * flowElementProperties holds them.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {object} answer the accessible properties answer, parsed
+ * @returns {object} each product's properties by name
+ */
+function productProperties (engine, answer) {
+  const output = {};
+  for (const product in answer.Products) {
+    output[product] = engine.propertiesTransform(
+      answer.Products[product].Properties);
+  }
+  return output;
+}
+
+/**
+ * Whether a discoveryState option was given, a blank value being what a
+ * configuration file holding the option unset gives.
+ *
+ * @param {CloudDiscoveryState|string|object} state the option's value
+ * @returns {boolean} true when a copy was given
+ */
+function discoveryStateGiven (state) {
+  return state !== undefined && state !== null &&
+    !(typeof state === 'string' && state.trim() === '');
+}
+
+/**
+ * Takes the evidence keys and properties from a saved copy of discovery,
+ * as discovery would set them.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {CloudDiscoveryState} state the copy
+ */
+function useDiscoveryState (engine, state) {
+  engine.evidenceKeyFilter = new BasicListEvidenceKeyFilter(
+    state.evidenceKeys.slice());
+  engine.keptEvidenceKeyFilter = undefined;
+  engine.evidenceKeysFetched = true;
+  engine.flowElementProperties = productProperties(
+    engine, JSON.parse(state.accessibleProperties));
+  discoveredKeys.set(engine, state.evidenceKeys);
+  discoveredProperties.set(engine, state.accessibleProperties);
+}
+
+/**
+ * Makes both discovery requests, or gives the attempt the engine is already
+ * making, so that one attempt is made at a time and no caller waits for
+ * longer than one attempt. An attempt that has ended is forgotten, so the
+ * next one asks again.
+ *
+ * The first use after the build's attempt has failed tries again, as
+ * cloud-request-engine.md lines 259 to 264 require. While the engine is in
+ * its recovery period (see countDiscoveryFailure), no attempt is made and
+ * callers other than the build are refused at once.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {boolean} [forBuild] true for the attempt made when the engine is
+ * built
+ * @returns {Promise<CloudRequestEngine>} the engine, once both are answered
+ */
+function discover (engine, forBuild = false) {
+  let attempt = discoveryAttempts.get(engine);
+  if (attempt === undefined) {
+    if (forBuild === false) {
+      const refusal = heldBackRefusal(engine);
+      if (refusal !== undefined) {
+        return Promise.reject(refusal);
+      }
+    }
+    attempt = Promise.all(
+      [engine.getEvidenceKeys(), engine.fetchProperties()])
+      .then(() => engine)
+      .finally(() => discoveryAttempts.delete(engine));
+    if (forBuild) {
+      attempt.catch((errors) => {
+        if (errors !== null && typeof errors === 'object') {
+          buildFailures.add(errors);
+        }
+      });
+    }
+    discoveryAttempts.set(engine, attempt);
+  }
+  return attempt;
+}
+
+/**
+ * The errors for a discovery answer with a success status, marked as
+ * transient when the answer is empty, being a success status whose body
+ * could not be used, which "Failures that count" in cloud-request-engine.md
+ * lists. An answer that carries the cloud service's errors is not.
+ *
+ * @param {*} body the answer
+ * @param {Array<CloudRequestError>} failures the answer's errors
+ * @returns {Array<CloudRequestError>} the errors
+ */
+function emptyAnswerIsTransient (body, failures) {
+  if (typeof body !== 'string' || body.length === 0) {
+    transientFailures.add(failures);
+  }
+  return failures;
+}
+
+/**
+ * The errors for a discovery request that failed before its answer could be
+ * read, marked as transient when there was no answer, a 5xx or a 429.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {*} response what the request client rejected with
+ * @param {string} url the address the request went to
+ * @returns {Array<CloudRequestError>} the errors
+ */
+function requestFailure (engine, response, url) {
+  const errors = engine.getErrorsFromResponse(response, url);
+  const status = response !== null && typeof response === 'object'
+    ? response.statusCode
+    : undefined;
+  if (status === undefined || status >= 500 || status === 429) {
+    transientFailures.add(errors);
+  }
+  return errors;
+}
+
+/**
+ * Logs a failure of the discovery attempt made when the engine was built, to
+ * each Pipeline the engine is in, or by the first process when it is in
+ * none yet. A transient failure is a warning, because the first process
+ * tries again. Any other failure is an error, as it is when a process meets
+ * it.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {Array<CloudRequestError>} errors the failure
+ */
+function reportBuildFailure (engine, errors) {
+  engine.errors = errors;
+  const report = transientFailures.has(errors)
+    ? {
+        level: 'warn',
+        message: util.format(errorMessages.discoveryTriedAgain,
+          errors.map((error) => error.message).join(' '))
+      }
+    : {
+        level: 'error',
+        message: { source: 'CloudRequestEngine', message: errors }
+      };
+  if (engine.pipelines.length === 0) {
+    unloggedBuildFailures.set(engine, report);
+    return;
+  }
+  for (const pipeline of engine.pipelines) {
+    pipeline.log(report.level, report.message);
+  }
+}
+
+/**
+ * Logs, on the first process, a build attempt's failure that arrived while
+ * the engine was in no Pipeline.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data whose pipeline is logged to
+ */
+function reportUnloggedBuildFailure (engine, flowData) {
+  const report = unloggedBuildFailures.get(engine);
+  if (report !== undefined) {
+    unloggedBuildFailures.delete(engine);
+    flowData.pipeline.log(report.level, report.message);
+  }
+}
+
+/**
+ * Notes why a request's sealed Human Confidence result was not redeemed
+ * where discovery failed before the call. A missing License Key or page
+ * transaction comes first, as it would have stopped the redemption anyway.
+ * In a recovery period no request was made, so the page's transaction is
+ * left for a later request. Otherwise the request failed, and the page's
+ * transaction is taken, as the call would have taken it.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data being processed
+ * @param {*} errors what discovery failed with
+ */
+function noteDiscoveryFailed (engine, flowData, errors) {
+  if (humanConfidence.sealedResult(flowData.evidence) === undefined) {
+    return;
+  }
+  const store = transactionStores.get(engine);
+  const page = humanConfidence.pageOf(flowData.evidence);
+  const reasons = humanConfidence.notRedeemedReasons;
+  if (heldBackErrors.has(errors)) {
+    humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+      ? reasons.noLicenseKey
+      : store.holds(page)
+        ? reasons.noRequest
+        : reasons.noTransaction);
+    return;
+  }
+  const transaction = store.take(page);
+  humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+    ? reasons.noLicenseKey
+    : transaction === undefined
+      ? reasons.noTransaction
+      : reasons.requestFailed);
+}
+
+// For each Pipeline, whether only elements that read lazy properties with
+// getAsync run after each Cloud Request Engine in it.
+const asyncReadersFollow = new WeakMap();
+
+/**
+ * Whether every element that runs after the engine in the Pipeline, or
+ * alongside it in a parallel group, reads lazy properties only with
+ * getAsync. Such an element marks its own class with
+ * readsLazyPropertiesAsync. A subclass, or an element made from a plain
+ * FlowElement, does not inherit the mark, so the engine waits for its
+ * response before such an element runs.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {Pipeline} pipeline the Pipeline it is processing in
+ * @returns {boolean} true when the engine need not wait for its response
+ */
+function onlyAsyncReadersFollow (engine, pipeline) {
+  if (!pipeline || !Array.isArray(pipeline.flowElementsChain)) {
+    return true;
+  }
+  let engines = asyncReadersFollow.get(pipeline);
+  if (engines === undefined) {
+    engines = new WeakMap();
+    asyncReadersFollow.set(pipeline, engines);
+  }
+  let only = engines.get(engine);
+  if (only === undefined) {
+    const groups = pipeline.flowElementsChain.map((item) =>
+      Array.isArray(item) ? item : [item]);
+    const at = groups.findIndex((group) => group.includes(engine));
+    const followers = at < 0
+      ? []
+      : groups.slice(at).flat().filter((element) => element !== engine);
+    only = followers.every((element) => {
+      const own = element === null || typeof element !== 'object'
+        ? null
+        : Object.getPrototypeOf(element);
+      return own !== null &&
+        Object.prototype.hasOwnProperty.call(own, 'readsLazyPropertiesAsync');
+    });
+    engines.set(engine, only);
+  }
+  return only;
+}
+
+/**
+ * Whether the engine is a subclass that does not mark its own class with
+ * readsLazyPropertiesAsync. Such a subclass, such as one written for an
+ * earlier release, may read the response with get once this engine's
+ * processInternal has finished, so the engine waits for the response.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @returns {boolean} true when the engine is such a subclass
+ */
+function isUnmarkedSubclass (engine) {
+  return !Object.prototype.hasOwnProperty.call(
+    Object.getPrototypeOf(engine), 'readsLazyPropertiesAsync');
+}
 
 /**
  * Logs, once for an engine, that its endpoint came from the deprecated
@@ -73,26 +568,143 @@ function reportOldEndpointVariable (engine, flowData) {
 // the whole request and not a value to send, so it is left out.
 const webRequestKey = 'server.http-request';
 
+// The HumanConfidence Values, in lowercase, which the cloud gives when it
+// does not seal the Value. Any other text that is not blank, Unknown
+// included, is a sealed result.
+const humanConfidenceValues = ['high', 'medium', 'low'];
+
 /**
- * Whether the response in an element data has a top level member named
- * fodid, in any case. A response that cannot be read is cached as before.
+ * Whether a character is white space as .NET's Char.IsWhiteSpace decides,
+ * which is how the cloud decides that a value is blank. Written out so it
+ * stays the cloud's test whatever Unicode version Node.js moves to.
+ *
+ * @param {number} code the character's code point
+ * @returns {boolean} true if the character is white space
+ */
+function isWhiteSpace (code) {
+  return (code >= 0x09 && code <= 0x0D) || code === 0x20 ||
+    code === 0x85 || code === 0xA0 || code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200A) || code === 0x2028 ||
+    code === 0x2029 || code === 0x202F || code === 0x205F ||
+    code === 0x3000;
+}
+
+/**
+ * Whether a HumanConfidence Value from a response is a sealed result, being
+ * text that is not blank and is not High, Medium or Low in any letter
+ * case. The route a call takes decides whether the cloud seals the
+ * Value, so a sealed result can be Passive or Active, and
+ * HumanConfidenceSource says nothing about it.
+ *
+ * @param {*} value the derived member's humanconfidence
+ * @returns {boolean} true if the Value is a sealed result
+ */
+function isSealedHumanConfidence (value) {
+  if (typeof value !== 'string' ||
+    humanConfidenceValues.includes(value.toLowerCase())) {
+    return false;
+  }
+  for (const character of value) {
+    if (!isWhiteSpace(character.codePointAt(0))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether the response in an element data holds a value made for the one
+ * visitor that asked for it, which no other request may be given. That is
+ * a top level fodid member, which holds a 51Did, or any element holding
+ * the browser tests' script or a HumanConfidence that is a sealed result.
+ * Names are matched in any case. A response that cannot be read is cached.
  *
  * @param {object} data the element data of a response
- * @returns {boolean} true if the response has a top level fodid member
+ * @returns {boolean} true if the response holds such a value
  */
-function holdsFodId (data) {
+function holdsPerRequestValue (data) {
   try {
     const text = data.get('cloud');
-    if (typeof text !== 'string' || !/fodid/i.test(text)) {
+    if (typeof text !== 'string' ||
+      !/fodid|browsertestsjavascript|humanconfidence/i.test(text)) {
       return false;
     }
     const response = JSON.parse(text);
-    return response !== null &&
-      typeof response === 'object' &&
-      Object.keys(response).some((name) => name.toLowerCase() === 'fodid');
+    if (response === null || typeof response !== 'object') {
+      return false;
+    }
+    return Object.entries(response).some(([name, value]) => {
+      const lower = name.toLowerCase();
+      if (lower === 'fodid') {
+        return true;
+      }
+      if (value === null || typeof value !== 'object') {
+        return false;
+      }
+      return Object.entries(value).some(([property, held]) => {
+        const lowerProperty = property.toLowerCase();
+        if (lowerProperty === 'browsertestsjavascript') {
+          return typeof held === 'string' && held.length > 0;
+        }
+        return lowerProperty === 'humanconfidence' &&
+          isSealedHumanConfidence(held);
+      });
+    });
   } catch (e) {
     return false;
   }
+}
+
+// The element data made for a request carrying per request evidence, which
+// is never stored in the cache.
+const madeForOneRequest = new WeakSet();
+
+// The evidence names that make a request one of its own, being the session
+// id and sequence of a page's iterations, and the JA4 and HTTP/2 settings a
+// server supplies for its visitor. The cloud's evidence keys list none of
+// them, so the cache key can't tell apart two requests that differ only in
+// these.
+const perRequestEvidenceNames = ['session-id', 'sequence', 'ja4', 'h2'];
+
+/**
+ * Whether a request carries any of perRequestEvidenceNames, under any
+ * prefix and in any case. A Pipeline with the Sequence element adds a
+ * session id and sequence to every request, so there the cache serves only
+ * requests made outside it.
+ *
+ * @param {FlowData} flowData the request
+ * @returns {boolean} true where the request carries such a value
+ */
+function carriesPerRequestEvidence (flowData) {
+  const evidence = flowData.evidence;
+  const unaccepted = typeof evidence.getUnaccepted === 'function'
+    ? evidence.getUnaccepted()
+    : {};
+  for (const source of [evidence.getAll(), unaccepted]) {
+    for (const key of Object.keys(source)) {
+      const dot = key.indexOf('.');
+      const name = (dot === -1 ? key : key.substring(dot + 1)).toLowerCase();
+      if (perRequestEvidenceNames.includes(name)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether an evidence key names a value whose name, after its prefix,
+ * starts 51D_, in any case, including the name 51D_ alone. The page sends
+ * the browser's answers under such names, which no list of evidence keys
+ * can hold, and the engine sends them to the cloud whatever their prefix,
+ * so they are added to the cache key on their own.
+ *
+ * @param {string} key the evidence key
+ * @returns {boolean} true for a 51D_ value under any prefix
+ */
+function isPageValueKey (key) {
+  const lower = String(key).toLowerCase();
+  return lower.slice(lower.indexOf('.') + 1).startsWith('51d_');
 }
 
 // Engine that makes a call to the 51Degrees cloud service
@@ -119,6 +731,28 @@ class CloudRequestEngine extends Engine {
    * For more detail, see the 'Request Headers' section in the
    * <a href="https://cloud.51degrees.com/api-docs/index.html">cloud documentation</a>.
    * @param {RequestClient} options.requestClient Set predefined RequestClient.
+   * @param {CloudDiscoveryState|string|object} [options.discoveryState] a
+   * saved copy of discovery for the same keys, from getDiscoveryState, as
+   * the copy, its JSON text or that JSON parsed. The engine then makes no
+   * discovery request.
+   * A blank value is the option unset, so the engine discovers for
+   * itself, and text that is not the copy's JSON is refused.
+   * @param {number} [options.timeoutSeconds] the longest each request to
+   * the cloud service may take, from when it starts until its answer has
+   * arrived in full, after which it is stopped and fails. 2 by default.
+   * Zero or less means no limit.
+   * @param {number} [options.recoverySeconds] the recovery period, being
+   * how long the engine waits before it tries discovery again once
+   * failuresToEnterRecovery requests have failed discovery within
+   * failuresWindowSeconds, counting failures that would not stop the
+   * build, such as no answer or a 5xx. Requests in that time fail at once.
+   * 60 by default. Zero or less means there is no recovery period.
+   * @param {number} [options.failuresToEnterRecovery] how many requests
+   * must fail discovery within failuresWindowSeconds to start the recovery
+   * period. 10 by default.
+   * @param {number} [options.failuresWindowSeconds] the time within which
+   * failuresToEnterRecovery requests must fail discovery to start the
+   * recovery period. 100 by default.
    */
   constructor (
     {
@@ -127,7 +761,12 @@ class CloudRequestEngine extends Engine {
       requestedProperties,
       baseURL,
       cloudRequestOrigin,
-      requestClient
+      requestClient,
+      discoveryState,
+      timeoutSeconds,
+      recoverySeconds,
+      failuresToEnterRecovery,
+      failuresWindowSeconds
     }) {
     super(...arguments);
 
@@ -139,6 +778,20 @@ class CloudRequestEngine extends Engine {
     this.licenseKey = keyText(licenseKey);
     this.requestedProperties = propertyNames(requestedProperties);
     refuseInvalidCredentials(this);
+
+    // TimeoutSeconds, RecoverySeconds, FailuresToEnterRecovery and
+    // FailuresWindowSeconds in cloud-request-engine.md.
+    this.timeoutSeconds = secondsSetting(
+      timeoutSeconds, 'timeoutSeconds', sharedValues.timeoutSecondsDefault);
+    this.recoverySeconds = secondsSetting(
+      recoverySeconds, 'recoverySeconds',
+      sharedValues.recoverySecondsDefault);
+    this.failuresToEnterRecovery = numberSetting(
+      failuresToEnterRecovery, 'failuresToEnterRecovery',
+      sharedValues.failuresToEnterRecoveryDefault);
+    this.failuresWindowSeconds = secondsSetting(
+      failuresWindowSeconds, 'failuresWindowSeconds',
+      sharedValues.failuresWindowSecondsDefault);
 
     // Set once the requested properties have been compared with an answer.
     this.notCoveredReported = false;
@@ -184,16 +837,78 @@ class CloudRequestEngine extends Engine {
     this.baseURL = baseURL;
     this.evidenceKeys = [];
 
-    // The cloud service's keys are fetched when the Pipeline first processes.
-    // Until then every key is kept, so evidence set before then is not lost,
-    // and getEvidenceKeys replaces this with the keys the service lists.
-    this.evidenceKeyFilter = new EvidenceKeyFilter();
+    // Until discovery gives the keys the cloud service accepts, the engine
+    // accepts none, as nothing can change its results
+    // (cloud-request-engine.md lines 296 and 297), and keeps every key, so
+    // evidence set before then is still sent and in the cache key.
+    // getEvidenceKeys replaces both.
+    this.evidenceKeyFilter = /** @type {import('fiftyone.pipeline.core').EvidenceKeyFilter} */ (
+      new BasicListEvidenceKeyFilter([]));
+    this.keptEvidenceKeyFilter = new EvidenceKeyFilter();
 
     // Set once the cloud service's evidence keys have arrived.
     this.evidenceKeysFetched = false;
 
     // Properties of connected FlowElements
     this.flowElementProperties = {};
+
+    transactionStores.set(this, new humanConfidence.Transactions());
+
+    if (discoveryStateGiven(discoveryState)) {
+      // A saved copy is used in place of the discovery requests
+      // (cloud-request-engine.md lines 307 to 314).
+      useDiscoveryState(this, discoveryState instanceof CloudDiscoveryState
+        ? discoveryState
+        : CloudDiscoveryState.fromJson(discoveryState));
+    } else {
+      // Both discovery requests are made now, so that in the normal case
+      // the engine is ready to process once it is built
+      // (cloud-request-engine.md line 241).
+      discover(this, true)
+        .catch((errors) => reportBuildFailure(this, errors));
+    }
+  }
+
+  /**
+   * A copy of what discovery fetched, which a later engine for the same keys
+   * can be given as its discoveryState so that it makes no discovery
+   * request. There is a copy once both discovery requests have answered,
+   * for example once ready() has resolved, or when the engine was given one.
+   *
+   * @returns {CloudDiscoveryState|undefined} the copy, or undefined before
+   * then
+   */
+  getDiscoveryState () {
+    const keys = discoveredKeys.get(this);
+    const properties = discoveredProperties.get(this);
+    return keys === undefined || properties === undefined
+      ? undefined
+      : new CloudDiscoveryState(keys, properties);
+  }
+
+  /**
+   * Starts a page that runs the 51Degrees browser tests. The engine gives
+   * the page a new transaction and keeps it, so a sealed Human Confidence
+   * result the page sends back redeems only for that page, and only once.
+   * Put script in the page as the address of the 51Degrees client script.
+   * The page sends the sealed result back as the humanconfidence parameter
+   * and page as the humanconfidencepage parameter, and the web integration
+   * adds them as the Evidence query.humanconfidence and
+   * query.humanconfidencepage.
+   *
+   * @returns {{page: string, script: string}} the page, and the address of
+   * the client script for it
+   */
+  newHumanConfidencePage () {
+    if (this.resourceKey === '') {
+      throw new Error(errorMessages.humanConfidencePageNeedsResourceKey);
+    }
+    const { page, transaction } = transactionStores.get(this).issue();
+    return {
+      page,
+      script: this.baseURL + encodeURIComponent(this.resourceKey) +
+        '.js?transaction=' + encodeURIComponent(transaction)
+    };
   }
 
   /**
@@ -224,9 +939,14 @@ class CloudRequestEngine extends Engine {
    */
   fetchEvidenceKeysAndProperties (resolveCallback, rejectCallback) {
     const self = this;
-    Promise.all([this.getEvidenceKeys(), this.fetchProperties()]).then(function () {
+    discover(this).then(function () {
       resolveCallback(self);
     }).catch(function (errors) {
+      if (heldBackErrors.has(errors)) {
+        // No request was made, so there is no failure to log.
+        rejectCallback(errors);
+        return;
+      }
       self.errors = errors;
       if (self.pipelines) {
         // Log error on all pipelines engine is attached to
@@ -259,30 +979,125 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * Internal process for cloud engine
-   * Returns raw JSON as a "cloud" property in "cloud"
+   * Builds the request from the Evidence, starts it, and adds Element Data
+   * whose "cloud" property is the raw JSON response. That property is lazy,
+   * its task being the request, so processing does not wait for the
+   * response. Readers wait for it with getAsync('cloud'), and the Pipeline
+   * waits for it before processing finishes.
+   *
+   * When an element that runs after this engine is not one that reads lazy
+   * properties with getAsync (see onlyAsyncReadersFollow), such as a
+   * customer's own element or an engine from an earlier release, the
+   * response is waited for here, so that element can read it with get. So
+   * it is when this engine is a subclass that is not marked (see
+   * isUnmarkedSubclass), which may read it with get once this returns.
    *
    * @param {FlowData} flowData flowData to process
-   * @returns {Promise} data from cloud service
+   * @returns {Promise<void>} resolves once the Element Data is set, and the
+   * response has arrived where an element after this one needs it
    */
   processInternal (flowData) {
-    const engine = this;
-    return engine.getData(flowData);
+    const data = new AspectDataDictionary({
+      flowElement: this,
+      contents: { properties: this.properties }
+    });
+    if (humanConfidence.sealedResult(flowData.evidence) !== undefined) {
+      // A sealed result redeems once, so its answer is for this request
+      // alone (caching.md, "Values created for one request").
+      cacheableData.set(data, false);
+    }
+    data.addLazyProperty('cloud', this.getData(flowData));
+    if (this.cache && carriesPerRequestEvidence(flowData)) {
+      madeForOneRequest.add(data);
+    }
+    flowData.setElementData(data);
+    if (onlyAsyncReadersFollow(this, flowData.pipeline) &&
+      !isUnmarkedSubclass(this)) {
+      return Promise.resolve();
+    }
+    // A failed request is recorded once, by the Pipeline, as this engine's
+    // error, so it is not raised here.
+    return data.getAsync('cloud').then(() => undefined, () => undefined);
   }
 
   /**
-   * Fetches the evidence keys and properties before the first process,
-   * whatever else is in the pipeline, because the cache key is built from
-   * the evidence keys. A fetch that fails is tried again on the next
-   * process, and its error is the process error.
+   * A request carrying per request evidence (see carriesPerRequestEvidence)
+   * is never answered from the cache, so each iteration of a page reaches
+   * the cloud.
+   *
+   * @param {FlowData} flowData the request
+   * @param {string} [key] its cache key
+   * @returns {boolean} whether it was answered from the cache
+   */
+  inCache (flowData, key) {
+    if (carriesPerRequestEvidence(flowData) || !this.hasEvidenceKeys()) {
+      return false;
+    }
+    return super.inCache(flowData, key);
+  }
+
+  /**
+   * Whether the cloud service listed any evidence keys. With none, the
+   * cache key would hold no evidence and every request would share one
+   * entry, so the cache is not used.
+   *
+   * @returns {boolean} true when the list of evidence keys is not empty
+   */
+  hasEvidenceKeys () {
+    const list = this.evidenceKeyFilter && this.evidenceKeyFilter.list;
+    return Array.isArray(list) && list.length > 0;
+  }
+
+  /**
+   * The cache key, made from the evidence the cloud service lists and from
+   * every value whose name starts 51D_, under any prefix (see
+   * isPageValueKey), accepted or not, so two requests that differ only in
+   * such a value never share a response. Keys are in lower case and in
+   * order, and values keep their letters.
+   *
+   * @param {FlowData} flowData the request
+   * @returns {string} the cache key
+   */
+  cacheKey (flowData) {
+    const evidence = flowData.evidence;
+    const unaccepted = typeof evidence.getUnaccepted === 'function'
+      ? evidence.getUnaccepted()
+      : {};
+    const entries = new Map();
+    const listed = this.evidenceKeyFilter.filterEvidence(evidence.getAll());
+    for (const [key, value] of Object.entries(listed)) {
+      entries.set(key.toLowerCase(), value);
+    }
+    for (const source of [evidence.getAll(), unaccepted]) {
+      for (const [key, value] of Object.entries(source)) {
+        const lower = key.toLowerCase();
+        if (isPageValueKey(lower) && !entries.has(lower)) {
+          entries.set(lower, value);
+        }
+      }
+    }
+    const sorted = Array.from(entries.entries());
+    sorted.sort((a, b) => (a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)));
+    return JSON.stringify(sorted);
+  }
+
+  /**
+   * Has the evidence keys and properties before processing, whatever else
+   * is in the pipeline, because the cache key is built from the evidence
+   * keys. A process that starts while a discovery attempt is under way,
+   * such as the one made when the engine was built, shares its answer. A
+   * process that starts after discovery failed tries again, unless the
+   * engine is waiting out its recovery period, and a failure is the process
+   * error.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise} resolved once the FlowData is processed
    */
   process (flowData) {
+    reportUnloggedBuildFailure(this, flowData);
     reportOldEndpointVariable(this, flowData);
     if (this.keysAndPropertiesFetched) {
-      return super.process(flowData);
+      return this.processWithCache(flowData);
     }
     // One fetch at a time, shared by the requests that wait on it.
     if (this.discovery === undefined) {
@@ -290,86 +1105,224 @@ class CloudRequestEngine extends Engine {
         this.discovery = undefined;
       });
     }
-    return this.discovery.then(() => super.process(flowData));
+    return this.discovery.then(() => this.processWithCache(flowData),
+      (errors) => {
+        countDiscoveryFailure(this, errors);
+        noteDiscoveryFailed(this, flowData, errors);
+        throw errors;
+      });
   }
 
   /**
-   * A response with a top level `fodid` member, in any case, holds a 51Did
-   * created for the one request, so it is neither stored in the cache nor
-   * served from it. The answer is worked out once for each element data,
-   * so a cache hit does not parse the response again.
+   * Processes through the cache, except for a request that carries a
+   * sealed Human Confidence result, which is neither served from the cache
+   * nor stored in it, so it always goes to the cloud service.
+   *
+   * @param {FlowData} flowData FlowData to process
+   * @returns {Promise} resolved once the FlowData is processed
+   */
+  processWithCache (flowData) {
+    if (humanConfidence.sealedResult(flowData.evidence) !== undefined) {
+      return Promise.resolve(this.processInternal(flowData));
+    }
+    return super.process(flowData);
+  }
+
+  /**
+   * A response made for one visitor, being one that holds a 51Did, the
+   * browser tests' script or a sealed Human Confidence result (see
+   * holdsPerRequestValue), or one made for a request carrying per request
+   * evidence (see carriesPerRequestEvidence), is neither stored in the cache
+   * nor served from it. The answer is worked out once for each element
+   * data, so a cache hit does not parse the response again.
    *
    * @param {object} data the element data of a response
-   * @returns {boolean} false if the response has a top level fodid member
+   * @returns {boolean} false if the response holds such a value
    */
   isCacheable (data) {
     if (data === null || typeof data !== 'object') {
       return true;
     }
+    if (madeForOneRequest.has(data) || !this.hasEvidenceKeys()) {
+      return false;
+    }
     let cacheable = cacheableData.get(data);
     if (cacheable === undefined) {
-      cacheable = !holdsFodId(data);
+      cacheable = !holdsPerRequestValue(data);
       cacheableData.set(data, cacheable);
     }
     return cacheable;
   }
 
   /**
-   * Typically, cloud will return errors as JSON.
-   * However, transport level errors or other failures can result in
-   * responses that are plain text. This function handles these cases.
+   * The error messages a failed answer's body gives, being each entry of
+   * its errors array, or the no data message when the body is empty. A body
+   * that is not JSON, or has no errors array, gives none, so that
+   * getErrorsFromResponse describes the failure by its status.
    *
    * @param {string} responseBody the response data to process
+   * @param {string} [url] the address the request went to
    * @returns {Array} The error messages
    */
-  getErrorMessages (responseBody) {
-    let errors = [];
+  getErrorMessages (responseBody, url) {
+    if (typeof responseBody !== 'string' || responseBody.length === 0) {
+      return [`No data in response from cloud service at '${url}'`];
+    }
+    let parsed;
     try {
-      errors = JSON.parse(responseBody).errors;
+      parsed = JSON.parse(responseBody);
     } catch (parseError) {
-      errors = ['Error parsing response - ' + responseBody];
+      return [];
     }
-    if (responseBody.length === 0) {
-      errors = ['No data in response from cloud service'];
+    return parsed !== null && typeof parsed === 'object' &&
+      Array.isArray(parsed.errors)
+      ? parsed.errors
+      : [];
+  }
+
+  /**
+   * Text for a log entry or an error message, with the License Key left out
+   * whole, and each key in it where the setting holds several. No part of
+   * the key is kept, as human-confidence.md asks for every message the
+   * engine builds from a request or a response:
+   * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+   *
+   * @param {*} text the text
+   * @param {Array<string|undefined>} [withheld] other values to leave out,
+   * such as a sealed Human Confidence result and its transaction
+   * @returns {string} the text without them
+   */
+  hideSecrets (text, withheld = []) {
+    const keys = this.licenseKey === ''
+      ? []
+      : [this.licenseKey].concat(this.licenseKey.split(/[,|]/)
+          .map((key) => key.trim())
+          .filter((key) => key !== ''));
+    return humanConfidence.hide(String(text), withheld.concat(keys));
+  }
+
+  /**
+   * Logs each entry of the warnings array of a cloud response as a warning,
+   * with the License Key left out, because the cloud's text can name the
+   * key it was sent.
+   *
+   * @param {*} answer the response, parsed from JSON
+   * @param {Array<object>} pipelines the pipelines to log to
+   * @param {Array<string|undefined>} [withheld] for a request that carries a
+   * sealed Human Confidence result, the other values the warnings must not
+   * hold
+   */
+  logWarnings (answer, pipelines, withheld = []) {
+    if (answer === null || typeof answer !== 'object' ||
+      Array.isArray(answer.warnings) === false) {
+      return;
     }
-    return errors;
+    for (const warning of answer.warnings) {
+      const text = this.hideSecrets(warning, withheld);
+      for (const pipeline of pipelines || []) {
+        pipeline.log('warn', text);
+      }
+    }
   }
 
   /**
    * Used to handle errors from http requests
    *
    * @param {import('http').ServerResponse} response Responce to get errors from
+   * @param {string} [url] the address the request went to
    * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
    */
-  getErrorsFromResponse (response) {
+  getErrorsFromResponse (response, url) {
     let content = response;
-    if (response.content) {
+    if (response !== null && typeof response === 'object' &&
+      Object.prototype.hasOwnProperty.call(response, 'content')) {
       content = response.content;
+    }
+    // A request client given in the options can reject with no value.
+    const answer = response !== null && typeof response === 'object'
+      ? response
+      : {};
+
+    // A redirect is never followed, whatever credential the request
+    // carries. Its error names the endpoint and the status code, with the
+    // Resource Key in the route left out as the License Key is. Its headers
+    // leave out the Location, as the request never goes there:
+    // https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-request-engine.md#http-requests
+    if (response !== null && typeof response === 'object' &&
+      [301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const headers = Object.assign({}, response.headers);
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'location') {
+          delete headers[name];
+        }
+      }
+      return [new CloudRequestError(
+        this.hideSecrets(`Cloud service at '${url}' returned status code ` +
+          `'${response.statusCode}', a redirect, which is not followed.`,
+        [this.resourceKey]),
+        headers,
+        response.statusCode)];
     }
 
     // The cloud's errors can name the license key it was sent, so the key
-    // is masked before the text goes into an error.
-    const licenseKey = this.licenseKey;
-    const errors = this.getErrorMessages(content);
+    // is left out before the text goes into an error.
+    const errors = this.getErrorMessages(content, url);
     const cloudErrors = [];
-    errors.forEach(function (errorText) {
+    errors.forEach((errorText) => {
       cloudErrors.push(new CloudRequestError(
-        LicenseKeys.mask(errorText, licenseKey),
-        response.headers,
-        response.statusCode));
+        this.hideSecrets(errorText),
+        answer.headers,
+        answer.statusCode));
     });
 
-    if (cloudErrors.length === 0 &&
-      response.statusCode > 299) {
-      const message = 'Cloud service returned status code ' +
-        response.statusCode + ' with content ' + content + '.';
+    // With no entry to give, a failed answer is described by its status,
+    // and a request that got no answer by the reason it failed. A request
+    // stopped at the time limit says so in its own words.
+    if (cloudErrors.length === 0) {
+      let message;
+      if (answer.statusCode > 299) {
+        message = `Cloud service at '${url}' returned status code ` +
+          `'${answer.statusCode}' with content ${content}`;
+      } else if (timeLimitErrors.has(response)) {
+        message = content;
+      } else {
+        message = 'Error parsing response - ' + content;
+      }
       cloudErrors.push(new CloudRequestError(
-        LicenseKeys.mask(message, licenseKey),
-        response.headers,
-        response.statusCode));
+        this.hideSecrets(message),
+        answer.headers,
+        answer.statusCode));
     }
 
     return cloudErrors;
+  }
+
+  /**
+   * The errors an answer with a success status carries, being one for each
+   * entry of its errors array, with the license key left out, or one saying
+   * the answer is empty. An answer that is not JSON is left to its reader.
+   *
+   * @param {string} body the answer
+   * @param {string} url the address the request went to
+   * @returns {Array<CloudRequestError>} the errors, none for a good answer
+   */
+  answerErrors (body, url) {
+    if (typeof body !== 'string' || body.length === 0) {
+      return [new CloudRequestError(
+        `No data in response from cloud service at '${url}'`)];
+    }
+    let answer;
+    try {
+      answer = JSON.parse(body);
+    } catch (e) {
+      return [];
+    }
+    if (answer === null || typeof answer !== 'object' ||
+      Array.isArray(answer.errors) === false) {
+      return [];
+    }
+    return answer.errors.map((text) => new CloudRequestError(
+      this.hideSecrets(text)));
   }
 
   /**
@@ -387,38 +1340,45 @@ class CloudRequestEngine extends Engine {
       const url = engine.baseURL + 'accessibleproperties';
       let request;
       if (engine.licenseKey === '') {
-        request = engine.requestClient.get(
-          url + '?resource=' + engine.resourceKey,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.get(
+            url + '?resource=' + engine.resourceKey,
+            engine.cloudRequestOrigin,
+            options));
       } else {
         const credentials = {};
         if (engine.resourceKey !== '') {
           credentials.resource = engine.resourceKey;
         }
         credentials.license = engine.licenseKey;
-        request = engine.requestClient.post(
-          url,
-          credentials,
-          engine.cloudRequestOrigin);
+        request = timedRequest(engine, url, (options) =>
+          engine.requestClient.post(
+            url,
+            credentials,
+            engine.cloudRequestOrigin,
+            options));
       }
 
       request
         .then(function (properties) {
-          const propertiesOutput = {};
-
-          properties = JSON.parse(properties);
-
-          const products = properties.Products;
-
-          for (const product in products) {
-            propertiesOutput[product] = engine.propertiesTransform(
-              products[product].Properties);
+          const failures = engine.answerErrors(properties, url);
+          if (failures.length > 0) {
+            reject(emptyAnswerIsTransient(properties, failures));
+            return;
           }
+          properties = JSON.parse(properties);
+          engine.logWarnings(properties, engine.pipelines);
+
+          const propertiesOutput = productProperties(engine, properties);
 
           engine.flowElementProperties = propertiesOutput;
+          if (properties !== null && properties.Products !== null &&
+            typeof properties.Products === 'object') {
+            discoveredProperties.set(engine, JSON.stringify(properties));
+          }
           resolve(propertiesOutput);
         }).catch(function (response) {
-          reject(engine.getErrorsFromResponse(response));
+          reject(requestFailure(engine, response, url));
         });
     });
   }
@@ -465,15 +1425,47 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * Internal function to get data from cloud service
+   * Builds the request from the Flow Data's Evidence and sends it to the
+   * cloud service. The request is built before this returns, and the
+   * promise that follows never reads the Flow Data.
    *
    * @param {FlowData} flowData
    * FlowData used to extract evidence and send to cloud service
    * for processing
-   * @returns {Promise} result of processing
+   * @returns {Promise<string>} the raw JSON response, or the errors of a
+   * failed request
    */
   getData (flowData) {
     const engine = this;
+    // Only the Pipeline is kept, to log to once the response arrives.
+    const logTo = { pipeline: flowData.pipeline };
+
+    // A sealed Human Confidence result is redeemed in this call, with the
+    // transaction kept for its page and the configured License Key.
+    const sealed = humanConfidence.sealedResult(flowData.evidence);
+    let transaction;
+    if (sealed !== undefined) {
+      transaction = transactionStores.get(this)
+        .take(humanConfidence.pageOf(flowData.evidence));
+    }
+    const redeems = sealed !== undefined && transaction !== undefined &&
+      this.licenseKey !== '';
+    // Where the call can't redeem the sealed result, the reason is known
+    // now, and it stands whatever the call gives.
+    let notRedeemed;
+    if (sealed !== undefined && redeems === false) {
+      notRedeemed = this.licenseKey === ''
+        ? humanConfidence.notRedeemedReasons.noLicenseKey
+        : humanConfidence.notRedeemedReasons.noTransaction;
+      humanConfidence.noteNotRedeemed(flowData, notRedeemed);
+    }
+    // On a request that carries a sealed result, no message holds it or the
+    // transaction, as no message ever holds the License Key.
+    const withheld = sealed === undefined ? [] : [sealed, transaction];
+    messageSecrets.set(flowData, withheld);
+    const clean = (errors) => withheld.length === 0
+      ? errors
+      : errors.map((error) => hideIn(engine, error, withheld));
 
     // A resource key names the route. A license key on its own has no
     // resource key to put there, so it uses the route that takes none.
@@ -493,30 +1485,79 @@ class CloudRequestEngine extends Engine {
       if (engine.licenseKey !== '') {
         content.license = engine.licenseKey;
       }
-      if (engine.requestedProperties.length > 0) {
-        content.values = engine.requestedProperties.join(',');
+      const values = engine.requestedProperties.slice();
+      if (redeems) {
+        // The sealed result is sent as it arrived, and only where it can be
+        // redeemed, with the one transaction the engine kept. getContent
+        // leaves out every other value under these names.
+        content.humanconfidence = sealed;
+        content.transaction = transaction;
+        // The added names are not in the configured list, so the report of
+        // the properties the answer left out does not change.
+        for (const added of humanConfidence.requestedProperties) {
+          const wanted = added.toLowerCase();
+          if (values.every((name) => name.toLowerCase() !== wanted)) {
+            values.push(added);
+          }
+        }
+      }
+      if (values.length > 0) {
+        content.values = values.join(',');
       }
 
-      engine.requestClient.post(
+      timedRequest(engine, url, (options) => engine.requestClient.post(
         url,
         content,
-        engine.cloudRequestOrigin)
+        engine.cloudRequestOrigin,
+        options))
         .then(function (body) {
-          const data = new AspectDataDictionary({
-            flowElement: engine,
-            contents: {
-              cloud: body,
-              properties: engine.properties
+          let answer;
+          try {
+            answer = JSON.parse(body);
+          } catch (e) {
+            answer = undefined;
+          }
+          engine.logWarnings(answer, [logTo.pipeline], withheld);
+          const failures = clean(engine.answerErrors(body, url));
+          if (failures.length > 0) {
+            if (redeems && humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
             }
-          });
+            self.errors = failures;
+            reject(failures);
+            return;
+          }
 
-          flowData.setElementData(data);
-          engine.reportPropertiesNotCovered(flowData, body);
+          engine.reportPropertiesNotCovered(logTo, body);
 
-          resolve();
+          if (sealed !== undefined) {
+            // An answer that is not a JSON object, such as text, null or a
+            // list, answers nothing, so the Values are set in an empty one.
+            const answered = answer !== null && typeof answer === 'object' &&
+              Array.isArray(answer) === false
+              ? answer
+              : {};
+            humanConfidence.setValues(answered, notRedeemed);
+            body = JSON.stringify(answered);
+          }
+
+          resolve(body);
         }).catch(function (response) {
-          self.errors = engine.getErrorsFromResponse(response);
-          reject(self.errors);
+          const failures = clean(engine.getErrorsFromResponse(response, url));
+          if (redeems && response !== null && typeof response === 'object' &&
+            typeof response.content === 'string') {
+            let answer;
+            try {
+              answer = JSON.parse(response.content);
+            } catch (e) {
+              answer = undefined;
+            }
+            if (humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
+            }
+          }
+          self.errors = failures;
+          reject(failures);
         });
     });
   }
@@ -568,16 +1609,25 @@ class CloudRequestEngine extends Engine {
     const engine = this;
     const url = this.baseURL + 'evidencekeys';
     return new Promise(function (resolve, reject) {
-      engine.requestClient.get(url, engine.cloudRequestOrigin)
+      timedRequest(engine, url, (options) =>
+        engine.requestClient.get(url, engine.cloudRequestOrigin, options))
         .then(function (body) {
-          engine.evidenceKeyFilter = new BasicListEvidenceKeyFilter(
-            JSON.parse(body)
-          );
+          const failures = engine.answerErrors(body, url);
+          if (failures.length > 0) {
+            reject(emptyAnswerIsTransient(body, failures));
+            return;
+          }
+          const keys = JSON.parse(body);
+          engine.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys);
+          engine.keptEvidenceKeyFilter = undefined;
           engine.evidenceKeysFetched = true;
+          if (Array.isArray(keys)) {
+            discoveredKeys.set(engine, keys.slice());
+          }
 
           resolve();
         }).catch(function (response) {
-          reject(engine.getErrorsFromResponse(response));
+          reject(requestFailure(engine, response, url));
         });
     });
   }
@@ -606,14 +1656,23 @@ class CloudRequestEngine extends Engine {
 
     const evidence = this.sendableEvidence(flowData.evidence);
 
+    // A transaction or challenge from the request is left out only where
+    // the request carries a sealed result, or a value named humanconfidence
+    // under another key.
+    const dropTransactions =
+      humanConfidence.sealedResult(flowData.evidence) !== undefined ||
+      Object.keys(evidence).some((key) =>
+        fieldName(key) === 'humanconfidence' &&
+        key.toLowerCase() !== 'query.humanconfidence');
+
     // Add the other evidence lowest precedence first.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'), dropTransactions);
     // Add cookie evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'), dropTransactions);
     // Add header evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'), dropTransactions);
     // Add query evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'), dropTransactions);
 
     return queryData;
   }
@@ -665,8 +1724,12 @@ class CloudRequestEngine extends Engine {
    * @param {Evidence} allEvidence All evidence in the flow data. This is used to
    * report which evidence keys are conflicting.
    * @param {object} evidence Evidence to add to the query Data.
+   * @param {boolean} [dropTransactions] true where a transaction or
+   * challenge from the request is left out, being where the request holds a
+   * humanconfidence value
    */
-  addQueryData (flowData, queryData, allEvidence, evidence) {
+  addQueryData (flowData, queryData, allEvidence, evidence,
+    dropTransactions = false) {
     // The names already added, by their lower case form, so a name in other
     // letters is found with one read.
     const added = new Map();
@@ -687,7 +1750,9 @@ class CloudRequestEngine extends Engine {
         : evidenceKey;
 
       // Evidence never supplies the request's own fields.
-      if (reservedFields.includes(suffix.toLowerCase())) {
+      if (reservedFields.includes(suffix.toLowerCase()) ||
+        (dropTransactions &&
+          transactionFields.includes(suffix.toLowerCase()))) {
         continue;
       }
 
@@ -711,7 +1776,7 @@ class CloudRequestEngine extends Engine {
           for (const [key, value] of Object.entries(allEvidence)) {
             if (key.toLowerCase() !== evidenceKey.toLowerCase() &&
               key.toLowerCase().includes(lowerSuffix)) {
-              conflicts[key] = value;
+              conflicts[key] = shownValue(key, value);
             }
           }
 
@@ -726,9 +1791,13 @@ class CloudRequestEngine extends Engine {
           const warningMessage = util.format(
             errorMessages.evidenceConflict,
             evidenceKey,
-            evidenceValue,
+            shownValue(evidenceKey, evidenceValue),
             conflictStr);
-          flowData.pipeline.log('warn', warningMessage);
+          // A value under any other name may still be the sealed result,
+          // the transaction or the License Key, so each is left out by its
+          // value as well.
+          flowData.pipeline.log('warn', this.hideSecrets(warningMessage,
+            messageSecrets.get(flowData) || []));
         }
         // Replace the existing field, name and value, so the name sent is
         // the winning key's.
@@ -785,6 +1854,47 @@ class CloudRequestEngine extends Engine {
   hasKeyPrefix (itemKey, prefix) {
     return itemKey.toLowerCase().startsWith(prefix.toLowerCase() + '.');
   }
+}
+
+/**
+ * The value of an evidence key as a log entry shows it. A sealed Human
+ * Confidence result, a transaction and a License Key are never shown.
+ *
+ * @param {string} key the evidence key
+ * @param {*} value its value
+ * @returns {*} the value, or a placeholder for one that is never shown
+ */
+function shownValue (key, value) {
+  return secretFields.includes(fieldName(key)) ? humanConfidence.hidden : value;
+}
+
+/**
+ * The name an evidence key sends, being the text after its first dot, or
+ * the whole key where there is no dot, in lower case.
+ *
+ * @param {string} key the evidence key
+ * @returns {string} the name
+ */
+function fieldName (key) {
+  const separatorIndex = key.indexOf('.');
+  return (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
+    .toLowerCase();
+}
+
+/**
+ * An error with the given values and the License Key left out of its
+ * message.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {CloudRequestError} error the error
+ * @param {Array<string|undefined>} withheld the values to leave out
+ * @returns {CloudRequestError} an error with the same status and headers
+ */
+function hideIn (engine, error, withheld) {
+  return new CloudRequestError(
+    engine.hideSecrets(error.message, withheld),
+    error.responseHeaders,
+    error.httpStatusCode);
 }
 
 /**
@@ -914,5 +2024,11 @@ function compareOtherKeys (a, b) {
   const lowerB = b.toLowerCase();
   return lowerA < lowerB ? -1 : (lowerA > lowerB ? 1 : 0);
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(CloudRequestEngine.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = CloudRequestEngine;

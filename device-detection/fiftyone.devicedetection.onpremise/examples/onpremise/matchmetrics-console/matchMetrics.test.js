@@ -21,13 +21,6 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const {
   liteDataFileName, enterpriseDataFileName,
@@ -35,17 +28,28 @@ const {
 } = require('../../../tests/testHelper');
 
 const example = require(path.join(__dirname, '/matchMetrics.js'));
-const exampleConstants = require51('fiftyone.devicedetection.shared').exampleConstants;
+const exampleConstants = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).exampleConstants;
 
 describe('Examples', () => {
   test('onpremise match metrics Lite data file', async () => {
     const filePath = getDataFilePath(liteDataFileName);
     if (filePath === undefined) {
-      throw (`No Lite data file '${liteDataFileName}' found at 
+      throw new Error(`No Lite data file '${liteDataFileName}' found at 
         '${dataFileDirectories}'!`);
     }
-    await example.run(filePath, process.stdout, exampleConstants.defaultEvidenceValues.slice(2, 3));
-    expect(true);
+    const output = {
+      text: '',
+      write (chunk) {
+        this.text += chunk;
+        return true;
+      }
+    };
+    await example.run(filePath, output, exampleConstants.defaultEvidenceValues.slice(2, 3));
+    // A person reads this in a terminal, so the link has to be one they can
+    // follow.
+    expect(output.text).toContain(
+      'https://51degrees.com/documentation/4.5/_device_detection__hash.html?');
+    expect(output.text).not.toMatch(/^\/documentation\//m);
   });
 });
 
@@ -53,7 +57,7 @@ describe('Examples', () => {
   test('onpremise match metrics Enterprise data file', async () => {
     const filePath = getDataFilePath(enterpriseDataFileName);
     if (filePath === undefined) {
-      throw (`No Lite data file '${enterpriseDataFileName}' found at 
+      throw new Error(`No Lite data file '${enterpriseDataFileName}' found at 
         '${dataFileDirectories}'!`);
     }
     await example.run(filePath, process.stdout, exampleConstants.defaultEvidenceValues.slice(2, 3));

@@ -21,6 +21,28 @@
  * ********************************************************************* */
 
 module.exports = {
+  // Thrown by newHumanConfidencePage when the engine has no resource key.
+  humanConfidencePageNeedsResourceKey: 'CloudRequestEngine needs a ' +
+    'resourceKey to start a Human Confidence page, because the page loads ' +
+    'the 51Degrees client script with it. The license key stays on the ' +
+    'server and is never put in a page.',
+  // Thrown when a Pipeline holds the derived cloud engine and another
+  // element that gives Element Data under the same key.
+  derivedKeyTaken: 'DerivedCloudEngine gives its Element Data under ' +
+    "'derived', and the Pipeline already holds %s under that key. One " +
+    "Pipeline can hold one element for 'derived'. In a Pipeline that uses " +
+    'the cloud, the cloud service gives HumanConfidence, so leave the ' +
+    'DerivedPropertyElement out.',
+  // Why HumanConfidence or HumanConfidenceSource has no value, on a request
+  // that carries no sealed result, where the Pipeline has no Cloud Request
+  // Engine. It is given the Property's name and the data key first, as the
+  // missing property messages are.
+  missingPropertyNoCloudRequestEngine: "Property '%s' not found in data " +
+    "for element '%s'. This is because the Pipeline has no Cloud Request " +
+    'Engine, so the property has a value only on a request that carries a ' +
+    'sealed Human Confidence result in the evidence query.humanconfidence. ' +
+    'Add a CloudRequestEngine before the DerivedCloudEngine to get the ' +
+    'value from the cloud service.',
   // warning message to be shown for conflicted evidences
   evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
   // Refused when the engine is built, each saying why the cloud service
@@ -28,13 +50,18 @@ module.exports = {
   noCredential: 'CloudRequestEngine needs a resourceKey or a licenseKey ' +
     'to authenticate with, as the cloud service answers 401 to a request ' +
     'that carries neither. Create a resource key for free at ' +
-    'https://configure.51degrees.com?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-errormessages.js&utm_term=no-credential',
+    'https://51degrees.com/configure?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-errormessages.js&utm_term=no-credential',
   licenseKeyNeedsProperties: 'CloudRequestEngine has a licenseKey and no ' +
     'resourceKey or requestedProperties. A license key names no ' +
     'properties of its own, so the cloud service answers 400 to every ' +
     'request made with one that does not list the properties it wants. ' +
     'Set requestedProperties to the fully qualified names wanted, for ' +
     "example ['device.ismobile', 'device.iscrawler'].",
+  // Logged as a warning when discovery got no answer, a 5xx or a 429 when
+  // the engine was built, followed by the errors.
+  discoveryTriedAgain: 'The cloud service did not answer the Cloud ' +
+    "Request Engine's discovery requests when the engine was built, so " +
+    'they are tried again when it first processes. %s',
   // Logged once for an engine whose endpoint was read from the deprecated
   // variable name.
   oldEndpointVariable: 'The FOD_CLOUD_API_URL environment variable is ' +
@@ -62,6 +89,12 @@ module.exports = {
   // logged when the element is null and the cloud gave no reason, followed
   // by productHintResourceKey or productHintLicenseKey
   elementNullNoReason: 'The cloud service gave no reason. %s',
+  // Logged once when a cloud engine is given a cache, which it ignores.
+  // The argument is the engine's class name.
+  cloudEngineCache: '%s ignores the cache it was given, because a cloud ' +
+    'engine takes its results from the Cloud Request Engine and has no ' +
+    'cache of its own. Give the cache to the CloudRequestEngine instead, ' +
+    'or give cacheSize to a cloud Pipeline builder.',
   // how to check a product, where a resource key is in use
   productHintResourceKey: "To see whether the resource key includes the '%s' " +
     'product, open ' +

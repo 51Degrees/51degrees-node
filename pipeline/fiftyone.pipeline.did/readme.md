@@ -342,24 +342,27 @@ appear in `FodId.ParseStatus` unchanged. The library also offers an offline
 in Node and the browser (Web Crypto), so `FodId.verify()` and
 `FodId.checkSignature()` run without contacting a network endpoint.
 
-The library is not on the npm registry, so `package.json` names it as a
-GitHub reference, which npm resolves by cloning the repository. The reference
-is `github:SWAN-community/owid-js#6c5ff4e7`, the commit on `main` of
-[SWAN-community/owid-js](https://github.com/SWAN-community/owid-js) where a
+The library is not on the npm registry. This repository takes it as the git
+submodule `owid-js` of this package, as every other 51Degrees language takes
+it, from `main` of
+[SWAN-community/owid-js](https://github.com/SWAN-community/owid-js), where a
 signature covers its own OWID and no other, and a creator's key is fetched
-from the `public-key` endpoint without following a redirect. Cloning is
-needed only when working in this repository, because the published
-`fiftyone.pipeline.did` package carries the OWID source inside its own
-tarball under `node_modules/owid`, named in `bundleDependencies`. Anyone
-installing the package from npm needs neither git nor reachable GitHub, and
-gets the same OWID code every time, whatever the referenced branch happens
-to hold on the day. owid-js is Apache-2.0 and its `LICENSE` file travels in
-the bundle alongside the source.
+from the `public-key` endpoint without following a redirect. The nightly
+submodule update moves it to the newest commit on `main`, as it moves every
+submodule, through a pull request into `rc`. The published
+`fiftyone.pipeline.did` package carries the library's `v1.js` and its
+Apache-2.0 `LICENSE` in its own tarball under `owid-js`, so installing the
+package from npm needs neither git nor reachable GitHub, and gives the same
+OWID code every time.
 
 ## Install / build
 
+Clone the repository with its submodules, or fetch them in a clone made
+without, so that `owid-js` is there.
+
 ```bash
-npm install   # needs git on the PATH to fetch owid-js
+git submodule update --init pipeline/fiftyone.pipeline.did/owid-js
+npm install
 npm test
 ```
 
@@ -450,7 +453,7 @@ const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 const client = new DidClient({
   resourceKey: process.env._51DEGREES_RESOURCE_KEY,
-  licenceKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
+  licenseKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
   // endpoint: defaults to _51DEGREES_CLOUD_ENDPOINT, then the public cloud
 });
 ```
@@ -458,15 +461,9 @@ const client = new DidClient({
 | Option | Meaning |
 | --- | --- |
 | `resourceKey` | Required for the public cloud. The page's resource key, public by nature. It travels in the route of the key and verify requests and in the form body of the redeem request. A private cloud serves those routes with no resource key, so a client for one is built without it |
-| `licenceKey` | Optional. A licence key of the same account, server side only. Needed to redeem where the account holds licence keys. Sent only in the body of the redeem request, never in a URL |
-| `endpoint` | Optional. The API base including the `/api/v4/` segment. Defaults to the `_51DEGREES_CLOUD_ENDPOINT` environment variable where the runtime has environment variables, the same variable the cloud request engine honours, then to `FOD_CLOUD_API_URL`, the deprecated name of that variable, then to `https://cloud.51degrees.com/api/v4/`. A value without a trailing slash gains one |
+| `licenseKey` | Optional. A License Key of the same account, server side only. Needed to redeem where the account holds License Keys. Sent only in the body of the redeem request, never in a URL. The older name `licenceKey` still works but is deprecated |
+| `endpoint` | Optional. The API base including the `/api/v4/` segment. Defaults to the `_51DEGREES_CLOUD_ENDPOINT` environment variable where the runtime has environment variables, the same variable the cloud request engine honours, then to `https://cloud.51degrees.com/api/v4/`. A value without a trailing slash gains one |
 | `fetch` | Optional. The HTTP transport, defaulting to the global `fetch`, on Node and in a browser alike. Tests inject one |
-
-`FOD_CLOUD_API_URL` is read only when `_51DEGREES_CLOUD_ENDPOINT` is unset or
-empty. The first client that takes its endpoint from the old name raises one
-Node `DeprecationWarning` for the process, which Node writes to standard error
-and passes to any `process.on('warning')` listener. Set
-`_51DEGREES_CLOUD_ENDPOINT` instead.
 
 On Node every request carries a `User-Agent` naming this package and its
 version. A browser sends its own, as
@@ -600,16 +597,49 @@ with the cloud's message.
 
 ```js
 const valid = await client.verify(fodId);   // boolean
+
+// The same check, with the Human Confidence Value the 51Did carries.
+const checked = await client.verifyDetailed(fodId);
+checked.valid                      // boolean
+checked.humanConfidence            // HumanConfidence: 'High', 'Medium', 'Low'
+                                   //   or 'Absent', for a valid signature
+                                   //   with a licence key valid for Human
+                                   //   Confidence
+checked.humanConfidenceRaw         // the humanConfidence word as sent
+checked.humanConfidenceNullReason  // why humanConfidence is not present
 ```
+
+`verifyDetailed` sends the licence key where the client has one, in the body
+of a POST, never in a URL. The cloud gives the Value only to a call that
+presents a licence key valid for Human Confidence, whoever holds it, and gives
+`humanConfidenceNullReason` to any other call. 'Absent' means the 51Did
+carries no Value, which is true of every 51Did made before the Value was
+added. A `humanConfidence` word this package does not know reads as 'Absent'
+too, and `humanConfidenceRaw` keeps it as sent. An answer without
+`humanConfidence` leaves both out. Where a valid signature or a `success`
+redeem answer holds neither `humanConfidence` nor
+`humanConfidenceNullReason`, as from a remote server that does not return
+the Value, there is no Value and `humanConfidenceNullReason` is a message
+saying the remote server did not return one. Verify and redeem read these fields the same way. Only an HTTP 200 can say the signature is valid. A 400 holding
+`valid` reads as invalid whatever `valid` says, with nothing else read from
+it, and any other status raises `DidClientError` whatever its body holds. `verify` itself is unchanged and never sends the licence key.
 
 **4. Redeem a sealed creator context result.** The verify-context and
 verify-full endpoints are browser calls, because the creator context describes
-the browser's own connection, and they return the verdict only as an encrypted
-`result` the browser cannot read or forge. The party that acts on it redeems it
-on the server, with the licence key, against the 51Did it knows independently.
+the browser's own connection, and they return the verdict only as a sealed
+result the browser cannot read or forge, in `sealedResult` and in `result`,
+its older name. The party that acts on it redeems it on the server, with the
+licence key, against the 51Did it knows independently.
 
 ```js
-const redeemed = await client.redeem(fodId, result, challenge);
+const redeemed = await client.redeem(fodId, sealedResult, transaction);
+redeemed.status       // RedeemStatus: 'success', 'expired', 'replayed',
+                      // 'unreadable' or 'unconfirmed'
+redeemed.humanConfidence // on success, with a licence key valid for
+                      //   Human Confidence: 'High', 'Medium', 'Low'
+                      //   or 'Absent'
+redeemed.humanConfidenceRaw // the humanConfidence word as sent
+redeemed.humanConfidenceNullReason // why humanConfidence is not present
 redeemed.context      // ContextResult: 'verified', 'mismatch', 'nocontext',
                       // 'misconfigured', 'invaliddate', 'notcheckable',
                       // 'expired', 'replayed', 'unreadable', 'unconfirmed'
@@ -628,6 +658,29 @@ redeemed.statusCode   // 200, or 503 for 'unconfirmed', which may be retried
 redeemed.raw          // the body as received
 redeemed.toJSON()     // the cloud's own response shape, for relaying to a page
 ```
+
+The client sends the sealed result as `sealedResult` and the transaction as
+`transaction`, and the same values under `result` and `challenge`, their
+obsolete names, so the call works with a cloud that reads only those. Read
+`status` first. Only `success` carries an unsealed result, being `signature`,
+`context`, `factors` and the Human Confidence Value, and the other four say
+why the sealed result was not redeemed. A cloud that sends no `status` wrote
+the reason to `context`, so `status` is then read from `context`. A
+verdict the check reached (`verified`, `mismatch`, `nocontext`,
+`misconfigured` or `invaliddate`) is `success`, each of the four reasons is
+itself, and any other word, `notcheckable` included, is `unreadable`. A
+status this package does not know is `unreadable`. The cloud still writes the
+reason to `context` too, so `ContextResult.EXPIRED`, `REPLAYED`, `UNREADABLE`
+and `UNCONFIRMED` keep their values, but they are obsolete in favor of
+`RedeemStatus`, and their docs mark them deprecated. `toJSON` leaves out
+`status` and the Human Confidence fields, so the Value reaches a page only
+where the server sends it.
+
+An HTTP 503 is `unconfirmed` whatever its body says, an empty body or one
+that is not JSON included, so `status`, `context` and `contextRaw` are all
+`unconfirmed` and nothing else is read from it. The body is kept in `raw`. A `humanConfidence` word this
+package does not know reads as 'Absent', and `humanConfidenceRaw` keeps it as
+sent. An answer without `humanConfidence` leaves both out.
 
 The factor names are in `Factor`, in the order the cloud lists them. From
 cloud release 4.4.38 the operating system and the browser each have a name
@@ -658,7 +711,50 @@ a 51Did is refused before the request with a `DidArgumentError` naming the
 status, a cloud that refuses the 51Did raises `DidArgumentError` (HTTP 400),
 a host that does not offer the creator context raises `DidNotSupportedError`
 (HTTP 404), and any other status raises `DidClientError` carrying
-`statusCode` and `body`. A transport failure raises the error `fetch` raised.
+`statusCode` and `body`. A 200 whose body is not a JSON object, or holds
+neither `status` nor `context`, raises nothing. Its `status` and `context`
+are `unreadable` and its `signature` is `unknown`. A transport failure raises
+the error `fetch` raised.
+
+## Redeeming Human Confidence on your server
+
+`HumanConfidenceClient` redeems a sealed Human Confidence result outside a
+Pipeline, as `DidClient.redeem` redeems a sealed creator context result. It
+makes one POST to `hc/redeem` under the endpoint, with the sealed result, the
+transaction and the License Key in the form body and nothing in the URL. A
+server that uses a Pipeline doesn't need it, because the Cloud Request Engine
+in that Pipeline redeems the sealed result in its own call.
+
+```js
+const {
+  HumanConfidenceClient, RedeemStatus
+} = require('fiftyone.pipeline.did');
+
+const client = new HumanConfidenceClient({ licenseKey });
+
+// sealedResult is the humanconfidence the page sent, and transaction is the
+// one your server gave the page.
+const result = await client.redeem(sealedResult, transaction);
+if (result.status === RedeemStatus.SUCCESS) {
+  console.log(result.humanConfidence, result.humanConfidenceSource);
+} else {
+  // Not redeemed. humanConfidence is Medium and there's no source.
+  console.log(result.status);
+}
+```
+
+`status` takes the same `RedeemStatus` values as `DidClient.redeem`. A 503
+is `unconfirmed`. A 200 whose body isn't a JSON object, holds no `status`, or
+is a `success` whose `humanConfidence` isn't `High`, `Medium` or `Low` or
+whose `humanConfidenceSource` isn't `Passive` or `Active`, is `unreadable`.
+`humanConfidence` is `Medium` wherever `status` isn't `success`, and
+`humanConfidenceSource` is given only on `success`. The client never repeats
+a request, as a sealed result redeems once, and never follows a redirect. Any
+other status code, a redirect included, or a request that doesn't complete,
+raises a `DidClientError` whose message names the endpoint and holds none of
+the sealed result, the transaction or the License Key. The endpoint is the
+`endpoint` option, else `_51DEGREES_CLOUD_ENDPOINT`, else
+`https://cloud.51degrees.com/api/v4/`.
 
 ## Verifying in a browser
 
@@ -778,7 +874,7 @@ lines, which a developer copies into their own server.
 const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 // Once, at start-up.
-const client = new DidClient({ resourceKey, licenceKey });
+const client = new DidClient({ resourceKey, licenseKey });
 
 // In the /redeem route, with 51did, result and challenge from the page.
 const read = FodId.tryParse(fiftyOneDid);
@@ -821,7 +917,7 @@ cd examples/creator-context-web
 _51DEGREES_RESOURCE_KEY=<resource key> node server.js
 ```
 
-Then open `http://localhost:5100/`. To demonstrate across two devices, serve
+Then open `http://localhost:5151/`. To demonstrate across two devices, serve
 on an address both can reach and open the copied link on the second device.
 
 **The copy-and-paste proof.** Once the 51Did has fully validated, the page
@@ -845,8 +941,8 @@ build and is refreshed by common-ci's `update-example-assets` step.
 | --- | --- |
 | `_51DEGREES_RESOURCE_KEY` | The resource key. Required. Public by nature, it is what the page carries |
 | `_51DEGREES_LICENSE_KEY` | A licence key of the same account. Optional. Server-side only. Only an account that holds licence keys needs one to redeem, because the licence key is what keeps redemption to the acting party's own servers, and an account holding none has nothing to check against |
-| `_51DEGREES_CLOUD_ENDPOINT` | Optional. The cloud API base including the `/api/v4/` segment, defaulting to `https://cloud.51degrees.com/api/v4/`. The same variable the cloud request engine and `DidClient` honour, so setting it once points every 51Degrees example at the same place. A host other than `cloud.51degrees.com` would be used to (a) use an on premise web server, or (b) use a privately hosted version of the 51Degrees cloud for performance reasons. This is the private hosting option of the 51Degrees cloud service. Both run the same service, so the examples work unchanged. `FOD_CLOUD_API_URL`, the deprecated name of this variable, is still read when this one is unset or empty |
-| `PORT` | Web demo only. Defaults to `5100` |
+| `_51DEGREES_CLOUD_ENDPOINT` | Optional. The cloud API base including the `/api/v4/` segment, defaulting to `https://cloud.51degrees.com/api/v4/`. The same variable the cloud request engine and `DidClient` honour, so setting it once points every 51Degrees example at the same place. A host other than `cloud.51degrees.com` would be used to (a) use an on premise web server, or (b) use a privately hosted version of the 51Degrees cloud for performance reasons. This is the private hosting option of the 51Degrees cloud service. Both run the same service, so the examples work unchanged |
+| `_51DEGREES_EXAMPLE_HTTP_PORTS` | Web demo only. The port to listen on. Defaults to `5151` |
 
 ### What a run costs
 
@@ -863,9 +959,9 @@ or past it, or fails its signature check.
 
 `npm test` runs the unit tests, which use an injected transport and touch no
 network. `tests/didClient.integration.test.js` runs against the live cloud
-with the first of `_51DEGREES_RESOURCE_KEY` and
-`_51DEGREES_RESOURCE_KEY_BESPOKE` that is set, and fails when none is. The
-key has to carry
+with the resource key in `_51DEGREES_RESOURCE_KEY_51DID`, and fails when it
+is not set. It redeems with the license in `_51DEGREES_LICENSE_KEY_51DID`
+when that is set. The key has to carry
 the FODid product, and the CloudV5FODiD product for the marketing usages.
 `tests/tierEntitlement.integration.test.js` checks what a Basic tier key is
 given, with the key in `_51DEGREES_RESOURCE_KEY_BASIC`.

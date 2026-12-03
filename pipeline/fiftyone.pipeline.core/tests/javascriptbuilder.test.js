@@ -101,7 +101,7 @@ test('sequence gives a sequence number', () => {
 const flowData2 = pipeline.createFlowData();
 
 flowData2.evidence.add('query.session-id', 'test');
-flowData2.evidence.add('query.sequence', 10);
+flowData2.evidence.add('query.sequence', '10');
 
 test('sequence number for same session id increments', (done) => {
   flowData2.process().then(function () {
@@ -138,7 +138,7 @@ const parameterPipeline = new core.PipelineBuilder({
 const flowData3 = parameterPipeline.createFlowData();
 
 flowData3.evidence.add('query.session-id', 'test-session');
-flowData3.evidence.add('query.sequence', 1);
+flowData3.evidence.add('query.sequence', '1');
 flowData3.evidence.add('query.mark', 'kept');
 
 test('the script parameters leave out the session id and the sequence',
@@ -158,6 +158,31 @@ test('the script parameters leave out the session id and the sequence',
       expect(declaration[0]).not.toContain('session-id');
       expect(declaration[0]).not.toContain('sequence');
       // Present, or this would pass with no parameters at all.
+      expect(declaration[0]).toContain('kept');
+
+      done();
+    });
+  });
+
+// evidence.md line 10: "Keys MUST be case-insensitive". A query key spelled
+// in any case is a script parameter, and the session id and the sequence
+// are left out whatever their case.
+const flowData4 = parameterPipeline.createFlowData();
+
+flowData4.evidence.add('Query.Session-Id', 'test-session');
+flowData4.evidence.add('QUERY.SEQUENCE', 1);
+flowData4.evidence.add('Query.Mark', 'kept');
+
+test('query evidence in any letter case becomes a script parameter',
+  (done) => {
+    flowData4.process().then(function () {
+      const declaration = flowData4.javascriptbuilder.javascript
+        .split(/\r?\n/)
+        .filter(line => /parameters\s*=/i.test(line) && line.includes('{'));
+
+      expect(declaration.length).toBe(1);
+      expect(declaration[0]).not.toMatch(/session-id/i);
+      expect(declaration[0]).not.toMatch(/sequence/i);
       expect(declaration[0]).toContain('kept');
 
       done();
@@ -243,6 +268,82 @@ test('JSON bundler - Verify output where delayed execution = true', (done) => {
     expect(actual).toBe(expected);
     done();
   });
+});
+
+// The JSON Builder page says delayexecution is added for each property that
+// has a value and whose delay execution flag is true.
+test('JSON bundler - delayexecution only for a property with a value',
+  async () => {
+    const engine = new core.FlowElement({
+      dataKey: 'jsontestengine',
+      properties: {
+        one: { delayexecution: true },
+        two: { delayexecution: true },
+        three: { delayexecution: true }
+      },
+      processInternal: function (flowData) {
+        flowData.setElementData(new core.ElementDataDictionary({
+          flowElement: this,
+          contents: {
+            one: new core.AspectPropertyValue(null, 'script'),
+            two: new core.AspectPropertyValue('No script on this request.'),
+            three: null
+          }
+        }));
+      }
+    });
+    const flowData = new core.PipelineBuilder().add(engine).build()
+      .createFlowData();
+
+    await flowData.process();
+
+    const json = flowData.jsonbundler.json.jsontestengine;
+    expect(json.onedelayexecution).toBe(true);
+    expect(json.one).toBe('script');
+    expect(json).not.toHaveProperty('twodelayexecution');
+    expect(json.two).toBeNull();
+    expect(json.twonullreason).toBe('No script on this request.');
+    expect(json).not.toHaveProperty('threedelayexecution');
+  });
+
+// The bundler keeps each element's delayed properties after the first
+// request, so every later request must still mark each element's own.
+test('JSON bundler - each element keeps its own delayed properties on ' +
+  'later requests', async () => {
+  // Each element names its properties after its own key, so reading
+  // another element's list loses them.
+  const element = (dataKey) => new core.FlowElement({
+    dataKey,
+    properties: {
+      [dataKey + 'script']: { delayexecution: true },
+      [dataKey + 'result']: { evidenceproperties: [dataKey + 'script'] }
+    },
+    processInternal: function (flowData) {
+      flowData.setElementData(new core.ElementDataDictionary({
+        flowElement: this,
+        contents: {
+          [dataKey + 'script']: 'run()',
+          [dataKey + 'result']: 'value'
+        }
+      }));
+    }
+  });
+  const pipeline = new core.PipelineBuilder()
+    .add(element('first'))
+    .add(element('second'))
+    .build();
+
+  for (let request = 1; request <= 2; request++) {
+    const flowData = pipeline.createFlowData();
+    await flowData.process();
+    for (const dataKey of ['first', 'second']) {
+      const json = flowData.jsonbundler.json[dataKey];
+      expect([request, dataKey, json[dataKey + 'scriptdelayexecution']])
+        .toEqual([request, dataKey, true]);
+      expect([request, dataKey, json[dataKey + 'resultevidenceproperties']])
+        .toEqual([request, dataKey, [dataKey + '.' + dataKey + 'script']]);
+    }
+  }
 });
 
 test('JSON bundler - Verify output where a property has multiple evidence properties', (done) => {
@@ -424,6 +525,35 @@ test('only query evidence becomes a parameter', async () => {
   });
   expect(renderedParameters(script)).toStrictEqual({ mark: 'kept' });
 });
+
+// human-confidence.md, "What a package never exposes": the sealed result is
+// in neither builder's output, and nor is the page id that comes with it.
+test('neither builder gives the sealed Human Confidence result or its page',
+  async () => {
+    const humanPipeline = new core.PipelineBuilder({
+      javascriptBuilderSettings: { endPoint: '/json' }
+    })
+      .add(testEngine)
+      .build();
+    const humanData = humanPipeline.createFlowData();
+    for (const [key, value] of Object.entries({
+      'header.host': 'localhost',
+      'query.humanconfidence': 'aSealedResultNotReal',
+      'Query.HumanConfidencePage': 'aPageIdNotReal',
+      'query.mark': 'kept'
+    })) {
+      humanData.evidence.add(key, value);
+    }
+    await humanData.process();
+
+    const script = humanData.javascriptbuilder.javascript;
+    expect(renderedParameters(script)).toStrictEqual({ mark: 'kept' });
+    const json = JSON.stringify(humanData.jsonbundler.json);
+    for (const output of [script, json]) {
+      expect(output).not.toContain('aSealedResultNotReal');
+      expect(output).not.toContain('aPageIdNotReal');
+    }
+  });
 
 // Renders one script for each host given, all through the same element, and
 // returns them with the errors the pipeline logged.

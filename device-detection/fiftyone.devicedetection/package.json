@@ -1,11 +1,17 @@
 {
   "name": "fiftyone.devicedetection",
   "version": "1.0.0",
-  "description": "Accurate device detection from HTTP headers, identifying device type, model, operating system, browsers, and bots.",
+  "description": "Device Detection and User-Agent parser for Node.js. Detects the device, browser, operating system, and crawlers from HTTP headers such as the User-Agent and User-Agent Client Hints. Works on-premise with a data file or in the cloud. Built on the 51Degrees Pipeline API. An alternative to UAParser.js, DeviceAtlas, and WURFL.",
   "keywords": [
     "51degrees",
-    "device detection",
+    "device-detection",
     "user-agent",
+    "user-agent-parser",
+    "client-hints",
+    "browser-detection",
+    "mobile-detection",
+    "crawler-detection",
+    "device detection",
     "client hints",
     "browser",
     "os",
@@ -37,7 +43,6 @@
   "dependencies": {
     "fiftyone.devicedetection.cloud": "file:../fiftyone.devicedetection.cloud",
     "fiftyone.devicedetection.onpremise": "file:../fiftyone.devicedetection.onpremise",
-    "fiftyone.devicedetection.shared": "file:../fiftyone.devicedetection.shared",
     "fiftyone.pipeline.cloudrequestengine": "file:../../pipeline/fiftyone.pipeline.cloudrequestengine",
     "fiftyone.pipeline.core": "file:../../pipeline/fiftyone.pipeline.core",
     "fiftyone.pipeline.engines": "file:../../pipeline/fiftyone.pipeline.engines",

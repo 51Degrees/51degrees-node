@@ -175,6 +175,44 @@ test('evidence addFromRequest reads a parsed form body', () => {
   expect(flowData.evidence.get('query.repeated')).toBe('one,two');
 });
 
+// A framework's extended form parser turns names such as a[0][toString]=x
+// into objects that can't be made into text. Such a value is left out, and
+// the rest of the form still reaches the pipeline.
+test('evidence addFromRequest leaves out a form value with no text', () => {
+  const flowData = formPipeline.createFlowData();
+  const request = formRequest(
+    'POST', 'application/x-www-form-urlencoded', undefined);
+  request.body = {
+    'from-form': 'form',
+    a: [{ toString: 'x' }, 'two'],
+    b: { toString: 'x' },
+    c: [{ toString: 'x' }],
+    d: { nested: 'value' }
+  };
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  expect(flowData.evidence.get('query.from-form')).toBe('form');
+  expect(flowData.evidence.get('query.a')).toBe('two');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.b');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.c');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.d');
+});
+
+// Once the visitor has closed the connection, Node no longer gives its
+// addresses. The request's other evidence is still added.
+test('evidence addFromRequest takes a request whose socket has closed', () => {
+  const flowData = formPipeline.createFlowData();
+  const request = formRequest('GET', undefined, undefined, '/?q=1');
+  request.connection = {};
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  const evidence = flowData.evidence.get('server.http-request');
+  expect(evidence['server.client-ip']).toBeUndefined();
+  expect(evidence['server.host-ip']).toBeUndefined();
+  expect(evidence['query.q']).toBe('1');
+});
+
 test('evidence addFromRequest reads a form body given as text', () => {
   const flowData = formPipeline.createFlowData();
   const request = formRequest(
@@ -219,3 +257,93 @@ test.each([
     expect(flowData.evidence.get('query.both')).toBe('query');
     expect(flowData.evidence.get('query.from-form')).toBeUndefined();
   });
+
+// A visitor's browser sends the Cookie and Referer headers, so a value that
+// cannot be read must not stop the request. It is ignored, with a warning,
+// and the rest of the request's evidence is still added.
+const badEvidenceRequest = (headers) => {
+  const request = formRequest('GET', undefined, undefined, '/?q=1');
+  Object.assign(request.headers, { 'user-agent': 'test' }, headers);
+  return request;
+};
+
+test.each([
+  ['a bad percent escape', 'good=1; bad=%E0%A4%A; last=2'],
+  ['a lone percent sign', 'good=1; bad=100%; last=2']
+])('evidence addFromRequest ignores a cookie with %s', (name, cookie) => {
+  const pipeline = new PipelineBuilder().build();
+  const warnings = [];
+  pipeline.on('warn', (message) => warnings.push(message));
+  const flowData = pipeline.createFlowData();
+  expect(() => flowData.evidence.addFromRequest(
+    badEvidenceRequest({ cookie }))).not.toThrow();
+  const request = flowData.evidence.get('server.http-request');
+  expect(request['cookie.bad']).toBeUndefined();
+  expect(request['cookie.good']).toBe('1');
+  expect(request['cookie.last']).toBe('2');
+  expect(request['header.user-agent']).toBe('test');
+  expect(request['query.q']).toBe('1');
+  expect(warnings).toEqual([
+    "The cookie 'bad' could not be read, so it was ignored."
+  ]);
+});
+
+test.each([
+  ['words', 'not a url'],
+  ['only a path', '/page']
+])('evidence addFromRequest ignores a Referer of %s for the protocol',
+  (name, referer) => {
+    const pipeline = new PipelineBuilder().build();
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    expect(() => flowData.evidence.addFromRequest(
+      badEvidenceRequest({ referer, cookie: 'good=1' }))).not.toThrow();
+    const request = flowData.evidence.get('server.http-request');
+    expect(request['header.protocol']).toBe('http');
+    expect(request['header.referer']).toBe(referer);
+    expect(request['cookie.good']).toBe('1');
+    expect(request['header.user-agent']).toBe('test');
+    expect(request['server.client-ip']).toBe('127.0.0.1');
+    expect(request['query.q']).toBe('1');
+    expect(warnings).toEqual([
+      'The Referer header is not a URL, so the protocol was not read ' +
+      'from it.'
+    ]);
+  });
+
+test('evidence addFromRequest reads the protocol from a Referer URL', () => {
+  const flowData = formPipeline.createFlowData();
+  flowData.evidence.addFromRequest(
+    badEvidenceRequest({ referer: 'https://example.com/page' }));
+  expect(flowData.evidence.get('server.http-request')['header.protocol'])
+    .toBe('https');
+});
+
+// Only a request target that starts with a scheme is a whole URL. A path
+// whose query string holds a URL is still a path, and a target that is not
+// a URL at all leaves out the query string, with a warning, not the request.
+test('evidence addFromRequest reads a query string that holds a URL', () => {
+  const flowData = formPipeline.createFlowData();
+  expect(() => flowData.evidence.addFromRequest(
+    formRequest('GET', undefined, undefined,
+      '/?r=https://example.com/'))).not.toThrow();
+  expect(flowData.evidence.get('server.http-request')['query.r'])
+    .toBe('https://example.com/');
+});
+
+test('evidence addFromRequest ignores a request URL it cannot read', () => {
+  const pipeline = new PipelineBuilder().build();
+  const warnings = [];
+  pipeline.on('warn', (message) => warnings.push(message));
+  const flowData = pipeline.createFlowData();
+  const request = formRequest('GET', undefined, undefined, 'http://[bad/?q=1');
+  request.headers['user-agent'] = 'test';
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  const evidence = flowData.evidence.get('server.http-request');
+  expect(evidence['query.q']).toBeUndefined();
+  expect(evidence['header.user-agent']).toBe('test');
+  expect(warnings).toEqual([
+    'The request URL could not be read, so its query string was ignored.'
+  ]);
+});

@@ -34,6 +34,17 @@ const Pipeline = require(
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A refresh from a file that was written is tried 10 times 200 ms apart
+// before it fails, so a test of a failed refresh takes about two seconds
+// longer than the five Jest allows by default.
+const FailedRefreshTestMilliseconds = 15000;
+
+// How long a test waits for the file watcher to see a change, and how often
+// it looks.
+const WatcherEventMilliseconds = 10000;
+const WatcherPollMilliseconds = 50;
+const WatcherTestMilliseconds = WatcherEventMilliseconds + 5000;
+
 // A new folder holding a data file at version 1.
 const newDataFile = (prefix) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -196,7 +207,7 @@ test('file watcher keeps watching after a failed refresh', async () => {
     const error = logs.find((log) => log.level === 'error');
     expect(error.message).toBe('Error during check for data update. Error detail: ' +
       'An error occurred when applying a data ' +
-      "update to engine 'testEngine' after 1 tries. Error detail: The data " +
+      "update to engine 'testEngine' after 10 tries. Error detail: The data " +
       'file cannot be used.');
     // The test resumes before the watcher has finished with the first
     // change, and on macOS a change made then is never reported.
@@ -213,6 +224,101 @@ test('file watcher keeps watching after a failed refresh', async () => {
     dataFile.finished = true;
     fs.unlinkSync(file);
   }
+}, FailedRefreshTestMilliseconds);
+
+/**
+ * Every check is reported, and a file watcher event that arrives while the
+ * data file is being updated finds nothing left to do. It does not refresh
+ * the data file, and it is reported as in progress once the update under
+ * way has reported its own result to every listener. A report made while
+ * the data file is still updating leaves it held.
+ */
+test('file watcher reports an event that arrives during an update after ' +
+  'the update', async () => {
+  const { file } = newDataFile('watcher-busy-');
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = Object.assign(standInDataFile(file),
+    { fileSystemWatcher: true });
+  const statuses = recordStatuses(updateService);
+
+  try {
+    updateService.registerDataFile(dataFile);
+
+    // The file is written again at each look, because fs.watch can miss a
+    // change made straight after it starts, on macOS in particular.
+    dataFile.updating = true;
+    for (let waited = 0; !(dataFile.heldWatcherEvents > 0);
+      waited += WatcherPollMilliseconds) {
+      if (waited > WatcherEventMilliseconds) {
+        throw new Error('The file watcher saw no change');
+      }
+      fs.writeFileSync(file, 'version 2');
+      await sleep(WatcherPollMilliseconds);
+    }
+    expect(statuses).toEqual([]);
+    expect(dataFile.data).toBe('version 1');
+
+    // A second check while the update is under way is reported straight
+    // away, and the watcher event stays held.
+    expect(updateService.updateDataFile(dataFile)).toBe(false);
+    expect(statuses).toEqual([AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS]);
+    const held = dataFile.heldWatcherEvents;
+    expect(held).toBeGreaterThan(0);
+
+    dataFile.updating = false;
+    updateService.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(statuses).toEqual([
+      AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS,
+      AutoUpdateStatus.AUTO_UPDATE_SUCCESS
+    ].concat(Array(held).fill(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS)));
+    expect(dataFile.heldWatcherEvents).toBe(0);
+    expect(dataFile.data).toBe('version 1');
+  } finally {
+    dataFile.updating = false;
+    dataFile.finished = true;
+    fs.unlinkSync(file);
+  }
+}, WatcherTestMilliseconds);
+
+/**
+ * A listener that starts another check from an update's result, which ends
+ * within its report, does not put the held watcher events ahead of that
+ * result for the listeners after it. Every listener hears the result before
+ * the held events.
+ */
+test('held watcher events follow the result for every listener when one ' +
+  'starts a check that ends at once', () => {
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = {
+    autoUpdate: false,
+    updating: false,
+    heldWatcherEvents: 1,
+    flowElement: { dataKey: 'testEngine' }
+  };
+  const first = [];
+  const second = [];
+  updateService.on('updateComplete', (status) => {
+    first.push(status);
+    if (status === AutoUpdateStatus.AUTO_UPDATE_SUCCESS) {
+      // No update URL, so the check ends as not needed within this call.
+      updateService.updateDataFile(dataFile);
+    }
+  });
+  updateService.on('updateComplete', (status) => second.push(status));
+
+  updateService.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+
+  expect(first).toEqual([
+    AutoUpdateStatus.AUTO_UPDATE_SUCCESS,
+    AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+    AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS
+  ]);
+  expect(second).toEqual([
+    AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+    AutoUpdateStatus.AUTO_UPDATE_SUCCESS,
+    AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS
+  ]);
+  expect(dataFile.heldWatcherEvents).toBe(0);
 });
 
 /**
@@ -254,7 +360,7 @@ test('file watcher with no error listener writes a failed refresh to the ' +
     fs.unlinkSync(file);
     consoleError.mockRestore();
   }
-});
+}, FailedRefreshTestMilliseconds);
 
 /**
  * With an 'error' listener, a refresh that fails on the file watcher route
@@ -290,7 +396,7 @@ test('file watcher with an error listener reports a failed refresh to it',
       fs.unlinkSync(file);
       consoleError.mockRestore();
     }
-  });
+  }, FailedRefreshTestMilliseconds);
 
 /**
  * A download the server refuses is logged as an error, in the words the
@@ -353,7 +459,7 @@ test('update route with no error listener writes a failed refresh to the ' +
     fs.rmSync(folder, { recursive: true, force: true });
     consoleError.mockRestore();
   }
-});
+}, FailedRefreshTestMilliseconds);
 
 /**
  * A refresh that fails on the update route is reported to an 'error'
@@ -387,7 +493,7 @@ test('update route reports a failed refresh with no success after it',
       fs.rmSync(folder, { recursive: true, force: true });
       consoleError.mockRestore();
     }
-  });
+  }, FailedRefreshTestMilliseconds);
 
 /**
  * A good file on the update route is loaded and reported as a success.
@@ -463,3 +569,120 @@ test('watched and scheduled data files can be collected once dropped',
     // The folder is left in place, as in the watcher tests above.
     expect(collected).toBe(2);
   });
+
+// True where a watcher of the path sees a change to the file. fs.watch
+// follows a symbolic link on every system but Windows, where a watcher of a
+// link sees only the link.
+const sees = (watchedPath, changed) =>
+  (process.platform !== 'win32' ||
+    !fs.lstatSync(watchedPath).isSymbolicLink()) &&
+  fs.realpathSync(watchedPath) === fs.realpathSync(changed);
+
+// Keeps the paths fs.watch is given and the listener for each, while the
+// watchers still work, so that a test can raise an event on every watcher
+// that sees a change to a file, as the change does.
+const spyOnWatch = () => {
+  const watched = [];
+  const watch = fs.watch;
+  const spy = jest.spyOn(fs, 'watch').mockImplementation(
+    (watchedPath, options, listener) => {
+      watched.push({ path: watchedPath, listener });
+      return watch(watchedPath, options, listener);
+    });
+  return {
+    spy,
+    paths: () => watched.map((watcher) => watcher.path),
+    raise: (changed) => watched
+      .filter((watcher) => sees(watcher.path, changed))
+      .forEach((watcher) => watcher.listener('change'))
+  };
+};
+
+// Raises one event on every watcher that sees a change to the file, and
+// resolves with the statuses reported once the refresh it starts has ended.
+const reportsOfOneChange = async (updateService, watch, changed) => {
+  const statuses = recordStatuses(updateService);
+  const refreshed = next(updateService, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+  watch.raise(changed);
+  await refreshed;
+  // Any report still to come from the same change arrives by then.
+  await sleep(500);
+  return statuses;
+};
+
+/**
+ * A data file in a folder that is a symbolic link, as the temporary folder
+ * is on macOS, is not a link itself, so it has one watcher, and one change
+ * is reported once.
+ */
+test('file watcher watches a data file in a linked folder once', async () => {
+  const { folder, file } = newDataFile('watcher-folder-');
+  const linkedFolder = folder + '-link';
+  fs.symlinkSync(folder, linkedFolder, 'dir');
+  const linked = path.join(linkedFolder, path.basename(file));
+  const watch = spyOnWatch();
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = Object.assign(standInDataFile(linked),
+    { fileSystemWatcher: true });
+  // The file changes before it is watched, so that only the events the
+  // test raises report it.
+  fs.writeFileSync(file, 'version 2');
+
+  try {
+    updateService.registerDataFile(dataFile);
+    expect(watch.paths()).toEqual([linked]);
+
+    expect(await reportsOfOneChange(updateService, watch, linked))
+      .toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+    expect(dataFile.data).toBe('version 2');
+  } finally {
+    watch.spy.mockRestore();
+    // The folders are left in place, as in the watcher tests above.
+    dataFile.finished = true;
+  }
+});
+
+/**
+ * A data file whose path is a symbolic link, here to another link, has the
+ * file at the end of the links watched, because on Windows fs.watch watches
+ * the folder of the path and so misses a change to the file. There the
+ * link is watched as well. One change is reported once, and a change to
+ * the file is applied.
+ */
+test('file watcher watches the file a symbolic link points to', async () => {
+  const { folder, file } = newDataFile('watcher-link-');
+  const middle = path.join(folder, 'middle.dat');
+  fs.symlinkSync(file, middle, 'file');
+  const link = path.join(folder, 'link.dat');
+  fs.symlinkSync(middle, link, 'file');
+  const watch = spyOnWatch();
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = Object.assign(standInDataFile(link),
+    { fileSystemWatcher: true });
+  // The file changes before it is watched, so that only the events the
+  // test raises report it.
+  fs.writeFileSync(file, 'version 2');
+
+  try {
+    updateService.registerDataFile(dataFile);
+    const target = fs.realpathSync(file);
+    expect(watch.paths()).toEqual(
+      process.platform === 'win32' ? [target, link] : [target]);
+
+    expect(await reportsOfOneChange(updateService, watch, file))
+      .toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+    expect(dataFile.data).toBe('version 2');
+
+    // On macOS fs.watch can miss a change made straight after it starts.
+    await sleep(500);
+    const refreshed = next(updateService,
+      AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    fs.writeFileSync(file, 'version 3');
+    await refreshed;
+    expect(dataFile.data).toBe('version 3');
+  } finally {
+    watch.spy.mockRestore();
+    // The folder is left in place, as in the watcher tests above.
+    dataFile.finished = true;
+  }
+});

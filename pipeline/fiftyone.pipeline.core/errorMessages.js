@@ -25,5 +25,20 @@ module.exports = {
     'data. Available element data keys are: %s.',
   genericMissingProperties: 'Property "%s" not found',
   noReasonUnknown: ' Please check that the element and property names ' +
-  'are correct.'
+  'are correct.',
+  lazyPending: 'Property "%s" in data for element "%s" is worked out by a ' +
+    'task that has not finished. Use getAsync("%s") to wait for it.',
+  flowDataFinished: 'Cannot add %s: the flow data has finished processing.',
+  flowDataProcessed: 'The flow data has already been processed. A flow ' +
+    'data is processed once.',
+  elementDataFinished: 'Cannot set "%s": the flow element that writes the ' +
+    'data for element "%s" has finished processing.',
+  elementDataDisposed: 'Cannot use "%s": the Flow Data that held the ' +
+    'data for element "%s" has been disposed, and the data has gone back ' +
+    'to its pool. Read the values you need before disposing of the Flow ' +
+    'Data.',
+  usageSharingMoved: 'The usage sharing element was moved to run last in ' +
+    'the Pipeline, outside any parallel group, so that it shares the ' +
+    'Evidence every other Flow Element adds. Add it after every other Flow ' +
+    'Element to avoid this warning.'
 };

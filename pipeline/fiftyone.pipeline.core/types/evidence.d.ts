@@ -14,7 +14,7 @@ declare class Evidence {
     constructor(flowData: FlowData);
     flowData: import("./flowData");
     evidenceStore: {};
-    keys: {};
+    keys: any;
     unacceptedStore: {};
     /**
      * The web request as server.http-request holds it, being every value
@@ -35,6 +35,7 @@ declare class Evidence {
      *
      * @param {string} key evidence key to add
      * @param {*} value value of evidence key
+     * @throws {Error} once the flow data has finished processing
      */
     add(key: string, value: any): void;
     /**
@@ -61,6 +62,9 @@ declare class Evidence {
      * so use addFromRequestAsync to read the body from the request instead.
      * The 51Degrees client script sends its values in a form body, so without
      * one or the other they never reach the pipeline.
+     *
+     * A cookie that cannot be decoded, or a Referer header that is not a URL,
+     * is ignored with a warning, and the rest of the request is still added.
      *
      * The web request is also added as server.http-request, whether or not an
      * element accepts it, as a frozen object holding every value read from

@@ -40,7 +40,7 @@ const {
 } = require51('fiftyone.devicedetection.onpremise');
 
 const LiteDataFile = path.resolve(
-  process.env.directory || __dirname,
+  __dirname,
   '../../../cxx/data/device-detection/51Degrees-LiteV4.1.hash');
 
 const MobileUserAgent =
@@ -96,7 +96,7 @@ async function userAgentsFrom (pipeline) {
 }
 
 describeWithLite('updateMatchedUserAgent', () => {
-  test('an engine left at its defaults returns the matched characters',
+  test('an engine left at its defaults records no matched characters',
     async () => {
       const engine = new DeviceDetectionOnPremise({
         dataFilePath: LiteDataFile,
@@ -105,11 +105,10 @@ describeWithLite('updateMatchedUserAgent', () => {
       });
       const pipeline = new PipelineBuilder().add(engine).build();
       const userAgents = await userAgentsFrom(pipeline);
-      expect(matchedCharacters(userAgents, MobileUserAgent))
-        .toBeGreaterThan(0);
+      expect(matchedCharacters(userAgents, MobileUserAgent)).toBe(0);
     });
 
-  test('a pipeline builder left at its defaults returns the matched ' +
+  test('a pipeline builder left at its defaults records no matched ' +
     'characters', async () => {
     const pipeline = new DeviceDetectionOnPremisePipelineBuilder({
       dataFile: LiteDataFile,
@@ -118,6 +117,20 @@ describeWithLite('updateMatchedUserAgent', () => {
       updateOnStart: false,
       fileSystemWatcher: false,
       shareUsage: false
+    }).build();
+    const userAgents = await userAgentsFrom(pipeline);
+    expect(matchedCharacters(userAgents, MobileUserAgent)).toBe(0);
+  });
+
+  test('true turns the recording on', async () => {
+    const pipeline = new DeviceDetectionOnPremisePipelineBuilder({
+      dataFile: LiteDataFile,
+      licenceKeys: '',
+      autoUpdate: false,
+      updateOnStart: false,
+      fileSystemWatcher: false,
+      shareUsage: false,
+      updateMatchedUserAgent: true
     }).build();
     const userAgents = await userAgentsFrom(pipeline);
     expect(matchedCharacters(userAgents, MobileUserAgent))

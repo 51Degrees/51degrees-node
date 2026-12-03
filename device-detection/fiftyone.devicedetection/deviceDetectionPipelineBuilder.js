@@ -28,7 +28,7 @@ const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 class DeviceDetectionPipelineBuilder extends PipelineBuilder {
   /**
@@ -41,10 +41,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * @param {string} options.licenceKeys license key(s) used by the
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-devicedetectionpipelinebuilder.js&utm_term=constructor.
-   * This parameter MUST be set when using a data file.
-   * If you do not wish to use a key then you can specify
-   * an empty string, but this will cause automatic updates
-   * to be disabled.
+   * A key is needed only when autoUpdate or updateOnStart is on with the
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {Array<string>|string} options.requestedProperties the fully
    * qualified names of the properties to ask the cloud service for, such
    * as device.ismobile. Required with a license key and no resource key.
@@ -64,21 +63,21 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * usage element
    * @param {number} options.cacheSize size of the default cache
    * (includes cache if set). NOTE: This is not supported for on-premise
-   * engine.
+   * engine. The cache serves no request that carries a session id, which
+   * the Sequence element adds to every request while addJavaScriptBuilder
+   * is true, the default.
    * @param {Array} options.restrictedProperties This setting only affects
    * on-premise engines, not cloud.
    * list of properties the engine will be restricted to
    * @param {string} options.performanceProfile used to control the tradeoff
    * between performance and system memory usage (Only applies to on-premise,
    * not cloud) options are: LowMemory, MaxPerformance, Balanced,
-   * BalancedTemp, HighPerformance. Balanced by default, as in the native
-   * code.
+   * BalancedTemp, HighPerformance. LowMemory by default.
    * @param {boolean} options.updateMatchedUserAgent This setting only affects
    * on-premise engines, not cloud.
    * True if the detection should record the matched characters from the
-   * target User-Agent, which the UserAgents property returns. On by default,
-   * as the native code sets it. Set it to false where UserAgents is not
-   * needed, which saves recording the characters.
+   * target User-Agent, which the UserAgents property returns. Off by
+   * default. Set it to true where UserAgents is needed.
    * @param {number} options.maxMatchedUserAgentLength This setting only affects
    * on-premise engines, not cloud.
    * Number of characters to consider in the matched User-Agent. Ignored
@@ -107,6 +106,16 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * cloud engine, not on-premise.
    * Set the value to use for the Origin header when making requests to the
    * cloud service.
+   * @param {number} [options.timeoutSeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * The longest each request to the cloud service may take before it is
+   * stopped and fails. 2 by default, and zero or less means no limit.
+   * @param {number} [options.recoverySeconds] This setting only affects
+   * cloud engine, not on-premise.
+   * How long the cloud request engine waits before it tries discovery
+   * again, once 10 requests within 100 seconds have failed discovery with
+   * no answer or a 5xx. Requests in that time fail at once. 60 by default,
+   * and zero or less means there is no wait.
    *
    */
   constructor (
@@ -122,21 +131,23 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
       requestedProperties = null,
       cacheSize = null,
       restrictedProperties,
-      performanceProfile = 'Balanced',
-      updateMatchedUserAgent,
+      performanceProfile = 'LowMemory',
+      updateMatchedUserAgent = false,
       maxMatchedUserAgentLength,
       drift,
       difference,
       allowUnmatched = false,
       updateOnStart = false,
       cloudEndPoint = null,
-      cloudRequestOrigin = null
+      cloudRequestOrigin = null,
+      timeoutSeconds = null,
+      recoverySeconds = null
     }) {
     super(...arguments);
 
     const deprecatedOptions = ['usePredictiveGraph', 'usePerformanceGraph'];
     for (const option of deprecatedOptions) {
-      if (arguments[0].hasOwnProperty(option)) {
+      if (Object.prototype.hasOwnProperty.call(arguments[0], option)) {
         console.warn(`{${option}} option is deprecated and has no effect on the configuration`);
       }
     }
@@ -144,7 +155,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
     // Check if share usage enabled and add it to the pipeline if so
 
     if (shareUsage) {
-      this.flowElements.push(new ShareUsageElement());
+      // Usage sharing goes after every other Flow Element when the
+      // Pipeline is built.
+      this.usageSharingElement = new ShareUsageElement();
     }
 
     let cache;
@@ -156,7 +169,7 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
     if (dataFile) {
       // Cache is not supported for on-premise engine.
       if (cacheSize) {
-        throw errorMessages.cacheNotSupport;
+        throw new Error(errorMessages.cacheNotSupport);
       }
 
       this.flowElements.push(new DeviceDetectionOnPremise(
@@ -186,7 +199,9 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
           requestedProperties,
           baseURL: cloudEndPoint,
           cloudRequestOrigin,
-          cache
+          cache,
+          timeoutSeconds,
+          recoverySeconds
         }));
 
       // Then add the cloud device detection engine

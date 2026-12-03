@@ -31,6 +31,8 @@ const template = fs.readFileSync(
 
 const FlowElement = require('./flowElement.js');
 const EvidenceKeyFilter = require('./evidenceKeyFilter.js');
+const BasicListEvidenceKeyFilter =
+  require('./basicListEvidenceKeyFilter.js');
 const ElementDataDictionary = require('./elementDataDictionary.js');
 const Constants = require('./constants.js');
 const callbackUrl = require('./callbackUrl.js');
@@ -44,7 +46,15 @@ const uglifyJS = require('uglify-js');
 // different on every page view, so a record holding one could never match.
 // The same two are excluded by the .NET builder, which is the reference for
 // this behaviour.
-const excludedParameters = ['session-id', 'sequence'];
+//
+// The sealed Human Confidence result and the page id sent beside it are
+// left out as well. A package never puts the sealed result into the
+// JavaScript Builder's output, and the page id only names the page the
+// sealed result came from, so the script has no use for it. See
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+const excludedParameters = [
+  'session-id', 'sequence', 'humanconfidence', 'humanconfidencepage'
+];
 
 // The object name is written into the script as the name of a global
 // variable, as a session storage key and inside string literals, with no
@@ -115,7 +125,7 @@ const maxSequence = 2147483647;
  * The session id to write into the script, which is the value given when it
  * is safe to write and an empty string otherwise.
  *
- * @param {*} value the session id evidence
+ * @param {*} value the session id from the Sequence Element
  * @returns {string} the session id, or an empty string
  */
 function safeSessionId (value) {
@@ -131,7 +141,7 @@ function safeSessionId (value) {
  * number could break the script, and a number below 1 is not a sequence the
  * Sequence Element would ever give.
  *
- * @param {*} value the sequence evidence
+ * @param {*} value the sequence from the Sequence Element
  * @returns {number} the sequence, which is always at least 1
  */
 function safeSequence (value) {
@@ -231,6 +241,8 @@ class JavaScriptBuilderElement extends FlowElement {
    * be set per request, using the "query.fod-js-enable-cookies" evidence key.
    * For more details on personal data policy, see https://51degrees.com/terms/client-services-privacy-policy/?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.core-javascriptbuilder.js&utm_term=constructor
    * @param {boolean} options.minify Whether to minify the JavaScript
+   * @throws {Error} when objName is not a valid name, or when protocol is
+   * given and is not http or https
    */
   constructor ({
     objName = defaultObjectName,
@@ -273,6 +285,29 @@ class JavaScriptBuilderElement extends FlowElement {
 
     this.dataKey = 'javascriptbuilder';
     this.evidenceKeyFilter = new JSEvidenceKeyFilter();
+
+    /**
+     * The Evidence the element's specification lists as accepted, which
+     * usage sharing counts as Evidence the Pipeline uses. The filter above
+     * also accepts every query string parameter, because the element writes
+     * each one into its script, and it decides the cache key, the ETag and
+     * the Vary header.
+     *
+     * @type {EvidenceKeyFilter}
+     */
+    this.specifiedEvidenceKeyFilter = new BasicListEvidenceKeyFilter([
+      'header.host',
+      'header.protocol',
+      'query.fod-js-object-name',
+      'query.fod-js-enable-cookies'
+    ]);
+    this.properties = {
+      javascript: {
+        name: 'javascript',
+        type: 'string',
+        description: 'The raw JavaScript produced by this Element.'
+      }
+    };
 
     // Set once a callback URL that is not valid has been logged, because a
     // misconfigured element would otherwise log on every request.
@@ -337,28 +372,29 @@ class JavaScriptBuilderElement extends FlowElement {
         'evidence. This is reported once.');
     }
 
-    if (url !== null && url.valid) {
-      settings._url = url.url;
-
-      // The parameters are the query evidence, each named by everything
-      // after the first dot of its key so that a name such as id.usage is
-      // kept whole, and leaving out the two the script appends itself. The
-      // script joins them into its request body as they stand, so each name
-      // and value is encoded here.
-      const evidence = this.evidenceKeyFilter.filterEvidence(
-        flowData.evidence.getAll()
-      );
-      const scriptParameters = {};
-      for (const key in evidence) {
-        if (key.startsWith('query.')) {
-          const name = key.substring('query.'.length);
-          if (excludedParameters.indexOf(name) === -1) {
-            scriptParameters[urlEncode(name)] = urlEncode(evidence[key]);
-          }
+    // The parameters are the query evidence, each named by everything after
+    // the first dot of its key so that a name such as id.usage is kept whole,
+    // and leaving out the names in excludedParameters. The script joins
+    // them into its request body as they stand, so each name and value is
+    // encoded here. They are written with or without a callback URL, as the
+    // script reads them either way.
+    const evidence = this.evidenceKeyFilter.filterEvidence(
+      flowData.evidence.getAll()
+    );
+    const scriptParameters = {};
+    for (const key in evidence) {
+      // Evidence keys ignore case, so the prefix and the excluded names do.
+      if (key.toLowerCase().startsWith('query.')) {
+        const name = key.substring('query.'.length);
+        if (excludedParameters.indexOf(name.toLowerCase()) === -1) {
+          scriptParameters[urlEncode(name)] = urlEncode(evidence[key]);
         }
       }
-      settings._parameters = JSON.stringify(scriptParameters);
+    }
+    settings._parameters = JSON.stringify(scriptParameters);
 
+    if (url !== null && url.valid) {
+      settings._url = url.url;
       settings._updateEnabled = true;
     } else {
       settings._updateEnabled = false;
@@ -380,10 +416,19 @@ class JavaScriptBuilderElement extends FlowElement {
 
     settings._hasDelayedProperties = settings._jsonObject.includes('delayexecution');
 
-    settings._sessionId =
-      safeSessionId(flowData.evidence.get('query.session-id'));
-    settings._sequence =
-      safeSequence(flowData.evidence.get('query.sequence'));
+    // The session id and the sequence come from the Sequence Element's
+    // data. Where there is no Sequence Element, or its data lacks one of
+    // them, the script gets an empty session id and a sequence of 1, so it
+    // always parses.
+    const fromSequenceElement = (key) => {
+      try {
+        return flowData.get('sequence').get(key);
+      } catch (e) {
+        return undefined;
+      }
+    };
+    settings._sessionId = safeSessionId(fromSequenceElement('session-id'));
+    settings._sequence = safeSequence(fromSequenceElement('sequence'));
 
     // Try and get the requested enable cookies from evidence.
     const enableCookies = flowData.evidence.get(Constants.evidenceEnableCookies);
@@ -406,20 +451,32 @@ class JavaScriptBuilderElement extends FlowElement {
 
     let output = mustache.render(template, settings);
 
+    // uglify-js gives an error only when minifying failed, and the script
+    // is then given as it is.
     if (settings._minify) {
       const minified = uglifyJS.minify(output);
-      if (minified.error === null) {
+      if (minified.error) {
+        this._log('warn', 'The JavaScript could not be minified, so it is ' +
+          'given as it is. ' + minified.error);
+      } else {
         output = minified.code;
       }
     }
 
-    const data = new ElementDataDictionary({
+    const data = this.pooledElementData(() => new ElementDataDictionary({
       flowElement: this,
-      contents: { javascript: output }
-    });
+      contents: {}
+    }));
+    data.contents = { javascript: output };
 
     flowData.setElementData(data);
   }
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(JavaScriptBuilderElement.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = JavaScriptBuilderElement;

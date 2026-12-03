@@ -46,6 +46,12 @@ const PAGE = path.join(
 // reports, once the page has made it safe for a URL.
 const CREATED_URL_SAFE = 'prob-lic_value';
 
+/**
+ * Runs the demo page in the harness and reads the record it prints.
+ *
+ * @param {string} [given] the 51Did to pass to the page, if any
+ * @returns {object} the record of what the page did
+ */
 function runPage (given) {
   const args = [HARNESS, PAGE];
   if (given !== undefined) { args.push(given); }
@@ -56,6 +62,11 @@ function runPage (given) {
   return JSON.parse(lines[lines.length - 1]);
 }
 
+/**
+ * Reads the script block out of the demo page.
+ *
+ * @returns {string} the script in the page's script element
+ */
 function scriptBlock () {
   const page = fs.readFileSync(PAGE, 'utf8');
   // A checkout on Windows has carriage returns in it, so the ends of
@@ -115,6 +126,9 @@ describe('creator context demo page', () => {
     expect(verify[0]).toContain('51D_ScreenPixelsHeight=1080');
     expect(verify[0]).toContain('51D_ProfileIds=1-2-3');
     expect(verify[0]).not.toContain('unrelated=ignored');
+    // The transaction goes under its current name and its obsolete one.
+    expect(verify[0]).toContain('transaction=test-challenge');
+    expect(verify[0]).toContain('challenge=test-challenge');
   });
 
   // The licence key lives on the server, so the sealed result goes there
@@ -124,7 +138,8 @@ describe('creator context demo page', () => {
     const redeem = record.fetches
       .filter((address) => address.startsWith('/redeem?'));
     expect(redeem).toHaveLength(1);
-    expect(redeem[0]).toContain('result=sealed-result');
+    expect(redeem[0]).toContain('sealedResult=sealed-result');
+    expect(redeem[0]).toContain('transaction=test-challenge');
     expect(record.rows['s-signature']).toBe('verified');
     expect(record.rows['s-context']).toBe('verified');
   });

@@ -21,7 +21,6 @@ declare class SwigData extends SwigData_base {
         swigResults: object;
     }, ...args: any[]);
     swigResults: object;
-    missingPropertyService: DataFileMissingPropertyService;
     /**
      * Retrieves elementData via the swigWrapper but also casts it to the
      * correct type via a check of the engine's property list metadata
@@ -40,9 +39,21 @@ declare class SwigData extends SwigData_base {
      * @returns {AspectPropertyValue} value property value
      */
     getInternalIgnoringCase(key: string): typeof import("fiftyone.pipeline.core/types/aspectPropertyValue");
+    /**
+     * The text the data file stores for a property, whatever the property's
+     * type. The typed boolean accessor is true only for the stored text
+     * True, so it reads Unknown, which a property measured by the 51Degrees
+     * JavaScript holds until that has run, as false. This gives the stored
+     * text instead, for a reader that has to tell the two apart.
+     *
+     * @param {string} key the property key, in any letter case
+     * @returns {AspectPropertyValue|undefined} the stored text, or the
+     * reason there is none, or undefined where the engine has no such
+     * single valued property
+     */
+    getStoredValueAsString(key: string): typeof import("fiftyone.pipeline.core/types/aspectPropertyValue") | undefined;
 }
 declare namespace SwigData {
     export { FlowElement };
 }
-import DataFileMissingPropertyService = require("./dataFileMissingPropertyService");
 type FlowElement = import("fiftyone.pipeline.core/types/flowElement");

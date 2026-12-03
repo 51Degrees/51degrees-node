@@ -28,6 +28,7 @@ const util = require('util');
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const errorMessages = require('../errorMessages');
+const RequestClientError = require('../requestClientError');
 const sharedValues = require('../sharedValues');
 
 const resourceKey = 'AAAAAAAAAAAA';
@@ -35,9 +36,25 @@ const licenseKey = 'LICENSEKEY1234567890';
 const requested = ['device.ismobile', 'device.istablet'];
 const base = sharedValues.baseURLDefault;
 
+// The engine takes its endpoint from _51DEGREES_CLOUD_ENDPOINT when that is
+// set. These tests check the requests to the default endpoint, so each test
+// runs with the variable cleared and puts it back afterwards.
+const savedEndpoint = process.env._51DEGREES_CLOUD_ENDPOINT;
+beforeEach(() => {
+  delete process.env._51DEGREES_CLOUD_ENDPOINT;
+});
+afterEach(() => {
+  if (savedEndpoint === undefined) {
+    delete process.env._51DEGREES_CLOUD_ENDPOINT;
+  } else {
+    process.env._51DEGREES_CLOUD_ENDPOINT = savedEndpoint;
+  }
+});
+
 // The cloud service refuses a license key with an error that names it.
 const refusal = 'Invalid license key(s) supplied: \'' + licenseKey + '\'';
-const maskedLicenseKey = '****************7890';
+// The key is left out whole, so not even its last four characters are kept.
+const hiddenLicenseKey = '[hidden]';
 
 // Records every request and answers each endpoint with canned data, the
 // data request with dataAnswer where one is given. A request whose URL
@@ -55,11 +72,12 @@ class RecordingClient {
     const lower = url.toLowerCase();
     for (const [part, statusCode] of Object.entries(this.failures)) {
       if (lower.includes(part)) {
-        return Promise.reject({ // eslint-disable-line
-          statusCode,
-          headers: {},
-          content: JSON.stringify({ errors: [refusal] })
-        });
+        return Promise.reject(new RequestClientError(
+          `The request failed with status ${statusCode}`, {
+            statusCode,
+            headers: {},
+            content: JSON.stringify({ errors: [refusal] })
+          }));
       }
     }
     if (lower.includes('accessibleproperties')) {
@@ -224,7 +242,9 @@ describe('accepted combinations', () => {
 
   test('a list may be one comma separated string', () => {
     const engine = new CloudRequestEngine({
-      licenseKey, requestedProperties: ' device.ismobile , device.istablet,'
+      licenseKey,
+      requestedProperties: ' device.ismobile , device.istablet,',
+      requestClient: new RecordingClient()
     });
 
     expect(engine.requestedProperties).toEqual(requested);
@@ -236,7 +256,8 @@ describe('accepted combinations', () => {
     const engine = new CloudRequestEngine({
       resourceKey: ' ' + resourceKey + '\n',
       licenseKey: '   ',
-      requestedProperties: [' ', '']
+      requestedProperties: [' ', ''],
+      requestClient: new RecordingClient()
     });
 
     expect(engine.resourceKey).toBe(' ' + resourceKey + '\n');
@@ -298,8 +319,8 @@ describe('the license key stays out of URLs and logs', () => {
           expect(logged.length + thrown.length).toBeGreaterThan(0);
           const text = util.inspect([logged, thrown], { depth: 10 });
           expect(text).toContain('Invalid license key(s) supplied: \'' +
-            maskedLicenseKey + '\'');
-          expect(text).not.toContain(licenseKey);
+            hiddenLicenseKey + '\'');
+          expect(text).not.toContain(licenseKey.slice(-4));
         }
       }
     });

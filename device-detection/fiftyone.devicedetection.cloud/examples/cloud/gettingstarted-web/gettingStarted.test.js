@@ -21,25 +21,18 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const request = require('supertest');
 
 const fs = require('fs');
 
 const OptionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 // Test constants
-const tc = require51('fiftyone.devicedetection.shared').testConstants;
+const tc = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).testConstants;
 
-const keyUtils = require51('fiftyone.devicedetection.shared').keyUtils;
+const keyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).keyUtils;
 
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));
@@ -51,13 +44,13 @@ describe('Examples', () => {
     // Update element path with a full path
     OptionsExtension.updateElementPath(options, __dirname);
     const resourceKey = keyUtils.getResourceKey(
-      tc.envVars.superResourceKeyEnvVar);
+      tc.envVars.resourceKeyBespokeEnvVar);
 
     if (!resourceKey) {
       // The message names the variable that was wanted, so whoever reads
       // the run knows what to set.
       throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.superResourceKeyEnvVar));
+        tc.envVars.resourceKeyBespokeEnvVar));
     }
 
     OptionsExtension.setResourceKey(options, resourceKey);
@@ -114,10 +107,10 @@ describe('Examples', () => {
     const options = JSON.parse(fs.readFileSync(path.join(__dirname, '/51d.json')));
     OptionsExtension.updateElementPath(options, __dirname);
     const resourceKey = keyUtils.getResourceKey(
-      tc.envVars.superResourceKeyEnvVar);
+      tc.envVars.resourceKeyBespokeEnvVar);
     if (!resourceKey) {
       throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.superResourceKeyEnvVar));
+        tc.envVars.resourceKeyBespokeEnvVar));
     }
     OptionsExtension.setResourceKey(options, resourceKey);
     example.setPipeline(options);

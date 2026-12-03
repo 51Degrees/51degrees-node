@@ -10,8 +10,10 @@ The 51Degrees Pipeline API is a generic web request intelligence and data proces
 
 This package uses the `engines` class created by the [`fiftyone.pipeline.engines`](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.engines). It makes available:
 
-* A `Cloud Request Engine` which calls the 51Degrees cloud service to fetch properties and metadata about them based on a provided resource key. A resource key with the free properties used by the tests can be created [here](https://configure.51degrees.com/Wkqxf3Bs?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine&utm_term=this-package-fiftyone-pipeline-cloudrequestengine).
+* A `Cloud Request Engine` which calls the 51Degrees cloud service to fetch properties and metadata about them based on a provided resource key. A resource key with the free properties used by the tests can be created [here](https://51degrees.com/configure/Wkqxf3Bs?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine&utm_term=this-package-fiftyone-pipeline-cloudrequestengine).
 * A `Cloud Engine` template which reads data from the Cloud Request Engine.
+* A `Derived Cloud Engine` which reads the `derived` product, including
+  Human Confidence.
 
 It is used by the cloud versions of the following 51Degrees engines:
 
@@ -34,6 +36,147 @@ no `resourceKey` or `requestedProperties`, because the cloud service refuses
 every request made that way. A license key is sent in the body of each
 request and never in a URL.
 
+## Discovery
+
+When it is built, the engine asks the cloud service which Evidence keys it
+accepts and which properties the keys in use give, and it is ready to
+process once both have answered. If the cloud service cannot be reached
+then, the engine logs a warning and asks again when it first processes.
+Until discovery has answered, the engine accepts no Evidence and keeps what
+is added, so nothing is lost.
+
+A host that starts often, or has to start with no network, can save what
+discovery fetched and give it to the next engine, which then makes no
+discovery request.
+
+```js
+const { CloudRequestEngine } = require('fiftyone.pipeline.cloudrequestengine');
+
+const engine = new CloudRequestEngine({ resourceKey });
+await engine.ready();
+const saved = engine.getDiscoveryState().toJson();
+
+// Later, with the same keys.
+const next = new CloudRequestEngine({ resourceKey, discoveryState: saved });
+```
+
+The copy holds the accepted Evidence keys and the accessible properties
+answer, which depend only on the keys, so keep one copy for each set of
+keys. A configuration file can give it as the `discoveryState` parameter of
+the engine, as that JSON. A blank value there is the option unset.
+
+## Human Confidence
+
+Human Confidence says how confident the cloud service is that a person is
+using the browser. Add a `DerivedCloudEngine` after the
+`CloudRequestEngine`, and read two Properties from the `derived` Element
+Data.
+
+| Property | Values |
+|----------|--------|
+| `humanconfidence` | `High`, `Medium` or `Low` |
+| `humanconfidencesource` | `Active` or `Passive` |
+
+Where the keys in use do not carry a Property, it has no value, and its
+`noValueMessage` says why.
+
+In the page, the cloud service always gives HumanConfidence as a sealed
+result that the page can't read, whether the source is `Active` or
+`Passive`. The engine redeems it in its normal call to the cloud service.
+Your code never redeems it and only reads the two Properties.
+
+1. For each page you serve, call `newHumanConfidencePage()` on the
+   `CloudRequestEngine`. It gives a `page` id and a `script` address. The
+   engine makes a new transaction for the page and keeps it on the server.
+   The script address carries the transaction to the cloud service, which
+   binds the page's sealed result to it.
+2. Load the 51Degrees client script in the page from `script`, and put the
+   `page` id in the page.
+3. When the script completes, the page always sends `humanconfidence` to
+   your server as the `humanconfidence` parameter, and the page id as the
+   `humanconfidencepage` parameter. It never reads `humanconfidencesource`
+   to decide. Add them to the Flow Data as the Evidence
+   `query.humanconfidence` and `query.humanconfidencepage`.
+4. Process the Flow Data and read the two Properties.
+
+The page code for step 3 is these lines, with `PAGE` the page id.
+
+```js
+fod.complete(function (data) {
+  var form = new URLSearchParams();
+  form.set('humanconfidence', data.derived.humanconfidence || '');
+  form.set('humanconfidencepage', PAGE);
+  fetch('/humanconfidence', { method: 'POST', body: form });
+});
+```
+
+The engine needs a `licenseKey` to redeem, and a `resourceKey` for the
+page. The License Key comes from the engine's settings only, never from
+Evidence, and the page never sees it. A sealed result redeems once, within
+10 seconds, with the transaction kept for its page. The call that redeems
+uses the transaction up, so it is never used twice. The engine keeps
+transactions in memory, so a server with several instances sends a page's
+requests to the instance that started it.
+
+Where a sealed result is redeemed, both Properties are as the cloud service
+gives them, `humanconfidencesource` being `Passive` or `Active` as the
+sealed result carries it. The engine never sets either source itself.
+
+Where a sealed result is not redeemed, `humanconfidence` is `Medium` and
+`humanconfidencesource` has no value. Its `noValueMessage` says why. That
+happens when the engine has no License Key, when the request names no page
+the engine started, when the page's transaction was used before or has
+expired, when the call fails, when its errors say the credential doesn't
+cover HumanConfidence, and when the response gives no `High`, `Medium` or
+`Low`, or no `Passive` or `Active`. Where the cloud service gives the source
+as null, the message is the cloud service's own reason, which names the
+redemption's status. In the first three cases the engine does not send the
+sealed result. The engine sends
+the sealed result only from `query.humanconfidence`, never from a header,
+a cookie or any other Evidence. A failed call is recorded once
+as the `CloudRequestEngine`'s error, and reading either Property never
+throws for it.
+
+A request that carries a sealed result is never served from or stored in
+the engine's cache. No log entry or error message holds the sealed result,
+the transaction or any part of the License Key. The JavaScript Builder
+leaves `query.humanconfidence` and `query.humanconfidencepage` out of its
+script.
+
+The `DerivedCloudEngine` gives its Element Data under `derived`, as the
+`DerivedPropertyElement` does, so a Pipeline holds one or the other. In a
+Pipeline that uses the cloud, the cloud service gives HumanConfidence. The
+`DerivedPropertyElement` can't redeem a sealed result, so on a request that
+carries one it gives `Medium` and no source.
+
+A `DerivedCloudEngine` can also go in a Pipeline with no
+`CloudRequestEngine`, such as an on-premise one. Nothing is redeemed there.
+A request that carries a sealed result gives `Medium` and no source, with
+no error and no request, and a `noValueMessage` saying nothing in the
+Pipeline redeems the sealed result. Any other request gives both
+Properties with no value, and the `noValueMessage` says the Pipeline has no
+Cloud Request Engine. To get the redeemed value, add the
+`CloudRequestEngine` before it.
+
+Naming HumanConfidence delays the client script's complete handlers by the
+time the browser tests take and one more request. A page can read the
+first response's Properties sooner through its change handlers.
+
+Where a page sets a Content Security Policy, the browser tests need these.
+
+| Directive | Must allow |
+|-----------|------------|
+| `script-src` | The cloud service's host, and `'unsafe-eval'` |
+| `connect-src` | The cloud service's host |
+| `worker-src` | `blob:` |
+
+A page whose policy blocks any of these runs no browser tests, and its
+source stays `Passive`. The
+[Human Confidence web example](examples/human-confidence-web/server.js)
+shows the whole flow. Its server reads a passive level through the same
+Pipeline, and only with a License Key, as a call with the Resource Key
+alone gets a sealed result.
+
 ## Installation
 
 ```
@@ -55,7 +198,16 @@ npm test
 ```
 
 The integration tests read the resource key from the
-`_51DEGREES_RESOURCE_KEY` environment variable.
+`_51DEGREES_RESOURCE_KEY_BESPOKE` environment variable.
+
+The Human Confidence web example's live tests, whose files end
+`.staging.integration.test.js`, call the staging cloud service instead,
+because the production cloud does not serve HumanConfidenceSource yet. They
+read the API base from `CLOUD_STAGING_ENDPOINT`, the Bespoke key from
+`RESOURCE_KEY_BESPOKE_STAGING` and the Basic key from
+`_51DEGREES_RESOURCE_KEY_BASIC`. The first two are CI-only names, set by the
+Cloud Human Confidence workflow, so `npm run integration-test` at the
+repository root leaves these tests out.
 
 ## Pointing the engine at another host
 
@@ -67,11 +219,6 @@ package, in this repository and in the device detection and geolocation
 packages, inherits that choice, so setting the variable once points all of
 them at the same place.
 
-`FOD_CLOUD_API_URL` is the deprecated name of the same variable. It is read
-only when `_51DEGREES_CLOUD_ENDPOINT` is unset or empty, and the engine then
-logs one `warn` message to its Pipeline, on the first process, saying the old
-name is deprecated. Set `_51DEGREES_CLOUD_ENDPOINT` instead.
-
 A host other than `cloud.51degrees.com` would be used to (a) use an on
 premise web server, or (b) use a privately hosted version of the 51Degrees
 cloud for performance reasons. This is the private hosting option of the
@@ -81,6 +228,10 @@ unchanged.
 ```bash
 _51DEGREES_CLOUD_ENDPOINT=https://cloud.example.com/api/v4/ _51DEGREES_RESOURCE_KEY=<resource key> node yourExample.js
 ```
+
+No call to the cloud service follows a redirect, whatever key it carries.
+A redirect is a failure whose error names the endpoint and the status code,
+so point the engine at the address that answers, not one that redirects.
 
 ## Find out more
 
