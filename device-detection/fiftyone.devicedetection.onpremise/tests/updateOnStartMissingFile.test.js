@@ -145,6 +145,8 @@ describe('update on start-up with no data file', () => {
     'arrives', async () => {
     server = await serve(500);
     const pipeline = builderFor(server, folder, true).build();
+    const logged = [];
+    pipeline.on('error', (message) => logged.push(String(message)));
     const engine = pipeline.getElement('device');
     expect(engine.evidenceKeyFilter.filterEvidenceKey('header.user-agent'))
       .toBeFalsy();
@@ -154,6 +156,12 @@ describe('update on start-up with no data file', () => {
     flowData.evidence.add('header.user-agent', MobileUserAgent);
     expect(flowData.evidence.getAll()['header.user-agent'])
       .toBe(MobileUserAgent);
+
+    // The download started at build ends before the server stops, so it
+    // fails on the server's answer and not on a closed connection.
+    await expect(flowData.process()).rejects.toBeDefined();
+    expect(logged.some((message) => message.includes(
+      'HTTP status code \'500\''))).toBe(true);
   });
 
   test('accepts the data file\'s keys and keeps no others once it ' +
