@@ -472,6 +472,28 @@ describe('Human Confidence example /humanconfidence route', () => {
     expect(cloud.calls[0].content.license).toBeUndefined();
   });
 
+  // With no sealed result to send and the Resource Key alone, the cloud
+  // seals HumanConfidence. That is not a level, so the page is told why
+  // there is none.
+  test('a sealed result the cloud gives on a call with nothing to redeem ' +
+    'is never shown as a level', async () => {
+    const cloud = cloudAnswering({
+      json: () => ({
+        derived: {
+          humanconfidence: 'ALF85FXasItF6HlojiKyGM-aaZ-XumVUdoLJl0tEkJQUeY',
+          humanconfidencesource: 'Passive'
+        }
+      })
+    });
+    const routes = routesWith(cloud, '');
+    const response = fakeResponse();
+    await routes.humanConfidence(visitor(), '', '', response);
+    expect(JSON.parse(response.body)).toEqual(answerOf('Passive', null, {
+      humanConfidence: 'No value: the cloud gave a sealed result, which ' +
+        'only a redemption can read.'
+    }));
+  });
+
   test('a cloud that fails gives Medium with no source', async () => {
     const cloud = cloudAnswering({
       json: () => {

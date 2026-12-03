@@ -109,6 +109,15 @@ const FIND_OUT_MORE = [
 // credential, and no page may receive any part of the License Key.
 const READ_FAILED = 'The Properties could not be read. See the log on the server.';
 
+// The HumanConfidence levels. Any other text is a sealed result, which only
+// a redemption can read, so it is never shown as a level.
+const LEVELS = ['High', 'Medium', 'Low'];
+
+// Why HumanConfidence has no value where the cloud gave a sealed result that
+// nothing redeemed.
+const SEALED_NOT_A_LEVEL = 'No value: the cloud gave a sealed result, ' +
+  'which only a redemption can read.';
+
 // Why the passive step has no value where there is no License Key. A call
 // with the Resource Key alone gets a sealed result, so the server makes no
 // call for this step.
@@ -269,8 +278,13 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     if (derived === undefined) {
       return failed(failure, license);
     }
+    const level = propertyOf(derived, 'humanconfidence', license);
+    if (level.value !== null && !LEVELS.includes(level.value)) {
+      level.value = null;
+      level.reason = SEALED_NOT_A_LEVEL;
+    }
     return answerOf(propertyOf(derived, 'humanconfidencesource', license),
-      propertyOf(derived, 'humanconfidence', license));
+      level);
   };
 
   return {
