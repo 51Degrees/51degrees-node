@@ -21,19 +21,12 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const HardwareProfileCloudEngine =
   require(path.join(__dirname, '/../hardwareProfileCloudEngine.js'));
 
 const DataExtension =
-  require51('fiftyone.devicedetection.shared').dataExtension;
+  require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).dataExtension;
 
 // A response of the shape the cloud service returns for a TAC lookup when
 // the resource key has the hardware aspect but is not entitled to the

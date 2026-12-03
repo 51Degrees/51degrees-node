@@ -63,7 +63,7 @@ const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
 const constants = require(path.join(__dirname, '/../../../constants.js'));
 
-const DataExtension = require51('fiftyone.devicedetection.shared').dataExtension;
+const DataExtension = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [

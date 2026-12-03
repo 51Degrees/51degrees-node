@@ -83,8 +83,8 @@ declare class FlowElement {
      * Element data for this flow element from its pool, with no values and
      * open for writing, or a new instance from create when the pool has none.
      * The instance goes back to the pool when the flow data that holds it is
-     * disposed, unless a cache holds it. Keeping a reference to it after that
-     * is not supported.
+     * disposed, unless a cache holds it. A reference kept after that throws
+     * when read.
      *
      * @param {function(): ElementData} create makes a new instance
      * @returns {ElementData} the instance

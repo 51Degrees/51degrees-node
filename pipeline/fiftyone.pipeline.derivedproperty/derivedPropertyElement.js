@@ -238,7 +238,7 @@ class DerivedPropertyElement extends FlowElement {
 
     let raw;
     try {
-      raw = elementData.get(name);
+      raw = readRaw(elementData, name, property.type);
     } catch (error) {
       // An element that does not have the property says why where it can,
       // and that reason is carried. Plain element data only says the
@@ -668,6 +668,32 @@ function carriesSealedResult (evidence) {
 }
 
 /**
+ * The value an element holds for a property. Where the script reads the
+ * property as a boolean and the element can give the text it stored,
+ * that text is read. A typed boolean accessor has to answer true or
+ * false, so a stored Unknown, meaning the 51Degrees JavaScript has not
+ * run, would otherwise read as false, and the script could never see
+ * that there is no value. Every other type is read through the typed
+ * accessor, which gives 0 for a stored N/A number as the scripts expect.
+ *
+ * @param {object} elementData the element data.
+ * @param {string} name the property name.
+ * @param {string} type the type the script reads the property as.
+ * @returns {*} the value.
+ */
+function readRaw (elementData, name, type) {
+  // Asked with `in`, because asking element data for a member it does
+  // not have looks the name up as a property, which throws.
+  if (type === 'bool' && 'getStoredValueAsString' in elementData) {
+    const stored = elementData.getStoredValueAsString(name);
+    if (stored !== undefined) {
+      return stored;
+    }
+  }
+  return elementData.get(name);
+}
+
+/**
  * Whether a value is an AspectPropertyValue, from this copy of the
  * pipeline core or another.
  *
@@ -726,5 +752,11 @@ function messageOf (error) {
   if (error && typeof error.message === 'string') return error.message;
   return '';
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(DerivedPropertyElement.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = DerivedPropertyElement;

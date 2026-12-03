@@ -23,12 +23,12 @@
 // The Data update page of the pipeline specification says that a check for
 // an update MUST be reported to onUpdateCallbacks once it ends, including
 // the checks made by the file watcher, and that In progress is the status
-// of a file watcher event that found nothing left to do. A download writes
-// the new data to the path the watcher watches, so events arrive while the
-// service's own check is still being applied, and each is reported as in
-// progress before that check reports its own result. These tests show that
-// happening, and show what a caller that takes the first report as its
-// result is handed.
+// of a file watcher event that found nothing left to do. The watcher is
+// paused while the service writes and applies a download of its own, so
+// the events of that write are not reported. Any other event that arrives
+// while the check is under way is held and reported as in progress once the
+// check has reported its own result, so a caller that takes the first
+// report as its result is handed the result of the check it asked for.
 
 const fs = require('fs');
 const http = require('http');
@@ -161,43 +161,61 @@ describe('a watcher event while the service is downloading', () => {
 
   // The watcher event is raised by this test straight after the download
   // starts, which is the state the service's own write to the watched path
-  // puts it in, and is reported before the download finishes.
-  test('is reported as in progress before the download reports its own ' +
+  // puts it in. It is held until the download has reported its own result.
+  test('is reported as in progress after the download reports its own ' +
     'result', async () => {
     watched = await watchedDownload();
     watched.service.updateDataFile(watched.dataFile);
     expect(watched.dataFile.updating).toBe(true);
     watched.raiseWatcherEvent();
-    expect(watched.statuses).toEqual([
-      AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS]);
-    await until(() => watched.statuses.some(endsCheck),
+    expect(watched.statuses).toEqual([]);
+    await until(() => watched.statuses.length > 0,
       DownloadTestMilliseconds);
-    // The service's own write raises watcher events of its own, so a
-    // report may follow the ones this test asked for. What matters is that
-    // the first report is in progress and the first status that ends a
-    // check is the download's own result.
+    // The held events are reported straight after the result. The
+    // service's own write raises events while the watcher is paused, and
+    // those are passed over.
     expect(watched.statuses[0])
-      .toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
-    expect(watched.statuses.filter(endsCheck)[0])
       .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(watched.statuses[1])
+      .toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
     expect(watched.loaded[0]).toBe('version 2');
   }, DownloadTestMilliseconds);
 
-  // What the two update data file examples did until this change. The first
-  // report is not the result of the check they asked for.
-  test('is what a caller waiting for one report is handed', async () => {
+  // The service's own write of the download raises watcher events of its
+  // own while the watcher is paused, so they are not reported. Held events
+  // are reported straight after the result, so the statuses are read once
+  // the report of the result has returned.
+  test('is not reported for the write of the download itself', async () => {
     watched = await watchedDownload();
-    const first = new Promise((resolve) => {
-      watched.service.once('updateComplete', (status) => resolve(status));
+    const reported = new Promise((resolve) => {
+      watched.service.on('updateComplete', (status) => {
+        if (status === AutoUpdateStatus.AUTO_UPDATE_SUCCESS) {
+          queueMicrotask(() => resolve(watched.statuses.slice()));
+        }
+      });
     });
     watched.service.updateDataFile(watched.dataFile);
-    watched.raiseWatcherEvent();
-    await expect(first).resolves
-      .toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    await expect(reported).resolves
+      .toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+    expect(watched.loaded[0]).toBe('version 2');
   }, DownloadTestMilliseconds);
 
-  // What they do now. A caller that waits for a status that ends a check is
-  // handed the result of its own check, whatever the watcher reports first.
+  // A caller that waits for one report is handed the result of the check
+  // it asked for.
+  test('leaves a caller waiting for one report the result of its check',
+    async () => {
+      watched = await watchedDownload();
+      const first = new Promise((resolve) => {
+        watched.service.once('updateComplete', (status) => resolve(status));
+      });
+      watched.service.updateDataFile(watched.dataFile);
+      watched.raiseWatcherEvent();
+      await expect(first).resolves
+        .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    }, DownloadTestMilliseconds);
+
+  // A caller that waits for the first status that ends a check is handed
+  // the result of its own check, whatever order the reports come in.
   test('is passed over by a caller waiting for a status that ends a check',
     async () => {
       watched = await watchedDownload();

@@ -32,7 +32,7 @@ const DeviceDetectionPipelineBuilder = require51('fiftyone.devicedetection').Dev
 // The resource key is read from the '_51DEGREES_RESOURCE_KEY_BESPOKE'
 // environment variable.
 const myResourceKey = process.env._51DEGREES_RESOURCE_KEY_BESPOKE;
-const errorMessages = require51('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).errorMessages;
 
 describe('deviceDetectionCloud', () => {
   // Check that if no evidence is provided for device

@@ -28,7 +28,7 @@ const AutoUpdateStatus = engines.AutoUpdateStatus;
 const DataFile = require('./deviceDetectionDataFile');
 const SwigData = require('./swigData');
 const swigHelpers = require('./swigHelpers');
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 const os = require('os');
 const path = require('path');
 const EvidenceKeyFilter = core.BasicListEvidenceKeyFilter;
@@ -282,13 +282,13 @@ class DeviceDetectionOnPremise extends Engine {
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-devicedetectiononpremise.js&utm_term=constructor.
    * A key is needed only when autoUpdate or updateOnStart is on with the
-   * default dataUpdateUrl, and the engine refuses to build without one
-   * then. The file system watcher needs no key.
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {boolean} options.download whether to download the datafile
    * or store it in memory
    * @param {string} options.performanceProfile options are:
    * LowMemory, MaxPerformance, Balanced, BalancedTemp, HighPerformance.
-   * Balanced by default, as in the native code.
+   * LowMemory by default.
    * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
    * path for changes
    * @param {number} options.concurrency defaults to the number of cpus
@@ -298,9 +298,8 @@ class DeviceDetectionOnPremise extends Engine {
    * use the same file to prevent high disk usage.
    * @param {boolean} [options.updateMatchedUserAgent] True if the detection
    * should record the matched characters from the target User-Agent, which
-   * the UserAgents property returns. On by default, as the native code sets
-   * it. Set it to false where UserAgents is not needed, which saves
-   * recording the characters.
+   * the UserAgents property returns. Off by default. Set it to true where
+   * UserAgents is needed.
    * @param {number} options.maxMatchedUserAgentLength Number of characters to
    * consider in the matched User-Agent. Ignored if updateMatchedUserAgent
    * is false
@@ -337,9 +336,9 @@ class DeviceDetectionOnPremise extends Engine {
       indexedProperties,
       licenceKeys,
       download,
-      performanceProfile = 'Balanced',
+      performanceProfile = 'LowMemory',
       reuseTempFile = false,
-      updateMatchedUserAgent,
+      updateMatchedUserAgent = false,
       maxMatchedUserAgentLength,
       drift,
       difference,
@@ -372,11 +371,12 @@ class DeviceDetectionOnPremise extends Engine {
     }
     // Only polling and the update on start-up download from the
     // Distributor, so only they need a license key. The file system
-    // watcher needs none.
-    autoUpdate = Boolean(autoUpdate);
-    updateOnStart = Boolean(updateOnStart);
-    if (dataUpdateUrl === constants.dataUpdateUrl &&
-      !(licenceKeys && licenceKeys.length > 0)) {
+    // watcher needs none. Without a key they are turned off, with a
+    // warning naming each one that was asked for, and the engine still
+    // builds. An unset autoUpdate is left for DataFile's default (on).
+    const noKeyForUpdates = dataUpdateUrl === constants.dataUpdateUrl &&
+      !(licenceKeys && licenceKeys.length > 0);
+    if (noKeyForUpdates) {
       const needKey = [];
       if (autoUpdate) {
         needKey.push('autoUpdate');
@@ -385,7 +385,7 @@ class DeviceDetectionOnPremise extends Engine {
         needKey.push('updateOnStart');
       }
       if (needKey.length > 0) {
-        throw new Error(util.format(
+        console.warn(util.format(
           errorMessages.licenseKeyRequiredForUpdates,
           needKey.join(', '), needKey.join(' and ')));
       }
@@ -509,10 +509,8 @@ class DeviceDetectionOnPremise extends Engine {
 
     config.setReuseTempFile(reuseTempFile);
 
-    // Left at the native default, which is on, unless a value was given.
-    if (updateMatchedUserAgent !== undefined) {
-      config.setUpdateMatchedUserAgent(updateMatchedUserAgent);
-    }
+    // Off unless set.
+    config.setUpdateMatchedUserAgent(updateMatchedUserAgent);
 
     if (typeof allowUnmatched === 'boolean') {
       config.setAllowUnmatched(allowUnmatched);
@@ -606,6 +604,11 @@ class DeviceDetectionOnPremise extends Engine {
       initMatchMetrics.call(current);
       initPropertyKeys.call(current);
     };
+
+    if (noKeyForUpdates) {
+      autoUpdate = false;
+      updateOnStart = false;
+    }
 
     // Construct datafile
     const dataFileSettings = {
@@ -707,7 +710,13 @@ class DeviceDetectionOnPremise extends Engine {
     const engineMetadata = this.engine.getMetaData();
     const profilesInternal = engineMetadata.getProfiles();
     for (let i = 0; i < profilesInternal.getSize(); i++) {
-      yield new Profile(profilesInternal.getByIndex(i), engineMetadata);
+      const profile = profilesInternal.getByIndex(i);
+      // The native collection gives null for a profile it could not
+      // load, which the native metadata must never be given.
+      if (profile === null || profile === undefined) {
+        throw new Error(util.format(constants.profileNotRead, i));
+      }
+      yield new Profile(profile, engineMetadata);
     }
   }
 
@@ -796,5 +805,11 @@ class DeviceDetectionOnPremise extends Engine {
     }
   }
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(DeviceDetectionOnPremise.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = DeviceDetectionOnPremise;

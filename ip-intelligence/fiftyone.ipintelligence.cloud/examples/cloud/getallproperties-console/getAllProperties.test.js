@@ -33,7 +33,7 @@ const fs = require('fs');
 
 const example = require(path.join(__dirname, '/getAllProperties.js'));
 
-const shared = require51('fiftyone.ipintelligence.shared');
+const shared = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared'));
 const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;

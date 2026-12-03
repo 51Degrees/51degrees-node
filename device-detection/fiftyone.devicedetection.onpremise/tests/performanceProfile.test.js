@@ -20,7 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-// The performance profile is Balanced unless another is chosen. The engine
+// The performance profile is LowMemory unless another is chosen. The engine
 // does not expose the profile it uses, so these tests watch the profile
 // setter it calls on the native configuration, and read the collection
 // settings that configuration holds afterwards.
@@ -132,36 +132,36 @@ describeWithLite('performanceProfile', () => {
   });
 
   /**
-   * Checks that only the Balanced setter was called, once, and that the
-   * configuration it was called on holds the Balanced collection settings.
+   * Checks that only the setter named was called, once, and that the
+   * configuration it was called on holds the collection settings given.
+   *
+   * @param {string} only the setter that was called
+   * @param {object} settings the collection settings, as BALANCED
    */
-  function expectBalanced () {
+  function expectProfile (only, settings) {
     for (const [name, setter] of Object.entries(setters)) {
       expect([name, setter.mock.calls.length])
-        .toEqual([name, name === 'setBalanced' ? 1 : 0]);
+        .toEqual([name, name === only ? 1 : 0]);
     }
-    expect(collectionSettings(setters.setBalanced.mock.contexts[0]))
-      .toEqual(BALANCED);
+    expect(collectionSettings(setters[only].mock.contexts[0]))
+      .toEqual(settings);
   }
 
-  test('an engine left at its defaults uses Balanced', () => {
+  test('an engine left at its defaults uses LowMemory', () => {
     expect(new DeviceDetectionOnPremise(engineOptions))
       .toBeInstanceOf(DeviceDetectionOnPremise);
-    expectBalanced();
+    expectProfile('setLowMemory', LOW_MEMORY);
   });
 
-  test('a pipeline builder left at its defaults uses Balanced', () => {
+  test('a pipeline builder left at its defaults uses LowMemory', () => {
     new DeviceDetectionOnPremisePipelineBuilder(builderOptions).build();
-    expectBalanced();
+    expectProfile('setLowMemory', LOW_MEMORY);
   });
 
   test('another profile can still be chosen', () => {
     new DeviceDetectionOnPremisePipelineBuilder(
-      Object.assign({ performanceProfile: 'LowMemory' }, builderOptions))
+      Object.assign({ performanceProfile: 'Balanced' }, builderOptions))
       .build();
-    expect(setters.setBalanced).not.toHaveBeenCalled();
-    expect(setters.setLowMemory).toHaveBeenCalledTimes(1);
-    expect(collectionSettings(setters.setLowMemory.mock.contexts[0]))
-      .toEqual(LOW_MEMORY);
+    expectProfile('setBalanced', BALANCED);
   });
 });

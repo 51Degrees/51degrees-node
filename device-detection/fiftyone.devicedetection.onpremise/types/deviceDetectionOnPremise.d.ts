@@ -41,13 +41,13 @@ declare class DeviceDetectionOnPremise extends DeviceDetectionOnPremise_base {
      * data file update service. A key can be obtained from the
      * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-devicedetectiononpremise.js&utm_term=constructor.
      * A key is needed only when autoUpdate or updateOnStart is on with the
-     * default dataUpdateUrl, and the engine refuses to build without one
-     * then. The file system watcher needs no key.
+     * default dataUpdateUrl. Without one those options are turned off with
+     * a warning. The file system watcher needs no key.
      * @param {boolean} options.download whether to download the datafile
      * or store it in memory
      * @param {string} options.performanceProfile options are:
      * LowMemory, MaxPerformance, Balanced, BalancedTemp, HighPerformance.
-     * Balanced by default, as in the native code.
+     * LowMemory by default.
      * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
      * path for changes
      * @param {number} options.concurrency defaults to the number of cpus
@@ -57,9 +57,8 @@ declare class DeviceDetectionOnPremise extends DeviceDetectionOnPremise_base {
      * use the same file to prevent high disk usage.
      * @param {boolean} [options.updateMatchedUserAgent] True if the detection
      * should record the matched characters from the target User-Agent, which
-     * the UserAgents property returns. On by default, as the native code sets
-     * it. Set it to false where UserAgents is not needed, which saves
-     * recording the characters.
+     * the UserAgents property returns. Off by default. Set it to true where
+     * UserAgents is needed.
      * @param {number} options.maxMatchedUserAgentLength Number of characters to
      * consider in the matched User-Agent. Ignored if updateMatchedUserAgent
      * is false

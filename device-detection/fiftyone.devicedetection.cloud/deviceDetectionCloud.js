@@ -38,4 +38,10 @@ class DeviceDetectionCloud extends CloudEngine {
   }
 }
 
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(DeviceDetectionCloud.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
+
 module.exports = DeviceDetectionCloud;

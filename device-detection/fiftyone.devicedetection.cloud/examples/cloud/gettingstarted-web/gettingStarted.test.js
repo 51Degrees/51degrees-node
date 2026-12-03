@@ -21,25 +21,18 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const request = require('supertest');
 
 const fs = require('fs');
 
 const OptionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 // Test constants
-const tc = require51('fiftyone.devicedetection.shared').testConstants;
+const tc = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).testConstants;
 
-const keyUtils = require51('fiftyone.devicedetection.shared').keyUtils;
+const keyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).keyUtils;
 
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));

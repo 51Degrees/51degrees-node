@@ -57,11 +57,18 @@ module.exports = {
     'request made with one that does not list the properties it wants. ' +
     'Set requestedProperties to the fully qualified names wanted, for ' +
     "example ['device.ismobile', 'device.iscrawler'].",
-  // Logged as a warning when discovery got no answer or a 5xx when the
-  // engine was built, followed by the errors.
+  // Logged as a warning when discovery got no answer, a 5xx or a 429 when
+  // the engine was built, followed by the errors.
   discoveryTriedAgain: 'The cloud service did not answer the Cloud ' +
     "Request Engine's discovery requests when the engine was built, so " +
     'they are tried again when it first processes. %s',
+  // Logged once for an engine whose endpoint was read from the deprecated
+  // variable name.
+  oldEndpointVariable: 'The FOD_CLOUD_API_URL environment variable is ' +
+    'deprecated and _51DEGREES_CLOUD_ENDPOINT replaces it. The cloud ' +
+    'endpoint was read from FOD_CLOUD_API_URL because ' +
+    '_51DEGREES_CLOUD_ENDPOINT is not set. Set _51DEGREES_CLOUD_ENDPOINT ' +
+    'to the same value.',
   // Logged once when, with a license key, an answer leaves out requested
   // properties.
   propertiesNotCovered: 'The cloud service did not return the ' +
@@ -82,6 +89,12 @@ module.exports = {
   // logged when the element is null and the cloud gave no reason, followed
   // by productHintResourceKey or productHintLicenseKey
   elementNullNoReason: 'The cloud service gave no reason. %s',
+  // Logged once when a cloud engine is given a cache, which it ignores.
+  // The argument is the engine's class name.
+  cloudEngineCache: '%s ignores the cache it was given, because a cloud ' +
+    'engine takes its results from the Cloud Request Engine and has no ' +
+    'cache of its own. Give the cache to the CloudRequestEngine instead, ' +
+    'or give cacheSize to a cloud Pipeline builder.',
   // how to check a product, where a resource key is in use
   productHintResourceKey: "To see whether the resource key includes the '%s' " +
     'product, open ' +

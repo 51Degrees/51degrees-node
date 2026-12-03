@@ -78,10 +78,10 @@ const ipi = require51('fiftyone.ipintelligence.onpremise');
 const translation = require51('fiftyone.ipintelligence.translation');
 
 const optionsExtension =
-  require51('fiftyone.ipintelligence.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).optionsExtension;
 
 const dataExtension =
-  require51('fiftyone.ipintelligence.shared').dataExtension;
+  require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).dataExtension;
 
 const { DATA_FILE_AGE_WARNING, ExampleUtils, NEEDS_ENTERPRISE } =
   require(path.join(__dirname, '/../exampleUtils'));

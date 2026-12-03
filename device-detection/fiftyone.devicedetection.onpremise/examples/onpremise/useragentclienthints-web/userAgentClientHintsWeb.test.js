@@ -21,17 +21,10 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const request = require('supertest');
 // Test constants
-const tc = require51('fiftyone.devicedetection.shared').testConstants;
+const tc = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).testConstants;
 
 // Load the example module
 const example = require(path.join(__dirname, '/userAgentClientHintsWeb.js'));

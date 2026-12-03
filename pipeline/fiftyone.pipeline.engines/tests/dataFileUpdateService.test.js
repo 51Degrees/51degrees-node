@@ -39,6 +39,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // longer than the five Jest allows by default.
 const FailedRefreshTestMilliseconds = 15000;
 
+// How long a test waits for the file watcher to see a change, and how often
+// it looks.
+const WatcherEventMilliseconds = 10000;
+const WatcherPollMilliseconds = 50;
+const WatcherTestMilliseconds = WatcherEventMilliseconds + 5000;
+
 // A new folder holding a data file at version 1.
 const newDataFile = (prefix) => {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -221,35 +227,99 @@ test('file watcher keeps watching after a failed refresh', async () => {
 }, FailedRefreshTestMilliseconds);
 
 /**
- * data-updates.md line 354 says every check is reported to onUpdateCallbacks
- * once it ends, and lines 365 to 368 give a file watcher event that finds
- * nothing left to do AUTO_UPDATE_IN_PROGRESS. An event that arrives while the
- * data file is being updated is reported so, rather than dropped.
+ * Every check is reported, and a file watcher event that arrives while the
+ * data file is being updated finds nothing left to do. It does not refresh
+ * the data file, and it is reported as in progress once the update under
+ * way has reported its own result to every listener. A report made while
+ * the data file is still updating leaves it held.
  */
-test('file watcher reports an event that arrives during an update',
-  async () => {
-    const { file } = newDataFile('watcher-busy-');
-    const updateService = new DataFileUpdateService({ log: () => {} });
-    const dataFile = Object.assign(standInDataFile(file),
-      { fileSystemWatcher: true });
+test('file watcher reports an event that arrives during an update after ' +
+  'the update', async () => {
+  const { file } = newDataFile('watcher-busy-');
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = Object.assign(standInDataFile(file),
+    { fileSystemWatcher: true });
+  const statuses = recordStatuses(updateService);
 
-    try {
-      updateService.registerDataFile(dataFile);
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
+  try {
+    updateService.registerDataFile(dataFile);
 
-      dataFile.updating = true;
-      const reported = next(updateService,
-        AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    // The file is written again at each look, because fs.watch can miss a
+    // change made straight after it starts, on macOS in particular.
+    dataFile.updating = true;
+    for (let waited = 0; !(dataFile.heldWatcherEvents > 0);
+      waited += WatcherPollMilliseconds) {
+      if (waited > WatcherEventMilliseconds) {
+        throw new Error('The file watcher saw no change');
+      }
       fs.writeFileSync(file, 'version 2');
-      await reported;
-      expect(dataFile.data).toBe('version 1');
-    } finally {
-      dataFile.updating = false;
-      dataFile.finished = true;
-      fs.unlinkSync(file);
+      await sleep(WatcherPollMilliseconds);
+    }
+    expect(statuses).toEqual([]);
+    expect(dataFile.data).toBe('version 1');
+
+    // A second check while the update is under way is reported straight
+    // away, and the watcher event stays held.
+    expect(updateService.updateDataFile(dataFile)).toBe(false);
+    expect(statuses).toEqual([AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS]);
+    const held = dataFile.heldWatcherEvents;
+    expect(held).toBeGreaterThan(0);
+
+    dataFile.updating = false;
+    updateService.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(statuses).toEqual([
+      AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS,
+      AutoUpdateStatus.AUTO_UPDATE_SUCCESS
+    ].concat(Array(held).fill(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS)));
+    expect(dataFile.heldWatcherEvents).toBe(0);
+    expect(dataFile.data).toBe('version 1');
+  } finally {
+    dataFile.updating = false;
+    dataFile.finished = true;
+    fs.unlinkSync(file);
+  }
+}, WatcherTestMilliseconds);
+
+/**
+ * A listener that starts another check from an update's result, which ends
+ * within its report, does not put the held watcher events ahead of that
+ * result for the listeners after it. Every listener hears the result before
+ * the held events.
+ */
+test('held watcher events follow the result for every listener when one ' +
+  'starts a check that ends at once', () => {
+  const updateService = new DataFileUpdateService({ log: () => {} });
+  const dataFile = {
+    autoUpdate: false,
+    updating: false,
+    heldWatcherEvents: 1,
+    flowElement: { dataKey: 'testEngine' }
+  };
+  const first = [];
+  const second = [];
+  updateService.on('updateComplete', (status) => {
+    first.push(status);
+    if (status === AutoUpdateStatus.AUTO_UPDATE_SUCCESS) {
+      // No update URL, so the check ends as not needed within this call.
+      updateService.updateDataFile(dataFile);
     }
   });
+  updateService.on('updateComplete', (status) => second.push(status));
+
+  updateService.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+
+  expect(first).toEqual([
+    AutoUpdateStatus.AUTO_UPDATE_SUCCESS,
+    AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+    AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS
+  ]);
+  expect(second).toEqual([
+    AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+    AutoUpdateStatus.AUTO_UPDATE_SUCCESS,
+    AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS
+  ]);
+  expect(dataFile.heldWatcherEvents).toBe(0);
+});
 
 /**
  * With a pipeline that has no 'error' listener, a refresh that fails on the

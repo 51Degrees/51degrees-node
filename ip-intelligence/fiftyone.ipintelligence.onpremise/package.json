@@ -39,7 +39,6 @@
   "author": "51Degrees Engineering <engineering@51degrees.com>",
   "dependencies": {
     "argparse": "^2.0.1",
-    "fiftyone.ipintelligence.shared": "file:../fiftyone.ipintelligence.shared",
     "fiftyone.pipeline.core": "file:../../pipeline/fiftyone.pipeline.core",
     "fiftyone.pipeline.engines": "file:../../pipeline/fiftyone.pipeline.engines",
     "fiftyone.pipeline.engines.fiftyone": "file:../../pipeline/fiftyone.pipeline.engines.fiftyone",

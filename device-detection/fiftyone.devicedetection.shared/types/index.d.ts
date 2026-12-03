@@ -1,21 +1,5 @@
 export let errorMessages: {
-    cacheNotSupport: string;
     evidenceNotFound: string;
-    dataFilePathRequired: string;
-    fileNotFound: string;
-    fileNotFoundNotDownloaded: string;
-    moduleDirNotFound: string;
-    nativeModuleNotFound: string;
-    invalidFileExtension: string;
-    /**
-     * @deprecated No longer thrown. The engines throw
-     * licenseKeyRequiredForUpdates, which names the options that need a key.
-     */
-    licenseKeyRequired: string;
-    licenseKeyRequiredForUpdates: string;
-    invalidPerformanceProfile: string;
-    propertyKeyDataFiles: string;
-    propertyNotFound: string;
     badDataUnsupportedVersion: string;
     badDataIncorrectFormat: string;
 };

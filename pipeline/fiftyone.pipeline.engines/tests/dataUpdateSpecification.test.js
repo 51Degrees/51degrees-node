@@ -1234,11 +1234,15 @@ describe('every update reports one status', () => {
   });
 
   // Reading the download has no row of its own in the specification's
-  // table, so it is the last row, any other error, with that row's status,
-  // whether or not the download is compressed.
-  test.each([false, true])(
-    'a download that cannot be read is an unknown error reported once, ' +
-    'compressed %s', async (decompress) => {
+  // table. It keeps the status code that callers already check, being
+  // Cannot Rename Master File for an uncompressed download and Error
+  // Reading Stream for a compressed one.
+  test.each([
+    [false, AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME],
+    [true, AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM]
+  ])(
+    'a download that cannot be read is reported once, compressed %s',
+    async (decompress, status) => {
       const remote = await serve(200, 'version 2');
       const readFile = fs.readFile;
       const failing = jest.spyOn(fs, 'readFile').mockImplementation(
@@ -1261,12 +1265,7 @@ describe('every update reports one status', () => {
         const seen = record(service, dataFile);
         service.updateDataFile(dataFile);
         await sleep(1000);
-        expect(seen).toEqual([
-          {
-            status: AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR,
-            updating: false
-          }
-        ]);
+        expect(seen).toEqual([{ status, updating: false }]);
         const errors = logs.filter((log) => log.level === 'error');
         expect(errors).toHaveLength(1);
         expect(errors[0].message).toBe(

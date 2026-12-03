@@ -135,10 +135,10 @@ const tryServeStatic = (req, res) => {
 const core = require51('fiftyone.pipeline.core');
 
 const OptionsExtension =
-  require51('fiftyone.devicedetection.shared').optionsExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
 
 const DataExtension =
-  require51('fiftyone.devicedetection.shared').dataExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 

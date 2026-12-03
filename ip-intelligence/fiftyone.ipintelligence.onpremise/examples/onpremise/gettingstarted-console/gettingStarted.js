@@ -46,7 +46,7 @@ const IpIntelligenceOnPremisePipelineBuilder =
 
 const { ExampleUtils, NEEDS_ENTERPRISE } =
   require(path.join(__dirname, '/../exampleUtils'));
-const exampleConstants = require51('fiftyone.ipintelligence.shared').exampleConstants;
+const exampleConstants = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).exampleConstants;
 
 // In this example, by default, the 51degrees "Lite" file needs to be in the
 // cxx/data/ip-intelligence folder, where it is downloaded if missing,

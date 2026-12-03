@@ -26,7 +26,7 @@ const DeviceDetectionOnPremise = require('./deviceDetectionOnPremise');
 const constants = require('./constants');
 const PipelineBuilder = core.PipelineBuilder;
 const ShareUsageElement = require('fiftyone.pipeline.engines.fiftyone').ShareUsage;
-const errorMessages = require('fiftyone.devicedetection.shared').errorMessages;
+const errorMessages = require('./errorMessages');
 
 /**
  * @typedef {import('fiftyone.pipeline.engines').DataFileUpdateService} DataFileUpdateService
@@ -44,8 +44,8 @@ class DeviceDetectionOnPremisePipelineBuilder extends PipelineBuilder {
    * data file update service. A key can be obtained from the
    * 51Degrees website: https://51degrees.com/pricing?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.onpremise-devicedetectiononpremisepipelinebuilder.js&utm_term=constructor.
    * A key is needed only when autoUpdate or updateOnStart is on with the
-   * default dataUpdateUrl, and the engine refuses to build without one
-   * then. The file system watcher needs no key.
+   * default dataUpdateUrl. Without one those options are turned off with
+   * a warning. The file system watcher needs no key.
    * @param {string} options.dataFile dataFile path for the on premise engine
    * @param {boolean} [options.dataUpdateVerifyMd5] whether to check MD5 of datafile
    * @param {boolean} [options.dataUpdateUseUrlFormatter] whether to append default URL params for Data File download
@@ -79,15 +79,13 @@ class DeviceDetectionOnPremisePipelineBuilder extends PipelineBuilder {
    * @param {string} [options.performanceProfile] used to control the tradeoff
    * between performance and system memory usage (Only applies to on-premise,
    * not cloud) options are: LowMemory, MaxPerformance, Balanced,
-   * BalancedTemp, HighPerformance. Balanced by default, as in the native
-   * code.
+   * BalancedTemp, HighPerformance. LowMemory by default.
    * @param {number} [options.concurrency] defaults to the number of cpus
    * in the machine
    * @param {boolean} [options.updateMatchedUserAgent] True if the detection
    * should record the matched characters from the target User-Agent, which
-   * the UserAgents property returns. On by default, as the native code sets
-   * it. Set it to false where UserAgents is not needed, which saves
-   * recording the characters.
+   * the UserAgents property returns. Off by default. Set it to true where
+   * UserAgents is needed.
    * @param {number} [options.maxMatchedUserAgentLength] Number of characters to
    * consider in the matched User-Agent. Ignored if updateMatchedUserAgent is
    * false
@@ -139,9 +137,9 @@ class DeviceDetectionOnPremisePipelineBuilder extends PipelineBuilder {
       cacheSize = null,
       restrictedProperties,
       indexedProperties,
-      performanceProfile = 'Balanced',
+      performanceProfile = 'LowMemory',
       concurrency = os.cpus().length,
-      updateMatchedUserAgent,
+      updateMatchedUserAgent = false,
       maxMatchedUserAgentLength,
       drift,
       difference,

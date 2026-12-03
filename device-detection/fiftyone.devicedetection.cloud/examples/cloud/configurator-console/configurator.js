@@ -46,7 +46,7 @@ const DeviceDetectionCloudPipelineBuilder = require51('fiftyone.devicedetection.
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
 const DataExtension =
-  require51('fiftyone.devicedetection.shared').dataExtension;
+  require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
