@@ -1271,4 +1271,24 @@ describe('HumanConfidence the cloud engine copies from a response', () => {
       expect(read(flowData)).toEqual(
         { HumanConfidence: value, HumanConfidenceSource: 'Passive' });
     });
+
+  test.each(['Unknown', 'unknown', ' UNKNOWN '])(
+    'on a request with no sealed result, gives no value for %s, which is ' +
+    'never a value', async (value) => {
+      const cloud = new Cloud({
+        answer: {
+          derived: { humanconfidence: value, humanconfidencesource: 'Passive' }
+        }
+      });
+      const { pipeline } = build({ cloud });
+      const { flowData, rejection } = await run(pipeline,
+        { 'header.user-agent': 'Mozilla/5.0 (test)' });
+
+      expect(rejection).toBeUndefined();
+      const property = flowData.derived.humanconfidence;
+      expect(property.hasValue).toBe(false);
+      expect(property.noValueMessage).toMatch(
+        /^Property 'humanconfidence' not found in data for element 'derived'\./);
+      expect(flowData.derived.humanconfidencesource.value).toBe('Passive');
+    });
 });

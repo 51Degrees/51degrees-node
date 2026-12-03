@@ -414,14 +414,17 @@ function notRedeemedContents (AspectPropertyValue, reason) {
  * Medium and no source, with a message that says why. A source with no
  * value and a message keeps the message, with HumanConfidence Medium. On any
  * other request the values are left as the response gives them, a sealed
- * result for the page included.
+ * result for the page included, except that Unknown, in any letter case,
+ * is never a value: it gives no value and the reason a read gives for a
+ * Property the response leaves out.
  *
  * @param {object} contents the AspectPropertyValues by key, which are
  * changed
  * @param {boolean} sealed whether the request carries a sealed result
  * @param {Function} AspectPropertyValue the class of the values
+ * @param {Function} missingReason gives the reason for a key
  */
-function keepValues (contents, sealed, AspectPropertyValue) {
+function keepValues (contents, sealed, AspectPropertyValue, missingReason) {
   const property = contents[valueProperty];
   if (sealed) {
     const source = contents[sourceProperty];
@@ -442,6 +445,12 @@ function keepValues (contents, sealed, AspectPropertyValue) {
       reason = notRedeemedReasons.noSource;
     }
     Object.assign(contents, notRedeemedContents(AspectPropertyValue, reason));
+    return;
+  }
+  if (property !== undefined && property.hasValue &&
+    String(property.value).trim().toLowerCase() === 'unknown') {
+    contents[valueProperty] = new AspectPropertyValue(
+      missingReason(valueProperty));
   }
 }
 
