@@ -28,8 +28,24 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * discovery request.
      * A blank value is the option unset, so the engine discovers for
      * itself, and text that is not the copy's JSON is refused.
+     * @param {number} [options.timeoutSeconds] the longest each request to
+     * the cloud service may take, from when it starts until its answer has
+     * arrived in full, after which it is stopped and fails. 2 by default.
+     * Zero or less means no limit.
+     * @param {number} [options.recoverySeconds] the recovery period, being
+     * how long the engine waits before it tries discovery again once
+     * failuresToEnterRecovery requests have failed discovery within
+     * failuresWindowSeconds, counting failures that would not stop the
+     * build, such as no answer or a 5xx. Requests in that time fail at once.
+     * 60 by default. Zero or less means there is no recovery period.
+     * @param {number} [options.failuresToEnterRecovery] how many requests
+     * must fail discovery within failuresWindowSeconds to start the recovery
+     * period. 10 by default.
+     * @param {number} [options.failuresWindowSeconds] the time within which
+     * failuresToEnterRecovery requests must fail discovery to start the
+     * recovery period. 100 by default.
      */
-    constructor({ resourceKey, licenseKey, requestedProperties, baseURL, cloudRequestOrigin, requestClient, discoveryState }: {
+    constructor({ resourceKey, licenseKey, requestedProperties, baseURL, cloudRequestOrigin, requestClient, discoveryState, timeoutSeconds, recoverySeconds, failuresToEnterRecovery, failuresWindowSeconds }: {
         resourceKey: string;
         licenseKey: string;
         requestedProperties: Array<string> | string;
@@ -37,10 +53,18 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
         cloudRequestOrigin: string;
         requestClient: RequestClient;
         discoveryState?: CloudDiscoveryState | string | object;
+        timeoutSeconds?: number;
+        recoverySeconds?: number;
+        failuresToEnterRecovery?: number;
+        failuresWindowSeconds?: number;
     }, ...args: any[]);
     resourceKey: string;
     licenseKey: string;
     requestedProperties: string[];
+    timeoutSeconds: number;
+    recoverySeconds: number;
+    failuresToEnterRecovery: number;
+    failuresWindowSeconds: number;
     notCoveredReported: boolean;
     cloudRequestOrigin: string;
     requestClient: RequestClient;
