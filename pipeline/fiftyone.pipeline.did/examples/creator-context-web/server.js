@@ -193,8 +193,10 @@ function redeemRoute (client) {
       const signatureValid = await client.verifySignature(fodId);
       const redeemed = await client.redeem(
         fodId,
-        url.searchParams.get('result') || '',
-        url.searchParams.get('challenge') || '');
+        url.searchParams.get('sealedResult') ||
+          url.searchParams.get('result') || '',
+        url.searchParams.get('transaction') ||
+          url.searchParams.get('challenge') || '');
       const body = redeemed.toJSON();
       body.serverSignature = signatureValid ? 'verified' : 'invalid';
       sendJson(response, redeemed.statusCode, body);
@@ -259,7 +261,7 @@ function main () {
   // environment, as it does for any caller.
   const client = new DidClient({
     resourceKey: resource,
-    licenceKey: licence
+    licenseKey: licence
   });
 
   // The cloud API base the client settled on, which ends in exactly one

@@ -272,6 +272,96 @@ describe('Human Confidence example /passive route', () => {
       .passive(visitor(), response);
     expect(JSON.parse(response.body)).toEqual({ error: 'ECONNREFUSED' });
   });
+
+  // The cloud seals HumanConfidence for a call with the Resource Key
+  // alone. The route redeems the sealed result and never passes it on.
+  const SEALED = 'q8Zr0SealedValue+/=';
+
+  const sealingCloud = (redeem) => cloudAnswering((url) => {
+    if (url === API + 'evidencekeys') {
+      return { body: '["header.user-agent"]' };
+    }
+    if (url === API + 'hc/redeem') {
+      return redeem;
+    }
+    return {
+      body: JSON.stringify({
+        derived: {
+          humanconfidence: SEALED,
+          humanconfidencesource: 'Passive'
+        }
+      })
+    };
+  });
+
+  test('a sealed result is redeemed with the license key, and the ' +
+    'answer gives the redeemed level and source', async () => {
+    const cloud = sealingCloud({
+      body: JSON.stringify({
+        humanConfidence: 'High',
+        humanConfidenceSource: 'Passive',
+        status: 'success'
+      })
+    });
+    const response = fakeResponse();
+    await routesWith(cloud).passive(visitor(), response);
+
+    expect(JSON.parse(response.body)).toEqual({
+      source: 'Passive', humanConfidence: 'High', status: 'success'
+    });
+    expect(response.body).not.toContain(SEALED);
+    expect(cloud.calls[2]).toEqual({
+      url: API + 'hc/redeem',
+      method: 'POST',
+      fields: { sealedResult: SEALED, value: SEALED, license: LICENSE }
+    });
+    expect(JSON.stringify(cloud.calls.slice(0, 2))).not.toContain(LICENSE);
+  });
+
+  test.each([
+    ['unreadable', 200],
+    ['replayed', 200],
+    ['expired', 200],
+    ['unconfirmed', 503]
+  ])('a sealed result that does not redeem (%s) gives Medium and no ' +
+    'source', async (status, code) => {
+    const cloud = sealingCloud({
+      status: code,
+      body: JSON.stringify({ humanConfidence: 'Medium', status })
+    });
+    const response = fakeResponse();
+    await routesWith(cloud, '').passive(visitor(), response);
+
+    const answer = JSON.parse(response.body);
+    expect(answer.humanConfidence).toBe('Medium');
+    expect(answer.source).toBeNull();
+    expect(answer.status).toBe(status);
+    expect(answer.sourceReason).toContain(status);
+    expect(response.body).not.toContain(SEALED);
+  });
+
+  test('a sealed result with a redeem answer that is not JSON gives ' +
+    'Medium and no source', async () => {
+    const cloud = sealingCloud({ status: 500, body: 'Server error' });
+    const response = fakeResponse();
+    await routesWith(cloud).passive(visitor(), response);
+    expect(JSON.parse(response.body)).toEqual({
+      source: null,
+      humanConfidence: 'Medium',
+      status: 'HTTP 500',
+      sourceReason: 'The sealed result was not redeemed: HTTP 500.'
+    });
+  });
+
+  test('a sealed result where the service does not redeem is named',
+    async () => {
+      const cloud = sealingCloud({ status: 404, body: '' });
+      const response = fakeResponse();
+      await routesWith(cloud).passive(visitor(), response);
+      expect(JSON.parse(response.body)).toEqual({
+        error: `The service at ${API} doesn't redeem Human Confidence.`
+      });
+    });
 });
 
 describe('Human Confidence example /redeem route', () => {
@@ -288,7 +378,11 @@ describe('Human Confidence example /redeem route', () => {
     expect(cloud.calls).toEqual([{
       url: API + 'hc/redeem',
       method: 'POST',
-      fields: { value: 'sealed+value/=', license: LICENSE }
+      fields: {
+        sealedResult: 'sealed+value/=',
+        value: 'sealed+value/=',
+        license: LICENSE
+      }
     }]);
   });
 
@@ -308,10 +402,20 @@ describe('Human Confidence example /redeem route', () => {
     expect(JSON.parse(second.body)).toEqual({ result: 'replayed' });
   });
 
+  test('relays an answer with status as the cloud gave it', async () => {
+    const answer = '{"humanConfidence":"Medium","status":"replayed"}';
+    const cloud = cloudAnswering(() => ({ body: answer }));
+    const response = fakeResponse();
+    await routesWith(cloud).redeem('sealed', response);
+    expect(response.status).toBe(200);
+    expect(response.body).toBe(answer);
+  });
+
   test('sends no license field when no license key is set', async () => {
     const cloud = cloudAnswering(() => ({ body: '{"result":"unreadable"}' }));
     await routesWith(cloud, '').redeem('sealed', fakeResponse());
-    expect(cloud.calls[0].fields).toEqual({ value: 'sealed' });
+    expect(cloud.calls[0].fields)
+      .toEqual({ sealedResult: 'sealed', value: 'sealed' });
   });
 
   test('relays a status other than 200 with its body', async () => {

@@ -57,7 +57,7 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
   let fodId;
 
   beforeAll(async () => {
-    client = new DidClient({ resourceKey, licenceKey });
+    client = new DidClient({ resourceKey, licenseKey: licenceKey });
     // Created through the json endpoint, as a page or the cloud request
     // engine would, asking for the global probabilistic identifier.
     const url = client.endpoint + 'json?resource=' +
@@ -266,9 +266,12 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     async () => {
       // Created as a page creates it. Non-marketing, so every key with the
       // FODid product is entitled to it and the pass without a license key
-      // runs too.
-      const created = await browserGet('json',
-        { resource: resourceKey, 'id.usage': 'non-marketing' }, CHROME);
+      // runs too. The call names the 51Did alone.
+      const created = await browserGet('json', {
+        resource: resourceKey,
+        'id.usage': 'non-marketing',
+        values: 'FODiD.IdProbGlobal'
+      }, CHROME);
       expect({ status: created.status, body: created.body })
         .toEqual({ status: 200, body: created.body });
       const fodid = JSON.parse(created.body).fodid;
