@@ -63,6 +63,9 @@ declare class Evidence {
      * The 51Degrees client script sends its values in a form body, so without
      * one or the other they never reach the pipeline.
      *
+     * A cookie that cannot be decoded, or a Referer header that is not a URL,
+     * is ignored with a warning, and the rest of the request is still added.
+     *
      * The web request is also added as server.http-request, whether or not an
      * element accepts it, as a frozen object holding every value read from
      * the request under the key it has as evidence, with the request line as
