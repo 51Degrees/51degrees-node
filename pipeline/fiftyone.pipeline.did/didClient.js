@@ -1739,8 +1739,8 @@ class HumanConfidenceRedeemResult {
  * The Human Confidence class library. Redeems a sealed Human Confidence
  * result outside a Pipeline, as {@link DidClient#redeem} redeems a sealed
  * creator context result, with the same Redemption outcome, transport and
- * errors. A server that uses a Pipeline doesn't need it, as the Pipeline
- * redeems in its own call. See
+ * errors. A server that uses a Pipeline doesn't need it, as the Cloud
+ * Request Engine in that Pipeline redeems in its own call. See
  * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#the-human-confidence-class-library
  */
 class HumanConfidenceClient {

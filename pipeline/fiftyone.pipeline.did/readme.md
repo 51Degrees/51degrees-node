@@ -722,8 +722,8 @@ the error `fetch` raised.
 Pipeline, as `DidClient.redeem` redeems a sealed creator context result. It
 makes one POST to `hc/redeem` under the endpoint, with the sealed result, the
 transaction and the License Key in the form body and nothing in the URL. A
-server that uses a Pipeline doesn't need it, because the Pipeline redeems the
-sealed result in its own call.
+server that uses a Pipeline doesn't need it, because the Cloud Request Engine
+in that Pipeline redeems the sealed result in its own call.
 
 ```js
 const {
