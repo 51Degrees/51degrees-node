@@ -248,6 +248,9 @@ class Evidence {
    * The 51Degrees client script sends its values in a form body, so without
    * one or the other they never reach the pipeline.
    *
+   * A cookie that cannot be decoded, or a Referer header that is not a URL,
+   * is ignored with a warning, and the rest of the request is still added.
+   *
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
@@ -286,9 +289,19 @@ class Evidence {
         value.split(';').forEach((cookie) => {
           const parts = cookie.split('=');
 
-          requestHeaderKey = 'cookie' + '.' + parts.shift().trim();
+          const name = parts.shift().trim();
 
-          requestHeaderValue = decodeURI(parts.join('='));
+          requestHeaderKey = 'cookie' + '.' + name;
+
+          // The visitor's browser sends the cookie, so one that cannot be
+          // decoded is ignored rather than stopping the request.
+          try {
+            requestHeaderValue = decodeURI(parts.join('='));
+          } catch (e) {
+            this.flowData.pipeline.log('warn', 'The cookie \'' + name +
+              '\' could not be read, so it was ignored.');
+            return;
+          }
 
           evidence.add(requestHeaderKey, requestHeaderValue);
         });
@@ -305,10 +318,18 @@ class Evidence {
     // Use referer header to set protocol if set
 
     if (request.headers.referer) {
-      evidence.add(
-        'header.protocol',
-        new url.URL(request.headers.referer).protocol.replace(':', '')
-      );
+      // The visitor's browser sends the Referer, so one that is not a URL is
+      // ignored and the protocol stays as the connection gives it.
+      let referer;
+      try {
+        referer = new url.URL(request.headers.referer);
+      } catch (e) {
+        this.flowData.pipeline.log('warn', 'The Referer header is not a ' +
+          'URL, so the protocol was not read from it.');
+      }
+      if (referer) {
+        evidence.add('header.protocol', referer.protocol.replace(':', ''));
+      }
     }
 
     // Add IP address
