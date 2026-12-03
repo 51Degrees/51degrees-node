@@ -106,7 +106,7 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     expect(source.noValueMessage).toBe(NOTHING_REDEEMS);
   };
 
-  const run = async (evidence, before = []) => {
+  const run = async (evidence, before = [], settings = {}) => {
     const pipeline = pipelineOf([
       ...before,
       // A crawler, so the request alone gives Low.
@@ -126,7 +126,7 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
       new pkg.DerivedPropertyElementBuilder()
         .addBuiltInScript('HumanConfidence')
         .build()
-    ]);
+    ], settings);
     const flowData = pipeline.createFlowData();
     for (const [key, value] of Object.entries(evidence)) {
       flowData.evidence.add(key, value);
@@ -149,6 +149,34 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
       [new SourceElement('cloud', { cloud: '{}' }, { wrap: false })]);
     expectNotRedeemed(flowData);
     expect(flowData.errors).toEqual({});
+  });
+
+  // The page reads the two Properties from the JSON, so the source and its
+  // reason are there as well as the Medium.
+  const JSON_SETTINGS = {
+    addJavaScriptBuilder: true,
+    addJavaScriptBuilderElement: false
+  };
+
+  test('gives no source and the reason in the JSON', async () => {
+    const flowData = await run({ 'query.humanconfidence': 'aSealedResult' },
+      [], JSON_SETTINGS);
+    const json = flowData.get('jsonbundler').get('json');
+    expect(json.derived).toEqual(expect.objectContaining({
+      humanconfidence: 'Medium',
+      humanconfidencesource: null,
+      humanconfidencesourcenullreason: NOTHING_REDEEMS
+    }));
+    expect(flowData.errors).toEqual({});
+  });
+
+  test('gives the JSON as before with no sealed result', async () => {
+    const flowData = await run({}, [], JSON_SETTINGS);
+    const json = flowData.get('jsonbundler').get('json');
+    expect(json.derived.humanconfidence).toBe('Low');
+    expect(json.derived).not.toHaveProperty('humanconfidencesource');
+    expect(json.derived)
+      .not.toHaveProperty('humanconfidencesourcenullreason');
   });
 
   test.each([

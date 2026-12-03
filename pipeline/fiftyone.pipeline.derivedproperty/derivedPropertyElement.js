@@ -144,7 +144,9 @@ class DerivedPropertyElement extends FlowElement {
    * The properties written under `derived`, being those of every derived
    * property element in the pipelines this one is in. They all write one
    * element data, which the pipeline knows by its key, so each element
-   * gives them all.
+   * gives them all. Where they give HumanConfidence, HumanConfidenceSource
+   * is given too, as a request that carries a sealed result gives it no
+   * value with a message that says why.
    *
    * @returns {object} the metadata of each property, by name.
    */
@@ -157,7 +159,8 @@ class DerivedPropertyElement extends FlowElement {
         }
       }
     }
-    return Object.assign(properties, this.scriptProperties);
+    return withHumanConfidenceSource(
+      Object.assign(properties, this.scriptProperties));
   }
 
   /**
@@ -641,6 +644,34 @@ function notRedeemed (flowData, data) {
   data.contents[value] = new AspectPropertyValue(null, 'Medium');
   data.contents[source || 'HumanConfidenceSource'] =
     new AspectPropertyValue(NOT_REDEEMED);
+}
+
+/**
+ * Adds HumanConfidenceSource to properties that hold HumanConfidence and
+ * not HumanConfidenceSource, so that the no value and message notRedeemed
+ * gives it reach everything that lists the properties, such as the JSON.
+ * On a request that carries no sealed result the element data does not
+ * hold it, and the JSON leaves it out as before.
+ *
+ * @param {object} properties the metadata of each property, by name.
+ * @returns {object} the same properties.
+ */
+function withHumanConfidenceSource (properties) {
+  const names = Object.keys(properties);
+  const value = names.find((name) => name.toLowerCase() === HUMAN_CONFIDENCE);
+  if (value !== undefined && names.every((name) =>
+    name.toLowerCase() !== HUMAN_CONFIDENCE_SOURCE)) {
+    properties.HumanConfidenceSource = {
+      name: 'HumanConfidenceSource',
+      type: 'string',
+      category: properties[value].category,
+      description: 'How HumanConfidence was worked out, being Passive or ' +
+        'Active. Where a sealed result was not redeemed, it has no value, ' +
+        'with a message saying why.',
+      isList: false
+    };
+  }
+  return properties;
 }
 
 /**
