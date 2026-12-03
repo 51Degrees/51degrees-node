@@ -281,3 +281,31 @@ test('evidence addFromRequest reads the protocol from a Referer URL', () => {
   expect(flowData.evidence.get('server.http-request')['header.protocol'])
     .toBe('https');
 });
+
+// Only a request target that starts with a scheme is a whole URL. A path
+// whose query string holds a URL is still a path, and a target that is not
+// a URL at all leaves out the query string, with a warning, not the request.
+test('evidence addFromRequest reads a query string that holds a URL', () => {
+  const flowData = formPipeline.createFlowData();
+  expect(() => flowData.evidence.addFromRequest(
+    formRequest('GET', undefined, undefined,
+      '/?r=https://example.com/'))).not.toThrow();
+  expect(flowData.evidence.get('server.http-request')['query.r'])
+    .toBe('https://example.com/');
+});
+
+test('evidence addFromRequest ignores a request URL it cannot read', () => {
+  const pipeline = new PipelineBuilder().build();
+  const warnings = [];
+  pipeline.on('warn', (message) => warnings.push(message));
+  const flowData = pipeline.createFlowData();
+  const request = formRequest('GET', undefined, undefined, 'http://[bad/?q=1');
+  request.headers['user-agent'] = 'test';
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  const evidence = flowData.evidence.get('server.http-request');
+  expect(evidence['query.q']).toBeUndefined();
+  expect(evidence['header.user-agent']).toBe('test');
+  expect(warnings).toEqual([
+    'The request URL could not be read, so its query string was ignored.'
+  ]);
+});
