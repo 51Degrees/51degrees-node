@@ -44,6 +44,13 @@ const OLD_ENDPOINT_VARIABLE_MESSAGE = 'The FOD_CLOUD_API_URL environment ' +
   'the same value.';
 
 /**
+ * Said once when a DidClient is given the License Key under its obsolete
+ * option name.
+ */
+const OLD_LICENSE_KEY_OPTION_MESSAGE = 'The licenceKey option of DidClient ' +
+  'is obsolete. Use licenseKey.';
+
+/**
  * Sent with every request on Node so the cloud can tell which package
  * called. See {@link requestHeaders} for why a browser does not send it.
  */
@@ -629,7 +636,8 @@ class RedeemResult {
  * {@link DidClient#verifyDetailed} request, never in a URL.
  * @property {string} [licenceKey] deprecated, use licenseKey. The same
  * License Key under its obsolete name, used only where licenseKey is not
- * given. The type definitions mark it deprecated.
+ * given. The first client given it raises a Node DeprecationWarning, and
+ * the type definitions mark it deprecated.
  * @property {string} [endpoint] the API base including the `/api/v4/`
  * segment. Defaults to the _51DEGREES_CLOUD_ENDPOINT environment variable where
  * the runtime has environment variables, then to FOD_CLOUD_API_URL, the
@@ -692,7 +700,17 @@ class DidClient {
      * for a private cloud, whose routes take none
      */
     this._resourceKey = resourceKey;
-    // licenceKey is the obsolete name, kept so older callers still work.
+    // licenceKey is the obsolete name, kept so older callers still work,
+    // with a warning the first time it is given.
+    if (options.licenceKey !== undefined && oldLicenseKeyOptionReported ===
+      false) {
+      oldLicenseKeyOptionReported = true;
+      if (typeof process !== 'undefined' &&
+        typeof process.emitWarning === 'function') {
+        process.emitWarning(OLD_LICENSE_KEY_OPTION_MESSAGE,
+          'DeprecationWarning');
+      }
+    }
     const licenseKey = [options.licenseKey, options.licenceKey].find(
       (key) => typeof key === 'string' && key.length > 0);
     this._licenceKey = licenseKey === undefined ? null : licenseKey;
@@ -1351,6 +1369,9 @@ async function checkAgainst (fodId, keys) {
 
 // Whether the deprecated variable name has been reported in this process.
 let oldEndpointVariableReported = false;
+
+// Whether the obsolete licenceKey option has been reported in this process.
+let oldLicenseKeyOptionReported = false;
 
 /**
  * The API base the _51DEGREES_CLOUD_ENDPOINT environment variable names,
