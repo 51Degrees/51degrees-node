@@ -175,6 +175,44 @@ test('evidence addFromRequest reads a parsed form body', () => {
   expect(flowData.evidence.get('query.repeated')).toBe('one,two');
 });
 
+// A framework's extended form parser turns names such as a[0][toString]=x
+// into objects that can't be made into text. Such a value is left out, and
+// the rest of the form still reaches the pipeline.
+test('evidence addFromRequest leaves out a form value with no text', () => {
+  const flowData = formPipeline.createFlowData();
+  const request = formRequest(
+    'POST', 'application/x-www-form-urlencoded', undefined);
+  request.body = {
+    'from-form': 'form',
+    a: [{ toString: 'x' }, 'two'],
+    b: { toString: 'x' },
+    c: [{ toString: 'x' }],
+    d: { nested: 'value' }
+  };
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  expect(flowData.evidence.get('query.from-form')).toBe('form');
+  expect(flowData.evidence.get('query.a')).toBe('two');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.b');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.c');
+  expect(flowData.evidence.get('server.http-request')).not.toHaveProperty(
+    'query.d');
+});
+
+// Once the visitor has closed the connection, Node no longer gives its
+// addresses. The request's other evidence is still added.
+test('evidence addFromRequest takes a request whose socket has closed', () => {
+  const flowData = formPipeline.createFlowData();
+  const request = formRequest('GET', undefined, undefined, '/?q=1');
+  request.connection = {};
+  expect(() => flowData.evidence.addFromRequest(request)).not.toThrow();
+  const evidence = flowData.evidence.get('server.http-request');
+  expect(evidence['server.client-ip']).toBeUndefined();
+  expect(evidence['server.host-ip']).toBeUndefined();
+  expect(evidence['query.q']).toBe('1');
+});
+
 test('evidence addFromRequest reads a form body given as text', () => {
   const flowData = formPipeline.createFlowData();
   const request = formRequest(

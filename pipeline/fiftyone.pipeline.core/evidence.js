@@ -80,10 +80,43 @@ const formEntries = function (body) {
       .map(name => [name, params.getAll(name).join(',')]);
   }
   if (typeof body === 'object') {
-    return Object.entries(body).map(([name, value]) =>
-      [name, Array.isArray(value) ? value.join(',') : value]);
+    return Object.entries(body)
+      .map(([name, value]) => [name, Array.isArray(value)
+        ? formTexts(value)
+        : formText(value)])
+      .filter(([name, value]) => value !== undefined);
   }
   return [];
+};
+
+/**
+ * The values of a repeated form name joined by commas, leaving out any
+ * with no text, or undefined where none has text.
+ *
+ * @param {Array<*>} values the values of a repeated form name
+ * @returns {string|undefined} the values as text
+ */
+const formTexts = function (values) {
+  const texts = values.map(formText).filter(text => text !== undefined);
+  return texts.length > 0 ? texts.join(',') : undefined;
+};
+
+/**
+ * The text of one form value, or undefined where it has none, as for an
+ * object a framework's extended form parser made from a name such as a[b].
+ *
+ * @param {*} value one form value
+ * @returns {string|undefined} the value as text
+ */
+const formText = function (value) {
+  if (value === null || typeof value === 'object') {
+    return undefined;
+  }
+  try {
+    return String(value);
+  } catch (e) {
+    return undefined;
+  }
 };
 
 /**
@@ -334,12 +367,20 @@ class Evidence {
 
     // Add IP address
 
-    evidence.add(
-      'server.client-ip',
-      request.connection.remoteAddress.toString()
-    );
+    // Once the visitor has closed the connection, Node no longer gives the
+    // addresses, so each is added only where Node still has it.
 
-    evidence.add('server.host-ip', request.connection.localAddress.toString());
+    if (request.connection.remoteAddress !== undefined) {
+      evidence.add(
+        'server.client-ip',
+        request.connection.remoteAddress.toString()
+      );
+    }
+
+    if (request.connection.localAddress !== undefined) {
+      evidence.add('server.host-ip',
+        request.connection.localAddress.toString());
+    }
 
     // Parsing URL using new URL constructor
 
