@@ -25,23 +25,36 @@
  *   node server.js    then open http://localhost:5151/
  *
  * Human Confidence says how likely it is that a person is looking at the
- * page. It comes in two ways, and this demo shows both.
+ * page. This server only reads two Properties, HumanConfidence and
+ * HumanConfidenceSource, from the derived Element Data of a Pipeline whose
+ * Cloud Request Engine has the License Key and requests both. It never
+ * redeems a sealed result itself, and never calls the cloud any other way.
  *
- * 1. Passive. This server asks the cloud itself, sending the visitor's
- *    request headers and IP address. The call presents the Resource Key
- *    alone, so the cloud seals HumanConfidence, and this server redeems
- *    the sealed result as in step 3. HumanConfidenceSource is then Passive.
- *    The server asks for it rather than reading it from the page, because
- *    a Value a browser sends can be forged.
- * 2. Active. The page loads the 51Degrees client script, which runs the
- *    browser tests and sends the answers to the cloud. When the script
- *    completes, HumanConfidenceSource is Active and HumanConfidence holds
- *    a sealed result the browser can't read or change.
- * 3. Redeem. The page hands the sealed result to this server, which calls
- *    hc/redeem with it and the account's License Key, and gets the Value
- *    back, with a status saying what happened. A sealed result redeems
- *    once, within ten seconds. This server is the only party holding the
- *    License Key, which the browser never sees.
+ * 1. Passive. This server processes the visitor's request headers and IP
+ *    address through its Pipeline. The call carries the License Key and
+ *    requests HumanConfidence, so it comes through a server and its answer
+ *    is never sealed. Where the cloud gives no level, the server shows why.
+ *    With no License Key the server skips this step, as a call with the
+ *    Resource Key alone gets a sealed result, which only a redemption can
+ *    read.
+ * 2. In the page. The page loads the 51Degrees client script, which runs
+ *    the browser tests and sends the answers to the cloud. When the script
+ *    completes, HumanConfidence holds a sealed result the browser can't
+ *    read or change, whether HumanConfidenceSource is Active or Passive.
+ * 3. Read on the server. The page always sends the sealed result to this
+ *    server as the humanconfidence parameter, with its page id as
+ *    humanconfidencepage, and never looks at HumanConfidenceSource to
+ *    decide. The Pipeline's Cloud Request Engine redeems it with the
+ *    License Key and the transaction it kept for the page, and the server
+ *    reads the two Properties. A sealed result redeems once, within ten
+ *    seconds, so sending it again gives Medium and no source, with the
+ *    reason. The License Key stays on this server.
+ *
+ * The page code a consumer writes, once the client script completes:
+ *   var body = new URLSearchParams();
+ *   body.set('humanconfidence', data.derived.humanconfidence || '');
+ *   body.set('humanconfidencepage', PAGE);
+ *   fetch('humanconfidence', { method: 'POST', body: body });
  *
  * Environment variables:
  *   _51DEGREES_RESOURCE_KEY    the Resource Key, required
@@ -53,41 +66,31 @@
  *   _51DEGREES_EXAMPLE_HTTP_PORTS
  *                              the port to listen on, defaults to 5151
  *
- * Node 18 or later (built-in fetch), with no 51Degrees package needed.
+ * A Flow Data must not be used by two threads at once, so this example
+ * creates one for each request. Code that shares a Flow Data between tasks
+ * is responsible for any locking.
  */
 
 const { createServer } = require('http');
 const { readFileSync } = require('fs');
-const { join } = require('path');
+const { join, resolve } = require('path');
+const { PipelineBuilder } = require(
+  resolve(__dirname, '../../../fiftyone.pipeline.core'));
+// const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const { CloudRequestEngine, DerivedCloudEngine } = require(
+  resolve(__dirname, '../..'));
+// const { CloudRequestEngine, DerivedCloudEngine } =
+//   require('fiftyone.pipeline.cloudrequestengine');
 
 // Read per request, so an edit to the page shows on the next load.
 const readPage = () => readFileSync(join(__dirname, 'page.html'), 'utf8');
 const readCss = () => readFileSync(join(__dirname, 'examples-main.min.css'));
 
-// A short limit on each call, so a slow cloud can't hang the demo.
-const TIMEOUT_MS = 10000;
-
-// The most the page may send to be redeemed.
+// The most the page may send.
 const MAX_FORM_LENGTH = 100000;
 
-// The HumanConfidence Values, in lower case. Any other text that is not
-// blank, in any letter case, is a sealed result.
-const LEVELS = ['high', 'medium', 'low'];
-
-// HumanConfidence wherever a sealed result was not redeemed.
-const NOT_REDEEMED = 'Medium';
-
-/**
- * Whether a HumanConfidence from the cloud is a sealed result, being text
- * that is not blank and is not High, Medium or Low in any letter case.
- *
- * @param {any} value the humanconfidence the cloud gave
- * @returns {boolean} true for a sealed result
- */
-function isSealed (value) {
-  return typeof value === 'string' && value.trim() !== '' &&
-    !LEVELS.includes(value.toLowerCase());
-}
+// The two Properties the demo reads.
+const PROPERTIES = ['derived.HumanConfidence', 'derived.HumanConfidenceSource'];
 
 // Where to go next, printed when the demo ends with no Resource Key. The
 // page holds the same links when the server runs.
@@ -101,18 +104,28 @@ const FIND_OUT_MORE = [
   '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-web-server.js&utm_term=find-out-more-contact'
 ].join('\n');
 
+// What the page is told when the Properties can't be read. The details go
+// to this server's log instead, because an error's text can name a
+// credential, and no page may receive any part of the License Key.
+const READ_FAILED = 'The Properties could not be read. See the log on the server.';
+
+// Why the passive step has no value where there is no License Key. A call
+// with the Resource Key alone gets a sealed result, so the server makes no
+// call for this step.
+const PASSIVE_NEEDS_LICENSE = 'No value: the server reads a passive level ' +
+  'only with a License Key, as a call with the Resource Key alone gets a ' +
+  'sealed result. Set _51DEGREES_LICENSE_KEY.';
+
 /**
- * The text of an error, whatever was thrown. fetch wraps the cause of a
- * transport failure, and the cause is the useful part since fetch itself
- * only says that it failed, and anything else that is not an Error is
- * printed as it is.
+ * The text of an error, whatever was thrown. A Pipeline that fails gives
+ * an AggregateError, whose errors say what went wrong.
  *
  * @param {any} error whatever was thrown
  * @returns {string} the message
  */
 function messageOf (error) {
-  if (error && error.cause && error.cause.message) {
-    return error.cause.message;
+  if (error && Array.isArray(error.errors) && error.errors.length > 0) {
+    return error.errors.map(messageOf).join(' ');
   }
   if (error && error.message) {
     return error.message;
@@ -121,27 +134,18 @@ function messageOf (error) {
 }
 
 /**
- * The start of a body, short enough to show on the page.
+ * Logs an error on this server, with the License Key left out, and gives
+ * what the page is told in its place.
  *
- * @param {string} text a response body
- * @returns {string} at most its first 200 characters
+ * @param {any} error whatever was thrown
+ * @param {string} license the License Key, or an empty string
+ * @returns {{error: string}} the answer for the page
  */
-function trim (text) {
-  return text.length > 200 ? text.slice(0, 200) : text;
-}
-
-/**
- * A member of the cloud's answer, where it is there and is text.
- *
- * @param {any} parent the part of the answer that holds the member
- * @param {string} name the member's name
- * @returns {string|null} the text, or null
- */
-function read (parent, name) {
-  return parent !== null && typeof parent === 'object' &&
-    typeof parent[name] === 'string'
-    ? parent[name]
-    : null;
+function failed (error, license) {
+  const text = messageOf(error);
+  console.error('Human Confidence demo: ' +
+    (license ? text.split(license).join('[hidden]') : text));
+  return { error: READ_FAILED };
 }
 
 /**
@@ -157,127 +161,154 @@ function sendJson (response, status, body) {
 }
 
 /**
- * Builds the three routes that call the cloud. The License Key is held
- * here and only here, so the browser never sees it.
+ * A Property of the derived Element Data, as its value and the reason it
+ * has none, one of them null. A Property the answer left out throws when
+ * read, and its message is the reason.
+ *
+ * @param {object} derived the derived Element Data
+ * @param {string} name the Property's name
+ * @param {string} license the License Key, left out of any reason
+ * @returns {{value: (string|null), reason: (string|null)}} the value, or
+ * the reason there is none
+ */
+function propertyOf (derived, name, license) {
+  let reason;
+  try {
+    const property = derived[name];
+    if (property && property.hasValue) {
+      return { value: property.value, reason: null };
+    }
+    reason = (property && property.noValueMessage) || null;
+  } catch (error) {
+    reason = messageOf(error);
+  }
+  return {
+    value: null,
+    reason: license && reason ? reason.split(license).join('[hidden]') : reason
+  };
+}
+
+/**
+ * What the page is told for the two Properties.
+ *
+ * @param {{value: (string|null), reason: (string|null)}} source
+ * HumanConfidenceSource
+ * @param {{value: (string|null), reason: (string|null)}} level
+ * HumanConfidence
+ * @returns {object} the answer for the page
+ */
+function answerOf (source, level) {
+  return {
+    source: source.value,
+    humanConfidence: level.value,
+    humanConfidenceNullReason: level.reason,
+    humanConfidenceSourceNullReason: source.reason
+  };
+}
+
+/**
+ * Builds the routes. The License Key is held by the Pipeline here and only
+ * here, so the browser never sees it.
  *
  * @param {object} settings the settings
  * @param {string} settings.resource the Resource Key
  * @param {string} settings.license a License Key of the same account, or
  * an empty string
  * @param {string} settings.api the API base, ending in one slash
- * @param {Function} [settings.fetch] the HTTP transport, defaulting to the
- * global fetch. Tests give one.
- * @returns {{check: Function, passive: Function, redeem: Function}} the
- * routes
+ * @param {object} [settings.requestClient] the Cloud Request Engine's HTTP
+ * client. Tests give one.
+ * @returns {{page: Function, check: Function, passive: Function,
+ * humanConfidence: Function}} the routes
  */
-function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
-  // No call follows a redirect, so the License Key is only ever sent to
-  // the configured address.
-  const call = (url, options) => fetch(url, Object.assign(
-    { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'manual' },
-    options));
+function demoRoutes ({ resource, license, api, requestClient }) {
+  const engine = new CloudRequestEngine({
+    resourceKey: resource,
+    licenseKey: license,
+    requestedProperties: PROPERTIES,
+    baseURL: api,
+    requestClient
+  });
+  const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+    .add(engine)
+    .add(new DerivedCloudEngine())
+    .build();
 
-  const noRedeem = `The service at ${api} doesn't redeem Human Confidence.`;
-
-  // Calls hc/redeem with the sealed result and the License Key.
-  const redeemCall = (sealedResult) => {
-    const fields = { sealedResult, value: sealedResult };
-    if (license) {
-      fields.license = license;
-    }
-    return call(api + 'hc/redeem', {
-      method: 'POST',
-      body: new URLSearchParams(fields)
-    });
-  };
-
-  // What the passive step shows for a sealed result: the Value and source
-  // where it redeemed, and otherwise Medium and no source, with the
-  // status. The sealed result itself is never in the answer.
-  const redeemed = async (sealedResult) => {
-    const answer = await redeemCall(sealedResult);
-    const body = await answer.text();
-    if (answer.status === 404) {
-      return { error: noRedeem };
-    }
-    let result = null;
-    try {
-      result = JSON.parse(body);
-    } catch (notJson) {
-      result = null;
-    }
-    const status = read(result, 'status') || `HTTP ${answer.status}`;
-    const level = read(result, 'humanConfidence');
-    const source = read(result, 'humanConfidenceSource');
-    if (status === 'success' && level !== null && !isSealed(level) &&
-      source !== null) {
-      return { source, humanConfidence: level, status };
-    }
-    return {
-      source: null,
-      humanConfidence: NOT_REDEEMED,
-      status,
-      sourceReason: `The sealed result was not redeemed: ${status}.`
-    };
-  };
-
-  // The request headers the cloud reads, from its own list, fetched once.
-  // Only these are passed on, so headers such as Authorization stay here.
-  let headerNames = null;
-  const cloudHeaders = async () => {
-    if (headerNames === null) {
-      const answer = await call(api + 'evidencekeys');
-      const body = await answer.text();
-      if (!answer.ok) {
-        throw new Error(`HTTP ${answer.status}: ${trim(body)}`);
+  /**
+   * Processes a Flow Data with the visitor's request headers the cloud
+   * reads, the visitor's address and any more evidence, and reads the two
+   * Properties.
+   *
+   * @param {import('http').IncomingMessage} request the visitor's request
+   * @param {object} more more evidence
+   * @returns {Promise<object>} the two Properties, or the error
+   */
+  const read = async (request, more) => {
+    await engine.ready();
+    const flowData = pipeline.createFlowData();
+    // Only the headers the cloud reads are passed on, so headers such as
+    // Authorization stay here.
+    for (const [name, value] of Object.entries(request.headers)) {
+      const key = 'header.' + name.toLowerCase();
+      if (engine.evidenceKeyFilter.filterEvidenceKey(key)) {
+        flowData.evidence.add(key, String(value));
       }
-      const keys = JSON.parse(body);
-      headerNames = new Set((Array.isArray(keys) ? keys : [])
-        .filter((key) => /^header\./i.test(key))
-        .map((key) => key.slice(7).toLowerCase()));
     }
-    return headerNames;
+    // Behind a load balancer or CDN, use the visitor's address it passes
+    // on.
+    const ip = request.socket && request.socket.remoteAddress;
+    if (ip) {
+      flowData.evidence.add('server.client-ip',
+        ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, ''));
+    }
+    for (const [key, value] of Object.entries(more)) {
+      flowData.evidence.add(key, value);
+    }
+    let failure;
+    await flowData.process().catch((error) => { failure = error; });
+    const derived = flowData.tryGet('derived');
+    if (derived === undefined) {
+      return failed(failure, license);
+    }
+    return answerOf(propertyOf(derived, 'humanconfidencesource', license),
+      propertyOf(derived, 'humanconfidence', license));
   };
 
   return {
     /**
-     * Before the flow: this server asks the cloud which properties the
-     * Resource Key includes, and tells the page whether HumanConfidence
-     * is one of them.
+     * A new page: the engine gives it a page id and the address of the
+     * client script, which carries the transaction it keeps for the page.
+     *
+     * @returns {{page: string, script: string}} the page id and the script
+     * address
+     */
+    page () {
+      return engine.newHumanConfidencePage();
+    },
+
+    /**
+     * Before the flow: this server tells the page whether the Resource Key
+     * includes HumanConfidence, from the properties the engine found.
      *
      * @param {import('http').ServerResponse} response the response to
      * write
      */
     async check (response) {
       try {
-        const answer = await call(api + 'accessibleproperties?resource=' +
-          encodeURIComponent(resource));
-        const body = await answer.text();
-        if (!answer.ok) {
-          sendJson(response, 200,
-            { error: `HTTP ${answer.status}: ${trim(body)}` });
-          return;
-        }
-        const products = Object.values(JSON.parse(body).Products || {});
+        await engine.ready();
+        const derived = engine.flowElementProperties.derived || {};
         sendJson(response, 200, {
-          humanConfidence: products.some((product) =>
-            product !== null && typeof product === 'object' &&
-            Array.isArray(product.Properties) &&
-            product.Properties.some((property) =>
-              String(property && property.Name).toLowerCase() ===
-              'humanconfidence'))
+          humanConfidence: Object.keys(derived).includes('humanconfidence')
         });
       } catch (error) {
-        sendJson(response, 200, { error: messageOf(error) });
+        sendJson(response, 200, failed(error, license));
       }
     },
 
     /**
-     * Passive: this server asks the cloud for the visitor, with the
-     * visitor's headers and IP address. Where the answer holds a sealed
-     * result, this server redeems it and answers with what the redeem
-     * gave, so the page never receives the sealed result. A sealed result
-     * that does not redeem gives Medium and no source, with the status.
+     * Passive: the Pipeline processes the visitor's request, with the
+     * License Key, and this server reads the two Properties. With no
+     * License Key it makes no call, as a call with the Resource Key alone
+     * gets a sealed result.
      *
      * @param {import('http').IncomingMessage} request the visitor's
      * request
@@ -285,70 +316,39 @@ function demoRoutes ({ resource, license, api, fetch = globalThis.fetch }) {
      * write
      */
     async passive (request, response) {
+      if (!license) {
+        const none = { value: null, reason: PASSIVE_NEEDS_LICENSE };
+        sendJson(response, 200, answerOf(none, none));
+        return;
+      }
       try {
-        const names = await cloudHeaders();
-        const evidence = {};
-        for (const [name, value] of Object.entries(request.headers)) {
-          if (names.has(name.toLowerCase())) {
-            evidence[name.toLowerCase()] = String(value);
-          }
-        }
-        // Behind a load balancer or CDN, use the visitor's address it
-        // passes on. Set last, so no header can replace it.
-        const ip = request.socket && request.socket.remoteAddress;
-        if (ip) {
-          evidence['client-ip'] = ip.replace(
-            /^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
-        }
-        const answer = await call(api + resource + '.json', {
-          method: 'POST',
-          body: new URLSearchParams(evidence)
-        });
-        const body = await answer.text();
-        if (!answer.ok) {
-          sendJson(response, 200,
-            { error: `HTTP ${answer.status}: ${trim(body)}` });
-          return;
-        }
-        const derived = JSON.parse(body).derived;
-        const level = read(derived, 'humanconfidence');
-        if (isSealed(level)) {
-          sendJson(response, 200, await redeemed(level));
-          return;
-        }
-        sendJson(response, 200, {
-          source: read(derived, 'humanconfidencesource'),
-          humanConfidence: level
-        });
+        sendJson(response, 200, await read(request, {}));
       } catch (error) {
-        sendJson(response, 200, { error: messageOf(error) });
+        sendJson(response, 200, failed(error, license));
       }
     },
 
     /**
-     * Redeem: the page sends the sealed result, and this server redeems it
-     * with the License Key. The sealed result is sent as sealedResult, and
-     * as value too, the name a service released before sealedResult reads,
-     * so the call works with either. The answer goes back to the page as
-     * the cloud gave it.
+     * Read on the server: the page sends the sealed result and its page
+     * id, whatever the source, the Pipeline processes them as the Evidence
+     * query.humanconfidence and query.humanconfidencepage, and this server
+     * reads the two Properties.
      *
-     * @param {string} sealedResult the sealed result from the page
+     * @param {import('http').IncomingMessage} request the visitor's
+     * request
+     * @param {string} sealed the sealed result the page sent
+     * @param {string} page the page id the page sent
      * @param {import('http').ServerResponse} response the response to
      * write
      */
-    async redeem (sealedResult, response) {
+    async humanConfidence (request, sealed, page, response) {
       try {
-        const answer = await redeemCall(sealedResult);
-        const body = await answer.text();
-        if (answer.status === 404) {
-          sendJson(response, 200, { error: noRedeem });
-          return;
-        }
-        response.writeHead(answer.status,
-          { 'Content-Type': 'application/json' });
-        response.end(body);
+        sendJson(response, 200, await read(request, {
+          'query.humanconfidence': sealed,
+          'query.humanconfidencepage': page
+        }));
       } catch (error) {
-        sendJson(response, 502, { error: messageOf(error) });
+        sendJson(response, 200, failed(error, license));
       }
     }
   };
@@ -394,13 +394,15 @@ function main () {
     return;
   }
   if (!license) {
-    console.log('No _51DEGREES_LICENSE_KEY set. The page still shows ' +
-      'Passive and Active, but an account that holds License Keys can\'t ' +
-      'redeem without one, so the redeem status will be unreadable.');
+    console.log('No _51DEGREES_LICENSE_KEY set. The server skips the ' +
+      'passive step, and the Cloud Request Engine needs a License Key to ' +
+      'redeem a ' +
+      'sealed result, so after the browser tests HumanConfidence will be ' +
+      'Medium with no source.');
   }
 
   // The API base ends in exactly one slash, so every URL is the base plus
-  // a relative path. The page builds its own call from the same base.
+  // a relative path.
   const api = (endpoint || 'https://cloud.51degrees.com/api/v4/')
     .replace(/\/+$/, '') + '/';
   const routes = demoRoutes({ resource, license, api });
@@ -414,9 +416,11 @@ function main () {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store'
       });
+      // Each load is a new page, with its own page id and transaction.
+      const { page, script } = routes.page();
       response.end(readPage()
-        .replaceAll('__RESOURCE__', resource)
-        .replaceAll('__API__', api));
+        .replaceAll('__SCRIPT__', script)
+        .replaceAll('__PAGE__', page));
       return;
     }
     if (url.pathname === '/examples-main.min.css') {
@@ -432,15 +436,15 @@ function main () {
       await routes.passive(request, response);
       return;
     }
-    if (url.pathname === '/redeem' && request.method === 'POST') {
+    if (url.pathname === '/humanconfidence' && request.method === 'POST') {
       const form = await readForm(request);
       if (form === null) {
         response.writeHead(413, { Connection: 'close' });
         response.end();
         return;
       }
-      await routes.redeem(
-        form.get('sealedResult') || form.get('value') || '', response);
+      await routes.humanConfidence(request, form.get('humanconfidence') || '',
+        form.get('humanconfidencepage') || '', response);
       return;
     }
     response.writeHead(404);
@@ -452,7 +456,7 @@ function main () {
       `Human Confidence demo on http://localhost:${port}/, using ${api}`));
 }
 
-module.exports = { demoRoutes };
+module.exports = { demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE };
 
 if (require.main === module) {
   main();

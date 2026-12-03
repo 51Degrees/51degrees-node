@@ -143,6 +143,25 @@ test('the engine never sends a reserved name from evidence', async () => {
   expect(content['my-own-thing']).toBe('a value');
 });
 
+// The engine leaves a transaction or challenge from evidence out of the call
+// only where the request holds a humanconfidence value. Any other request
+// sends them, as the cloud service reads a transaction the caller issued on
+// an ordinary call. The humanconfidence cases are in
+// humanConfidenceRedeem.test.js.
+test('the engine sends the caller\'s transaction and challenge where there ' +
+  'is no humanconfidence value', async () => {
+  const content = await sendEvidence({
+    'query.transaction': 'issued_by_the_caller',
+    'header.Challenge': 'challenge_by_the_caller',
+    'query.my-own-thing': 'a value'
+  });
+
+  expect(content.transaction).toBe('issued_by_the_caller');
+  expect(content.Challenge).toBe('challenge_by_the_caller');
+  expect(content.humanconfidence).toBeUndefined();
+  expect(content['my-own-thing']).toBe('a value');
+});
+
 // A web integration adds the web request itself under server.http-request.
 // It is a view of the whole request and not a value to send, so the
 // specification at e972d136 says it MUST be left out.

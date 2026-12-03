@@ -40,11 +40,56 @@ const failureReason = function (err) {
   return err.code || '';
 };
 
+// The status codes of a redirect, which a request never follows:
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-request-engine.md#http-requests
+const redirects = [301, 302, 303, 307, 308];
+
+/**
+ * Whether a status code is a redirect.
+ *
+ * @param {number} statusCode the status code
+ * @returns {boolean} true for a redirect
+ */
+const isRedirect = function (statusCode) {
+  return redirects.includes(statusCode);
+};
+
+/**
+ * Whether a status code is a failure, being a redirect, or any status from
+ * 400.
+ *
+ * @param {number} statusCode the status code
+ * @returns {boolean} true for a failure
+ */
+const failed = function (statusCode) {
+  return isRedirect(statusCode) || statusCode > 399;
+};
+
+/**
+ * The headers of a response, without the Location of a redirect, as a
+ * request never goes there.
+ *
+ * @param {object} resp the response
+ * @returns {object|undefined} the headers
+ */
+const headersOf = function (resp) {
+  if (resp === undefined || resp === null) {
+    return undefined;
+  }
+  if (isRedirect(resp.statusCode) === false) {
+    return resp.headers;
+  }
+  const headers = Object.assign({}, resp.headers);
+  delete headers.location;
+  return headers;
+};
+
 /**
  * Settles a request from its response. It rejects with a
- * {@link RequestClientError} for a failure status, or when the connection
- * fails before the content has all arrived, and otherwise resolves with
- * the content.
+ * {@link RequestClientError} for a failure status, a redirect included, or
+ * when the connection fails before the content has all arrived, and
+ * otherwise resolves with the content. A redirect is never followed, and
+ * its Location is left out of the headers.
  *
  * @param {import('http').IncomingMessage} resp the response
  * @param {Function} resolve resolves the request's promise
@@ -53,8 +98,8 @@ const failureReason = function (err) {
 const readResponse = function (resp, resolve, reject) {
   let data = '';
   const result = {
-    headers: resp.headers,
-    statusCode: resp.statusCode
+    headers: headersOf(resp),
+    statusCode: resp ? resp.statusCode : undefined
   };
 
   resp.on('data', (chunk) => {
@@ -68,8 +113,7 @@ const readResponse = function (resp, resolve, reject) {
 
   resp.on('end', () => {
     result.content = data;
-    // If response from cloud is not 2** / 3**, reject with error
-    if (resp.statusCode > 399) {
+    if (failed(resp.statusCode)) {
       reject(new RequestClientError(
         `The request failed with status ${resp.statusCode}`, result));
     } else {
@@ -90,9 +134,10 @@ class RequestClient {
    * @param {AbortSignal} [options.signal] stops the request, wherever it
    * has got to, when it is aborted
    * @returns {Promise<string>} the content of the response. A response with
-   * a failure status, or no response, rejects with a
+   * a failure status, a redirect included, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
-   * content of the response, or the reason there was none
+   * content of the response, or the reason there was none. A redirect is
+   * never followed, and its Location is left out of the headers
    */
   post (url, data, origin, options) {
     let httpModule;
@@ -152,9 +197,10 @@ class RequestClient {
    * @param {AbortSignal} [options.signal] stops the request, wherever it
    * has got to, when it is aborted
    * @returns {Promise<string>} the content of the response. A response with
-   * a failure status, or no response, rejects with a
+   * a failure status, a redirect included, or no response, rejects with a
    * {@link RequestClientError} that holds the headers, status code and
-   * content of the response, or the reason there was none
+   * content of the response, or the reason there was none. A redirect is
+   * never followed, and its Location is left out of the headers
    */
   get (url, origin, options) {
     let httpModule;

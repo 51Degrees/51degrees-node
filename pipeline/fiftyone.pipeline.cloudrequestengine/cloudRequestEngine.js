@@ -28,17 +28,45 @@ const BasicListEvidenceKeyFilter = require('fiftyone.pipeline.core')
   .BasicListEvidenceKeyFilter;
 const EvidenceKeyFilter = require('fiftyone.pipeline.core')
   .EvidenceKeyFilter;
-const LicenseKeys = require('fiftyone.pipeline.core').LicenseKeys;
 const sharedValues = require('./sharedValues');
 const errorMessages = require('./errorMessages');
 const RequestClient = require('./requestClient');
 const RequestClientError = require('./requestClientError');
 const CloudRequestError = require('./cloudRequestError');
 const CloudDiscoveryState = require('./cloudDiscoveryState');
+const humanConfidence = require('./humanConfidence');
 
-// Names the cloud service reads its credentials and property list from,
-// which Evidence must not supply under any prefix or in any letter case.
-const reservedFields = ['resource', 'license', 'licence', 'values'];
+// Names the cloud service reads its credentials, property list and sealed
+// Human Confidence result from, which Evidence must not supply under any
+// prefix or in any letter case. The engine sends the sealed result itself,
+// and only from query.humanconfidence, so a value under a header, a cookie,
+// another prefix or none is never sent. The page a sealed result came from
+// is only for the engine, so it is not sent either.
+const reservedFields = [
+  'resource', 'license', 'licence', 'values',
+  'humanconfidence', 'humanconfidencepage'
+];
+
+// The transaction and its older name challenge, which Evidence must not
+// supply where the request holds a humanconfidence value. Any other request
+// sends them, as the cloud service reads a transaction the caller issued on
+// an ordinary call.
+const transactionFields = ['transaction', 'challenge'];
+
+// Names whose values are never written to a log entry: the sealed Human
+// Confidence result, the transaction and the License Key.
+const secretFields = [
+  'humanconfidence', 'transaction', 'challenge', 'license', 'licence'
+];
+
+// The transactions each engine has given to pages, kept where no consumer
+// can read them.
+const transactionStores = new WeakMap();
+
+// For a Flow Data whose request carries a sealed Human Confidence result,
+// the sealed result and the transaction, which no message built from its
+// Evidence may hold.
+const messageSecrets = new WeakMap();
 
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
@@ -428,6 +456,41 @@ function reportUnloggedBuildFailure (engine, flowData) {
   }
 }
 
+/**
+ * Notes why a request's sealed Human Confidence result was not redeemed
+ * where discovery failed before the call. A missing License Key or page
+ * transaction comes first, as it would have stopped the redemption anyway.
+ * In a recovery period no request was made, so the page's transaction is
+ * left for a later request. Otherwise the request failed, and the page's
+ * transaction is taken, as the call would have taken it.
+ *
+ * @param {CloudRequestEngine} engine the engine processing
+ * @param {FlowData} flowData the flow data being processed
+ * @param {*} errors what discovery failed with
+ */
+function noteDiscoveryFailed (engine, flowData, errors) {
+  if (humanConfidence.sealedResult(flowData.evidence) === undefined) {
+    return;
+  }
+  const store = transactionStores.get(engine);
+  const page = humanConfidence.pageOf(flowData.evidence);
+  const reasons = humanConfidence.notRedeemedReasons;
+  if (heldBackErrors.has(errors)) {
+    humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+      ? reasons.noLicenseKey
+      : store.holds(page)
+        ? reasons.noRequest
+        : reasons.noTransaction);
+    return;
+  }
+  const transaction = store.take(page);
+  humanConfidence.noteNotRedeemed(flowData, engine.licenseKey === ''
+    ? reasons.noLicenseKey
+    : transaction === undefined
+      ? reasons.noTransaction
+      : reasons.requestFailed);
+}
+
 // For each Pipeline, whether only elements that read lazy properties with
 // getAsync run after each Cloud Request Engine in it.
 const asyncReadersFollow = new WeakMap();
@@ -789,6 +852,8 @@ class CloudRequestEngine extends Engine {
     // Properties of connected FlowElements
     this.flowElementProperties = {};
 
+    transactionStores.set(this, new humanConfidence.Transactions());
+
     if (discoveryStateGiven(discoveryState)) {
       // A saved copy is used in place of the discovery requests
       // (cloud-request-engine.md lines 307 to 314).
@@ -819,6 +884,31 @@ class CloudRequestEngine extends Engine {
     return keys === undefined || properties === undefined
       ? undefined
       : new CloudDiscoveryState(keys, properties);
+  }
+
+  /**
+   * Starts a page that runs the 51Degrees browser tests. The engine gives
+   * the page a new transaction and keeps it, so a sealed Human Confidence
+   * result the page sends back redeems only for that page, and only once.
+   * Put script in the page as the address of the 51Degrees client script.
+   * The page sends the sealed result back as the humanconfidence parameter
+   * and page as the humanconfidencepage parameter, and the web integration
+   * adds them as the Evidence query.humanconfidence and
+   * query.humanconfidencepage.
+   *
+   * @returns {{page: string, script: string}} the page, and the address of
+   * the client script for it
+   */
+  newHumanConfidencePage () {
+    if (this.resourceKey === '') {
+      throw new Error(errorMessages.humanConfidencePageNeedsResourceKey);
+    }
+    const { page, transaction } = transactionStores.get(this).issue();
+    return {
+      page,
+      script: this.baseURL + encodeURIComponent(this.resourceKey) +
+        '.js?transaction=' + encodeURIComponent(transaction)
+    };
   }
 
   /**
@@ -911,6 +1001,11 @@ class CloudRequestEngine extends Engine {
       flowElement: this,
       contents: { properties: this.properties }
     });
+    if (humanConfidence.sealedResult(flowData.evidence) !== undefined) {
+      // A sealed result redeems once, so its answer is for this request
+      // alone (caching.md, "Values created for one request").
+      cacheableData.set(data, false);
+    }
     data.addLazyProperty('cloud', this.getData(flowData));
     if (this.cache && carriesPerRequestEvidence(flowData)) {
       madeForOneRequest.add(data);
@@ -1002,7 +1097,7 @@ class CloudRequestEngine extends Engine {
     reportUnloggedBuildFailure(this, flowData);
     reportOldEndpointVariable(this, flowData);
     if (this.keysAndPropertiesFetched) {
-      return super.process(flowData);
+      return this.processWithCache(flowData);
     }
     // One fetch at a time, shared by the requests that wait on it.
     if (this.discovery === undefined) {
@@ -1010,10 +1105,27 @@ class CloudRequestEngine extends Engine {
         this.discovery = undefined;
       });
     }
-    return this.discovery.then(() => super.process(flowData), (errors) => {
-      countDiscoveryFailure(this, errors);
-      throw errors;
-    });
+    return this.discovery.then(() => this.processWithCache(flowData),
+      (errors) => {
+        countDiscoveryFailure(this, errors);
+        noteDiscoveryFailed(this, flowData, errors);
+        throw errors;
+      });
+  }
+
+  /**
+   * Processes through the cache, except for a request that carries a
+   * sealed Human Confidence result, which is neither served from the cache
+   * nor stored in it, so it always goes to the cloud service.
+   *
+   * @param {FlowData} flowData FlowData to process
+   * @returns {Promise} resolved once the FlowData is processed
+   */
+  processWithCache (flowData) {
+    if (humanConfidence.sealedResult(flowData.evidence) !== undefined) {
+      return Promise.resolve(this.processInternal(flowData));
+    }
+    return super.process(flowData);
   }
 
   /**
@@ -1069,20 +1181,44 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
+   * Text for a log entry or an error message, with the License Key left out
+   * whole, and each key in it where the setting holds several. No part of
+   * the key is kept, as human-confidence.md asks for every message the
+   * engine builds from a request or a response:
+   * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+   *
+   * @param {*} text the text
+   * @param {Array<string|undefined>} [withheld] other values to leave out,
+   * such as a sealed Human Confidence result and its transaction
+   * @returns {string} the text without them
+   */
+  hideSecrets (text, withheld = []) {
+    const keys = this.licenseKey === ''
+      ? []
+      : [this.licenseKey].concat(this.licenseKey.split(/[,|]/)
+          .map((key) => key.trim())
+          .filter((key) => key !== ''));
+    return humanConfidence.hide(String(text), withheld.concat(keys));
+  }
+
+  /**
    * Logs each entry of the warnings array of a cloud response as a warning,
-   * with the license key masked as it is in the errors, because the cloud's
-   * text can name the key it was sent.
+   * with the License Key left out, because the cloud's text can name the
+   * key it was sent.
    *
    * @param {*} answer the response, parsed from JSON
    * @param {Array<object>} pipelines the pipelines to log to
+   * @param {Array<string|undefined>} [withheld] for a request that carries a
+   * sealed Human Confidence result, the other values the warnings must not
+   * hold
    */
-  logWarnings (answer, pipelines) {
+  logWarnings (answer, pipelines, withheld = []) {
     if (answer === null || typeof answer !== 'object' ||
       Array.isArray(answer.warnings) === false) {
       return;
     }
     for (const warning of answer.warnings) {
-      const text = LicenseKeys.mask(String(warning), this.licenseKey);
+      const text = this.hideSecrets(warning, withheld);
       for (const pipeline of pipelines || []) {
         pipeline.log('warn', text);
       }
@@ -1107,14 +1243,34 @@ class CloudRequestEngine extends Engine {
       ? response
       : {};
 
+    // A redirect is never followed, whatever credential the request
+    // carries. Its error names the endpoint and the status code, with the
+    // Resource Key in the route left out as the License Key is. Its headers
+    // leave out the Location, as the request never goes there:
+    // https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-request-engine.md#http-requests
+    if (response !== null && typeof response === 'object' &&
+      [301, 302, 303, 307, 308].includes(response.statusCode)) {
+      const headers = Object.assign({}, response.headers);
+      for (const name of Object.keys(headers)) {
+        if (name.toLowerCase() === 'location') {
+          delete headers[name];
+        }
+      }
+      return [new CloudRequestError(
+        this.hideSecrets(`Cloud service at '${url}' returned status code ` +
+          `'${response.statusCode}', a redirect, which is not followed.`,
+        [this.resourceKey]),
+        headers,
+        response.statusCode)];
+    }
+
     // The cloud's errors can name the license key it was sent, so the key
-    // is masked before the text goes into an error.
-    const licenseKey = this.licenseKey;
+    // is left out before the text goes into an error.
     const errors = this.getErrorMessages(content, url);
     const cloudErrors = [];
-    errors.forEach(function (errorText) {
+    errors.forEach((errorText) => {
       cloudErrors.push(new CloudRequestError(
-        LicenseKeys.mask(errorText, licenseKey),
+        this.hideSecrets(errorText),
         answer.headers,
         answer.statusCode));
     });
@@ -1133,7 +1289,7 @@ class CloudRequestEngine extends Engine {
         message = 'Error parsing response - ' + content;
       }
       cloudErrors.push(new CloudRequestError(
-        LicenseKeys.mask(message, licenseKey),
+        this.hideSecrets(message),
         answer.headers,
         answer.statusCode));
     }
@@ -1143,7 +1299,7 @@ class CloudRequestEngine extends Engine {
 
   /**
    * The errors an answer with a success status carries, being one for each
-   * entry of its errors array, with the license key masked, or one saying
+   * entry of its errors array, with the license key left out, or one saying
    * the answer is empty. An answer that is not JSON is left to its reader.
    *
    * @param {string} body the answer
@@ -1165,9 +1321,8 @@ class CloudRequestEngine extends Engine {
       Array.isArray(answer.errors) === false) {
       return [];
     }
-    const licenseKey = this.licenseKey;
     return answer.errors.map((text) => new CloudRequestError(
-      LicenseKeys.mask(String(text), licenseKey)));
+      this.hideSecrets(text)));
   }
 
   /**
@@ -1285,6 +1440,33 @@ class CloudRequestEngine extends Engine {
     // Only the Pipeline is kept, to log to once the response arrives.
     const logTo = { pipeline: flowData.pipeline };
 
+    // A sealed Human Confidence result is redeemed in this call, with the
+    // transaction kept for its page and the configured License Key.
+    const sealed = humanConfidence.sealedResult(flowData.evidence);
+    let transaction;
+    if (sealed !== undefined) {
+      transaction = transactionStores.get(this)
+        .take(humanConfidence.pageOf(flowData.evidence));
+    }
+    const redeems = sealed !== undefined && transaction !== undefined &&
+      this.licenseKey !== '';
+    // Where the call can't redeem the sealed result, the reason is known
+    // now, and it stands whatever the call gives.
+    let notRedeemed;
+    if (sealed !== undefined && redeems === false) {
+      notRedeemed = this.licenseKey === ''
+        ? humanConfidence.notRedeemedReasons.noLicenseKey
+        : humanConfidence.notRedeemedReasons.noTransaction;
+      humanConfidence.noteNotRedeemed(flowData, notRedeemed);
+    }
+    // On a request that carries a sealed result, no message holds it or the
+    // transaction, as no message ever holds the License Key.
+    const withheld = sealed === undefined ? [] : [sealed, transaction];
+    messageSecrets.set(flowData, withheld);
+    const clean = (errors) => withheld.length === 0
+      ? errors
+      : errors.map((error) => hideIn(engine, error, withheld));
+
     // A resource key names the route. A license key on its own has no
     // resource key to put there, so it uses the route that takes none.
     const url = this.resourceKey !== ''
@@ -1303,8 +1485,24 @@ class CloudRequestEngine extends Engine {
       if (engine.licenseKey !== '') {
         content.license = engine.licenseKey;
       }
-      if (engine.requestedProperties.length > 0) {
-        content.values = engine.requestedProperties.join(',');
+      const values = engine.requestedProperties.slice();
+      if (redeems) {
+        // The sealed result is sent as it arrived, and only where it can be
+        // redeemed, with the one transaction the engine kept. getContent
+        // leaves out every other value under these names.
+        content.humanconfidence = sealed;
+        content.transaction = transaction;
+        // The added names are not in the configured list, so the report of
+        // the properties the answer left out does not change.
+        for (const added of humanConfidence.requestedProperties) {
+          const wanted = added.toLowerCase();
+          if (values.every((name) => name.toLowerCase() !== wanted)) {
+            values.push(added);
+          }
+        }
+      }
+      if (values.length > 0) {
+        content.values = values.join(',');
       }
 
       timedRequest(engine, url, (options) => engine.requestClient.post(
@@ -1319,9 +1517,12 @@ class CloudRequestEngine extends Engine {
           } catch (e) {
             answer = undefined;
           }
-          engine.logWarnings(answer, [logTo.pipeline]);
-          const failures = engine.answerErrors(body, url);
+          engine.logWarnings(answer, [logTo.pipeline], withheld);
+          const failures = clean(engine.answerErrors(body, url));
           if (failures.length > 0) {
+            if (redeems && humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
+            }
             self.errors = failures;
             reject(failures);
             return;
@@ -1329,10 +1530,34 @@ class CloudRequestEngine extends Engine {
 
           engine.reportPropertiesNotCovered(logTo, body);
 
+          if (sealed !== undefined) {
+            // An answer that is not a JSON object, such as text, null or a
+            // list, answers nothing, so the Values are set in an empty one.
+            const answered = answer !== null && typeof answer === 'object' &&
+              Array.isArray(answer) === false
+              ? answer
+              : {};
+            humanConfidence.setValues(answered, notRedeemed);
+            body = JSON.stringify(answered);
+          }
+
           resolve(body);
         }).catch(function (response) {
-          self.errors = engine.getErrorsFromResponse(response, url);
-          reject(self.errors);
+          const failures = clean(engine.getErrorsFromResponse(response, url));
+          if (redeems && response !== null && typeof response === 'object' &&
+            typeof response.content === 'string') {
+            let answer;
+            try {
+              answer = JSON.parse(response.content);
+            } catch (e) {
+              answer = undefined;
+            }
+            if (humanConfidence.errorsNameValue(answer)) {
+              humanConfidence.markNotCovered(failures);
+            }
+          }
+          self.errors = failures;
+          reject(failures);
         });
     });
   }
@@ -1431,14 +1656,23 @@ class CloudRequestEngine extends Engine {
 
     const evidence = this.sendableEvidence(flowData.evidence);
 
+    // A transaction or challenge from the request is left out only where
+    // the request carries a sealed result, or a value named humanconfidence
+    // under another key.
+    const dropTransactions =
+      humanConfidence.sealedResult(flowData.evidence) !== undefined ||
+      Object.keys(evidence).some((key) =>
+        fieldName(key) === 'humanconfidence' &&
+        key.toLowerCase() !== 'query.humanconfidence');
+
     // Add the other evidence lowest precedence first.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'other'), dropTransactions);
     // Add cookie evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'cookie'), dropTransactions);
     // Add header evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'header'), dropTransactions);
     // Add query evidence.
-    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'));
+    this.addQueryData(flowData, queryData, evidence, this.getSelectedEvidence(evidence, 'query'), dropTransactions);
 
     return queryData;
   }
@@ -1490,8 +1724,12 @@ class CloudRequestEngine extends Engine {
    * @param {Evidence} allEvidence All evidence in the flow data. This is used to
    * report which evidence keys are conflicting.
    * @param {object} evidence Evidence to add to the query Data.
+   * @param {boolean} [dropTransactions] true where a transaction or
+   * challenge from the request is left out, being where the request holds a
+   * humanconfidence value
    */
-  addQueryData (flowData, queryData, allEvidence, evidence) {
+  addQueryData (flowData, queryData, allEvidence, evidence,
+    dropTransactions = false) {
     // The names already added, by their lower case form, so a name in other
     // letters is found with one read.
     const added = new Map();
@@ -1512,7 +1750,9 @@ class CloudRequestEngine extends Engine {
         : evidenceKey;
 
       // Evidence never supplies the request's own fields.
-      if (reservedFields.includes(suffix.toLowerCase())) {
+      if (reservedFields.includes(suffix.toLowerCase()) ||
+        (dropTransactions &&
+          transactionFields.includes(suffix.toLowerCase()))) {
         continue;
       }
 
@@ -1536,7 +1776,7 @@ class CloudRequestEngine extends Engine {
           for (const [key, value] of Object.entries(allEvidence)) {
             if (key.toLowerCase() !== evidenceKey.toLowerCase() &&
               key.toLowerCase().includes(lowerSuffix)) {
-              conflicts[key] = value;
+              conflicts[key] = shownValue(key, value);
             }
           }
 
@@ -1551,9 +1791,13 @@ class CloudRequestEngine extends Engine {
           const warningMessage = util.format(
             errorMessages.evidenceConflict,
             evidenceKey,
-            evidenceValue,
+            shownValue(evidenceKey, evidenceValue),
             conflictStr);
-          flowData.pipeline.log('warn', warningMessage);
+          // A value under any other name may still be the sealed result,
+          // the transaction or the License Key, so each is left out by its
+          // value as well.
+          flowData.pipeline.log('warn', this.hideSecrets(warningMessage,
+            messageSecrets.get(flowData) || []));
         }
         // Replace the existing field, name and value, so the name sent is
         // the winning key's.
@@ -1610,6 +1854,47 @@ class CloudRequestEngine extends Engine {
   hasKeyPrefix (itemKey, prefix) {
     return itemKey.toLowerCase().startsWith(prefix.toLowerCase() + '.');
   }
+}
+
+/**
+ * The value of an evidence key as a log entry shows it. A sealed Human
+ * Confidence result, a transaction and a License Key are never shown.
+ *
+ * @param {string} key the evidence key
+ * @param {*} value its value
+ * @returns {*} the value, or a placeholder for one that is never shown
+ */
+function shownValue (key, value) {
+  return secretFields.includes(fieldName(key)) ? humanConfidence.hidden : value;
+}
+
+/**
+ * The name an evidence key sends, being the text after its first dot, or
+ * the whole key where there is no dot, in lower case.
+ *
+ * @param {string} key the evidence key
+ * @returns {string} the name
+ */
+function fieldName (key) {
+  const separatorIndex = key.indexOf('.');
+  return (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
+    .toLowerCase();
+}
+
+/**
+ * An error with the given values and the License Key left out of its
+ * message.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {CloudRequestError} error the error
+ * @param {Array<string|undefined>} withheld the values to leave out
+ * @returns {CloudRequestError} an error with the same status and headers
+ */
+function hideIn (engine, error, withheld) {
+  return new CloudRequestError(
+    engine.hideSecrets(error.message, withheld),
+    error.responseHeaders,
+    error.httpStatusCode);
 }
 
 /**

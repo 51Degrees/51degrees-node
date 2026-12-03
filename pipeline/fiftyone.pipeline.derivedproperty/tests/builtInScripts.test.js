@@ -28,7 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const pkg = require('..');
-const { SUBMODULE } = require('./helpers');
+const { SUBMODULE, SourceElement, pipelineOf } = require('./helpers');
 
 const SCRIPTS = path.join(SUBMODULE, 'scripts');
 
@@ -82,4 +82,110 @@ test('an unknown built in script names the ones there are', () => {
       `scripts in this package are ${pkg.builtInScriptNames().join(', ')}. ` +
       'A script from your own environment is added with scriptFiles ' +
       'rather than scripts');
+});
+
+// human-confidence.md, "Where the sealed result is not redeemed": nothing in
+// a Pipeline of this element redeems a sealed result, with or without a
+// Cloud Request Engine, so a request that carries one gives Medium and no
+// source, never a High or Low.
+describe('HumanConfidence on a request that carries a sealed result', () => {
+  const NOTHING_REDEEMS = 'No value: nothing in the Pipeline redeems the ' +
+    'sealed result. Add a Cloud Request Engine with a License Key valid for ' +
+    'Human Confidence, as the package documentation shows.';
+
+  /**
+   * Checks HumanConfidence is Medium and HumanConfidenceSource has no value,
+   * with the message that nothing in the Pipeline redeems.
+   *
+   * @param {object} flowData the processed Flow Data
+   */
+  const expectNotRedeemed = (flowData) => {
+    expect(flowData.derived.humanconfidence.value).toBe('Medium');
+    const source = flowData.derived.humanconfidencesource;
+    expect(source.hasValue).toBe(false);
+    expect(source.noValueMessage).toBe(NOTHING_REDEEMS);
+  };
+
+  const run = async (evidence, before = []) => {
+    const pipeline = pipelineOf([
+      ...before,
+      // A crawler, so the request alone gives Low.
+      new SourceElement('device', {
+        IsCrawler: true,
+        HasWebDriver: 'False',
+        IsHeadless: false,
+        IsVisible: 'True',
+        BrowserReleaseYear: 2026,
+        BrowserReleaseAge: 1,
+        BrowserPreviewYear: 0,
+        BrowserPreviewAge: 0
+      }),
+      new SourceElement('ip', {
+        HumanProbability: 9, ConnectionType: 'Broadband'
+      }),
+      new pkg.DerivedPropertyElementBuilder()
+        .addBuiltInScript('HumanConfidence')
+        .build()
+    ]);
+    const flowData = pipeline.createFlowData();
+    for (const [key, value] of Object.entries(evidence)) {
+      flowData.evidence.add(key, value);
+    }
+    await flowData.process();
+    return flowData;
+  };
+
+  test('is Medium, with no source and the reason', async () => {
+    const flowData = await run({ 'Query.HumanConfidence': 'aSealedResult' });
+    expectNotRedeemed(flowData);
+    expect(flowData.errors).toEqual({});
+  });
+
+  // An element under 'cloud' stands in for the Cloud Request Engine. With
+  // one in the Pipeline, nothing here asks it to redeem the sealed result.
+  test('is Medium, with no source and the reason, in a Pipeline with a ' +
+    'Cloud Request Engine', async () => {
+    const flowData = await run({ 'query.humanconfidence': 'aSealedResult' },
+      [new SourceElement('cloud', { cloud: '{}' }, { wrap: false })]);
+    expectNotRedeemed(flowData);
+    expect(flowData.errors).toEqual({});
+  });
+
+  test.each([
+    ['no sealed result', {}],
+    ['an empty one', { 'query.humanconfidence': '' }],
+    ['one under a header', { 'header.humanconfidence': 'aSealedResult' }]
+  ])('is worked out as before with %s', async (name, evidence) => {
+    const flowData = await run(evidence);
+    expect(flowData.derived.humanconfidence.value).toBe('Low');
+  });
+
+  // Empty or only white space, as .NET's String.IsNullOrWhiteSpace has it,
+  // is not a sealed result.
+  test.each([
+    ['one space', ' '],
+    ['a tab and a space', '\t '],
+    ['.NET white space only',
+      String.fromCharCode(0x85, 0xA0, 0x2028, 0x3000)]
+  ])('is worked out as with no sealed result for %s', async (name, blank) => {
+    const shown = (flowData) => Object.fromEntries(
+      ['humanconfidence', 'humanconfidencesource'].map((key) => {
+        try {
+          return [key, flowData.derived[key].value];
+        } catch (error) {
+          return [key, { error: error.message }];
+        }
+      }));
+    const none = await run({});
+    const flowData = await run({ 'query.humanconfidence': blank });
+    expect(shown(flowData)).toEqual(shown(none));
+    expect(flowData.derived.humanconfidence.value).toBe('Low');
+  });
+
+  test('is Medium with no source for a value .NET does not count as white ' +
+    'space', async () => {
+    const flowData = await run(
+      { 'query.humanconfidence': String.fromCharCode(0xFEFF) });
+    expectNotRedeemed(flowData);
+  });
 });

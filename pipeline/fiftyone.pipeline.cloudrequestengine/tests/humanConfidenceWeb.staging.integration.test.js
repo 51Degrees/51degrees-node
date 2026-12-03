@@ -20,18 +20,17 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-// The Human Confidence web example's passive route, run against the
+// The Human Confidence web example's read on the server, run against the
 // staging cloud service with a Bespoke resource key the staging cloud
-// resolves. The call presents the Resource Key alone, so the cloud seals
-// HumanConfidence, and the route redeems the sealed result with no License
-// Key. The page has to get High, Medium or Low and never the sealed
-// result. Where the redeem succeeded the source is Passive, because no
-// browser tests have run, and otherwise HumanConfidence is Medium with no
-// source. The test reads the service from CLOUD_STAGING_ENDPOINT and the
-// key from RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when
-// either is not set, because a cloud test that passes without calling the
-// cloud has proved nothing. The key and the sealed result are never
-// printed.
+// resolves and no License Key, as the page sends it when the client script
+// gives no sealed result. A call with the Resource Key alone gets
+// HumanConfidence as a sealed result, whatever the source, so the cloud's
+// own answer has to hold one, and the example reads no level from it. The
+// production cloud does not serve HumanConfidenceSource yet, so the test
+// reads the service from CLOUD_STAGING_ENDPOINT and the key from
+// RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when either is
+// not set, because a cloud test that passes without calling the cloud has
+// proved nothing. The key is never printed.
 
 const { demoRoutes } = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
@@ -39,33 +38,33 @@ const live = require('./humanConfidenceLive');
 
 const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 
-// The levels HumanConfidence takes.
-const LEVELS = ['High', 'Medium', 'Low'];
+// Every value the level has. A HumanConfidence that is none of them is a
+// sealed result.
+const LEVELS = ['High', 'Medium', 'Low', 'Unknown'];
 
 describe('Human Confidence example against the staging cloud service', () => {
   jest.setTimeout(30000);
 
-  test('the passive answer redeems the sealed result and never shows it',
+  test('a call with the Resource Key alone gets a sealed result',
     async () => {
       const api = live.stagingApi();
       if (!resource) {
         throw new Error(live.noKeyMessage(live.BESPOKE_KEY_NAME,
           'Bespoke', 'HumanConfidence and HumanConfidenceSource'));
       }
+      const cloud = live.keepingAnswers();
       const response = live.fakeResponse();
       await demoRoutes({
-        resource, license: '', api, fetch: live.namingTheProperties
-      }).passive(live.visitor, response);
+        resource, license: '', api, requestClient: cloud.requestClient
+      }).humanConfidence(live.visitor, '', '', response);
 
       const answer = JSON.parse(response.body);
       expect(answer.error).toBeUndefined();
-      // Each check fails without showing the sealed result itself.
-      expect(LEVELS.includes(answer.humanConfidence)).toBe(true);
-      if (answer.status === 'success') {
-        expect(answer.source).toBe('Passive');
-      } else {
-        expect(answer.humanConfidence).toBe('Medium');
-        expect(answer.source).toBeNull();
-      }
+      expect(answer.humanConfidence).toBeNull();
+
+      expect(cloud.bodies).toHaveLength(1);
+      const sealed = JSON.parse(cloud.bodies[0]).derived.humanconfidence;
+      expect(sealed).toEqual(expect.stringMatching(/\S/));
+      expect(LEVELS).not.toContain(sealed);
     });
 });

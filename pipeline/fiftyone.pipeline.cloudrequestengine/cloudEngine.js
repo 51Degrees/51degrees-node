@@ -24,6 +24,7 @@ const util = require('util');
 const engines = require('fiftyone.pipeline.engines');
 const core = require('fiftyone.pipeline.core');
 const errorMessages = require('./errorMessages');
+const humanConfidence = require('./humanConfidence');
 const Engine = engines.Engine;
 const AspectDataDictionary = engines.AspectDataDictionary;
 const AspectPropertyValue = core.AspectPropertyValue;
@@ -155,19 +156,6 @@ class CloudEngine extends Engine {
   }
 
   /**
-   * Processes every request without a cache. A cache set on the engine
-   * since it was made is dropped, with the warning logged to the Pipeline,
-   * and never read from or stored in.
-   *
-   * @param {FlowData} flowData FlowData to process
-   * @returns {Promise<void>} Completion promise
-   */
-  process (flowData) {
-    this.ignoreCache((message) => flowData.pipeline.log('warn', message));
-    return Promise.resolve(this.processInternal(flowData));
-  }
-
-  /**
    * Waits for the Cloud Request Engine's raw JSON response. A failed
    * request is recorded once, as the Cloud Request Engine's error, and
    * gives undefined, so the cloud engine adds no data and no error of its
@@ -178,7 +166,12 @@ class CloudEngine extends Engine {
    */
   readResponse (flowData) {
     const cloud = flowData.get('cloud');
-    return cloud.getAsync('cloud').catch(function () {
+    const engine = this;
+    return cloud.getAsync('cloud').catch(function (failure) {
+      if (engine.dataKey === humanConfidence.derivedKey) {
+        humanConfidence.noteNotRedeemed(flowData,
+          humanConfidence.failureReason(failure));
+      }
       cloud.recordLazyFailures(flowData);
       return undefined;
     });
@@ -248,6 +241,12 @@ class CloudEngine extends Engine {
         });
       }
 
+      if (engine.dataKey === humanConfidence.derivedKey) {
+        humanConfidence.keepValues(result,
+          humanConfidence.sealedResult(flowData.evidence) !== undefined,
+          AspectPropertyValue, (key) => missingReason(engine, key));
+      }
+
       const data = new AspectDataDictionary(
         {
           flowElement: engine,
@@ -257,6 +256,69 @@ class CloudEngine extends Engine {
       flowData.setElementData(data);
     });
   }
+
+  /**
+   * Processes every request without a cache. A cache set on the engine
+   * since it was made is dropped, with the warning logged to the Pipeline,
+   * and never read from or stored in. For the derived element on a request
+   * that carries a sealed Human Confidence result, gives HumanConfidence
+   * Medium and HumanConfidenceSource no value, with a message that says
+   * why, wherever there is no response to read. A failed request is then
+   * recorded once, as the Cloud Request Engine's error, and this engine adds
+   * no error of its own.
+   *
+   * @param {FlowData} flowData FlowData to process
+   * @returns {Promise<void>} Completion promise
+   */
+  process (flowData) {
+    this.ignoreCache((message) => flowData.pipeline.log('warn', message));
+    if (this.dataKey !== humanConfidence.derivedKey ||
+      humanConfidence.sealedResult(flowData.evidence) === undefined) {
+      return Promise.resolve(this.processInternal(flowData));
+    }
+    return Promise.resolve()
+      .then(() => this.processInternal(flowData))
+      .catch(() => humanConfidence.noteNotRedeemed(flowData,
+        humanConfidence.notRedeemedReasons.requestFailed))
+      .then(() => {
+        if (hasData(flowData, this.dataKey) === false) {
+          flowData.setElementData(new AspectDataDictionary({
+            flowElement: this,
+            contents: humanConfidence.notRedeemedContents(
+              AspectPropertyValue,
+              humanConfidence.notRedeemedReason(flowData))
+          }));
+        }
+      });
+  }
+}
+
+/**
+ * Whether a Flow Data holds Element Data under a key.
+ *
+ * @param {FlowData} flowData the flow data
+ * @param {string} dataKey the key
+ * @returns {boolean} true when it does
+ */
+function hasData (flowData, dataKey) {
+  return flowData.tryGet(dataKey) !== undefined;
+}
+
+/**
+ * The reason a read gives for a Property the response leaves out.
+ *
+ * @param {CloudEngine} engine the engine
+ * @param {string} key the Property's key
+ * @returns {string|undefined} the reason
+ */
+function missingReason (engine, key) {
+  let reason;
+  try {
+    new engines.MissingPropertyService().check(key, engine);
+  } catch (error) {
+    reason = error.message;
+  }
+  return reason;
 }
 
 /**

@@ -5,10 +5,9 @@ name: Cloud Human Confidence Tests
 # HumanConfidenceSource yet. They are the files in
 # pipeline/fiftyone.pipeline.cloudrequestengine/tests that end
 # .staging.integration.test.js, which the integration-test script leaves
-# out. humanConfidenceWeb checks that the web example redeems the sealed
-# result a call with a Bespoke key's Resource Key alone gets, and never shows
-# it, and humanConfidenceOutsideBespoke that the cloud answers the Basic
-# key's HumanConfidenceSource as null, with a reason.
+# out. humanConfidenceWeb checks that a call with a Bespoke key's Resource
+# Key alone gets a sealed result, and humanConfidenceOutsideBespoke that the
+# cloud answers the Basic key's HumanConfidenceSource as null, with a reason.
 #
 # CLOUD_STAGING_ENDPOINT, the staging cloud's API base ending /api/v4/, is
 # an organization variable, and RESOURCE_KEY_BESPOKE_STAGING, a Bespoke key
@@ -52,6 +51,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # The example builds its pipeline with fiftyone.pipeline.core, whose
+      # JavaScript builder reads its template from this submodule.
+      - name: Check out the JavaScript templates
+        run: git submodule update --init --depth 1 pipeline/fiftyone.pipeline.core/javascript-templates
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
