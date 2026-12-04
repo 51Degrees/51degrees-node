@@ -132,7 +132,7 @@ Describe 'ci/test-examples-against-published.ps1' {
         { Invoke-Script $script:Work } | Should -Throw '*No test passed*'
     }
 
-    It 'copies a folder npm does not have from the release tag beside it' {
+    It 'copies the examples'' shared helpers from the release tag beside them' {
         Add-Assets $script:Work
         $repo = "$script:Work/repo"
         $shared = 'pipeline/fiftyone.pipeline.shared'
@@ -152,6 +152,29 @@ Describe 'ci/test-examples-against-published.ps1' {
         { Invoke-Script $script:Work -FromTags } | Should -Not -Throw
         Get-Content "$script:Work/out/run/$shared/lib/helper.js" | Should -Be 'released'
         Test-Path "$script:Work/out/run/$shared/__tests__" | Should -BeFalse
+    }
+
+    It 'fails when the release tags hold different shared helpers' {
+        Add-Assets $script:Work
+        $repo = "$script:Work/repo"
+        $shared = 'pipeline/fiftyone.pipeline.shared'
+        New-Item -ItemType Directory -Path "$repo/$shared", "$repo/pipeline/fiftyone.pipeline.other" | Out-Null
+        Set-Content "$repo/$shared/helper.js" 'first'
+        ConvertTo-Json -Depth 5 @(
+            @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+            @{ Name = 'fiftyone.pipeline.other'; Path = 'pipeline/fiftyone.pipeline.other'; Publish = $true },
+            @{ Name = 'fiftyone.pipeline.shared'; Path = $shared; Publish = $false }
+        ) | Set-Content "$repo/ci/packages.json"
+        Set-Content "$repo/pipeline/fiftyone.pipeline.other/index.js" ''
+        git init --quiet $repo
+        git -C $repo add --all
+        git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m first
+        git -C $repo tag "fiftyone.pipeline.core/$script:Latest"
+        Set-Content "$repo/$shared/helper.js" 'second'
+        git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -am second
+        git -C $repo tag "fiftyone.pipeline.other/$script:Latest"
+
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*hold different copies*'
     }
 
     It 'fails when the latest release has no tag' {

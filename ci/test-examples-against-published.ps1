@@ -18,10 +18,17 @@
     they sit inside the package folder. That folder holds links to the
     installed package's files, so those paths reach the published code too.
 
+    The examples' shared helpers (fiftyone.devicedetection.shared and
+    fiftyone.ipintelligence.shared) come from the release tag too. npm has
+    only an older release of each, which the published packages depend on,
+    without the helpers the examples load by a relative path. That is the
+    one thing the examples load from this repository rather than npm.
+
     The data files come from the assets folder common-ci's fetch-assets
-    fills, so no example downloads one. They are the free files, and the
-    two Enterprise files the update examples need, because those examples
-    refuse a Lite file. A data file that is missing is an error.
+    fills, so no example downloads one. They are the free files and two
+    Enterprise files. The update examples refuse a Lite file, and the IP
+    Intelligence examples' tests use the Enterprise file when it is there.
+    A data file that is missing is an error.
 
     The run fails when a test fails, when a suite cannot load, or when no
     test passed. It prints how many tests passed and which were skipped.
@@ -104,9 +111,10 @@ foreach ($package in $packages) {
     }
 }
 
-# The shared folders npm doesn't have hold the examples' own helpers, and
-# the examples load them by a relative path. Each comes from the release tag
-# of the published packages beside it, so it matches their examples.
+# The shared folders hold the examples' own helpers, which the examples
+# load by a relative path. npm's copies are an older release without them.
+# Each folder comes from the release tags of the published packages beside
+# it, which must all hold the same folder, so it matches their examples.
 foreach ($package in @(Get-Content -Raw "$repo/ci/packages.json" | ConvertFrom-Json |
         Where-Object { -not $_.Publish })) {
     $source = $repo
@@ -115,10 +123,10 @@ foreach ($package in @(Get-Content -Raw "$repo/ci/packages.json" | ConvertFrom-J
         $area = ($package.Path -split '/')[0]
         $tags = @($packages | Where-Object { ($_.Path -split '/')[0] -eq $area } |
             ForEach-Object { "$($_.Name)/$($versions[$_.Name])" })
-        $commits = @($tags | ForEach-Object { git -C $repo rev-list -n 1 $_ } |
+        $trees = @($tags | ForEach-Object { git -C $repo rev-parse "${_}:$($package.Path)" } |
             Sort-Object -Unique)
-        if ($commits.Count -ne 1) {
-            throw "The releases beside $($package.Name) are not one commit: $($tags -join ', ')."
+        if ($trees.Count -ne 1) {
+            throw "The releases beside $($package.Name) hold different copies of it: $($tags -join ', ')."
         }
         $tag = $tags[0]
         $source = Join-Path $staging $package.Name
@@ -127,7 +135,7 @@ foreach ($package in @(Get-Content -Raw "$repo/ci/packages.json" | ConvertFrom-J
         tar -xf "$source.tar" -C $source
         $from = "tag $tag"
     }
-    Write-Host "  $($package.Name), not on npm, from $from"
+    Write-Host "  $($package.Name), the examples' helpers, from $from"
     Copy-ToDestination $source $package.Path
     Remove-Item -Recurse -Force "$Destination/$($package.Path)/__tests__" -ErrorAction SilentlyContinue
 }
