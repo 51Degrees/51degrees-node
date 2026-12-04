@@ -18,9 +18,10 @@
     they sit inside the package folder. That folder holds links to the
     installed package's files, so those paths reach the published code too.
 
-    The free data files come from the assets folder common-ci's fetch-assets
-    fills, so no example downloads one. A data file that is missing is an
-    error.
+    The data files come from the assets folder common-ci's fetch-assets
+    fills, so no example downloads one. They are the free files, and the
+    two Enterprise files the update examples need, because those examples
+    refuse a Lite file. A data file that is missing is an error.
 
     The run fails when a test fails, when a suite cannot load, or when no
     test passed. It prints how many tests passed and which were skipped.
@@ -102,6 +103,34 @@ foreach ($package in $packages) {
             ForEach-Object { Copy-ToDestination $source "$($package.Path)/tests/$($_.Name)" }
     }
 }
+
+# The shared folders npm doesn't have hold the examples' own helpers, and
+# the examples load them by a relative path. Each comes from the release tag
+# of the published packages beside it, so it matches their examples.
+foreach ($package in @(Get-Content -Raw "$repo/ci/packages.json" | ConvertFrom-Json |
+        Where-Object { -not $_.Publish })) {
+    $source = $repo
+    $from = 'the checkout'
+    if (-not $FromCheckout) {
+        $area = ($package.Path -split '/')[0]
+        $tags = @($packages | Where-Object { ($_.Path -split '/')[0] -eq $area } |
+            ForEach-Object { "$($_.Name)/$($versions[$_.Name])" })
+        $commits = @($tags | ForEach-Object { git -C $repo rev-list -n 1 $_ } |
+            Sort-Object -Unique)
+        if ($commits.Count -ne 1) {
+            throw "The releases beside $($package.Name) are not one commit: $($tags -join ', ')."
+        }
+        $tag = $tags[0]
+        $source = Join-Path $staging $package.Name
+        New-Item -ItemType Directory -Force -Path $source | Out-Null
+        git -C $repo archive --format=tar -o "$source.tar" $tag -- $package.Path
+        tar -xf "$source.tar" -C $source
+        $from = "tag $tag"
+    }
+    Write-Host "  $($package.Name), not on npm, from $from"
+    Copy-ToDestination $source $package.Path
+    Remove-Item -Recurse -Force "$Destination/$($package.Path)/__tests__" -ErrorAction SilentlyContinue
+}
 if (Test-Path $staging) {
     Remove-Item -Recurse -Force $staging
 }
@@ -120,7 +149,7 @@ foreach ($project in $projects) {
 }
 Copy-ToDestination $repo 'ci/jestGlobalSetup.js'
 
-# The data folder holds a link for each free file, which the examples look
+# The data folder holds a link for each data file, which the examples look
 # for. The download scripts are left out, so an example that misses a file
 # fails rather than downloading it.
 $data = 'cxx/data'
@@ -130,7 +159,7 @@ if (-not (Test-Path "$repo/$data/device-detection")) {
 Copy-ToDestination $repo $data
 Remove-Item -Force "$Destination/$data/get-data-files.*", "$Destination/$data/.git" -ErrorAction SilentlyContinue
 
-# Each fetched free file, and the names the tests read it under.
+# Each fetched data file, and the names the tests read it under.
 $files = [ordered]@{
     '51Degrees-LiteV4.1.hash' = @(
         'device-detection/51Degrees-LiteV4.1.hash'
@@ -142,6 +171,10 @@ $files = [ordered]@{
         'ip-intelligence/51Degrees-LiteIpiV41.ipi')
     '51Degrees-IPIV4AsnIpiV41.ipi' = @(
         'ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi')
+    'TAC-HashV41.hash' = @(
+        'device-detection/Enterprise-HashV41.hash')
+    '51Degrees-EnterpriseIpiV41.ipi' = @(
+        'ip-intelligence/51Degrees-EnterpriseIpiV41.ipi')
 }
 $missing = @($files.Keys | Where-Object { -not (Test-Path -PathType Leaf (Join-Path $Assets $_)) })
 if ($missing) {

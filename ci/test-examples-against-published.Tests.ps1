@@ -38,10 +38,11 @@ BeforeAll {
         return $work
     }
 
-    # Puts every free data file in the assets folder.
+    # Puts every data file the script reads in the assets folder.
     function Add-Assets ([string]$Work) {
         foreach ($asset in '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml',
-            '51Degrees-LiteIpiV41.ipi', '51Degrees-IPIV4AsnIpiV41.ipi') {
+            '51Degrees-LiteIpiV41.ipi', '51Degrees-IPIV4AsnIpiV41.ipi',
+            'TAC-HashV41.hash', '51Degrees-EnterpriseIpiV41.ipi') {
             Set-Content -LiteralPath "$Work/assets/$asset" $asset
         }
     }
@@ -129,6 +130,28 @@ Describe 'ci/test-examples-against-published.ps1' {
         Add-Assets $script:Work
         $global:Passed = 0
         { Invoke-Script $script:Work } | Should -Throw '*No test passed*'
+    }
+
+    It 'copies a folder npm does not have from the release tag beside it' {
+        Add-Assets $script:Work
+        $repo = "$script:Work/repo"
+        $shared = 'pipeline/fiftyone.pipeline.shared'
+        New-Item -ItemType Directory -Path "$repo/$shared/lib", "$repo/$shared/__tests__" | Out-Null
+        Set-Content "$repo/$shared/lib/helper.js" 'released'
+        Set-Content "$repo/$shared/__tests__/helper.test.js" ''
+        ConvertTo-Json -Depth 5 @(
+            @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+            @{ Name = 'fiftyone.pipeline.shared'; Path = $shared; Publish = $false }
+        ) | Set-Content "$repo/ci/packages.json"
+        git init --quiet $repo
+        git -C $repo add --all
+        git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m release
+        git -C $repo tag "fiftyone.pipeline.core/$script:Latest"
+        Set-Content "$repo/$shared/lib/helper.js" 'unreleased'
+
+        { Invoke-Script $script:Work -FromTags } | Should -Not -Throw
+        Get-Content "$script:Work/out/run/$shared/lib/helper.js" | Should -Be 'released'
+        Test-Path "$script:Work/out/run/$shared/__tests__" | Should -BeFalse
     }
 
     It 'fails when the latest release has no tag' {
