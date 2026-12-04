@@ -21,13 +21,6 @@
  * ********************************************************************* */
 
 const path = require('path');
-const require51 = (requestedPackage) => {
-  try {
-    return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
-  } catch (e) {
-    return require(requestedPackage);
-  }
-};
 
 const util = require('util');
 
@@ -36,7 +29,7 @@ const example = require(path.join(__dirname, '/nativeModelLookup.js'));
 const { checkHardwareLookupOutput } = require(
   path.join(__dirname, '..', '..', '..', 'tests', 'hardwareLookupOutput.js'));
 
-const shared = require51('fiftyone.devicedetection.shared');
+const shared = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared'));
 const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;

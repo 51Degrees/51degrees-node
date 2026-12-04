@@ -48,6 +48,23 @@ const SETTINGS = ['scripts', 'scriptFiles'];
 /** The reason given where a source property is simply not there. */
 const NOT_PRESENT = 'property not present on this request';
 
+// The Evidence that carries a sealed Human Confidence result, and the two
+// Properties a request that carries one gives, in lower case.
+const SEALED_RESULT_EVIDENCE = 'query.humanconfidence';
+// A value that is empty or only white space, as .NET's
+// String.IsNullOrWhiteSpace has it, is not a sealed result: U+0009 to
+// U+000D, U+0085 and the Zs, Zl and Zp categories. JavaScript's \s and
+// trim() also count U+FEFF, which .NET does not.
+const BLANK = /^[\t-\r\u0085\p{Zs}\p{Zl}\p{Zp}]*$/u;
+const HUMAN_CONFIDENCE = 'humanconfidence';
+const HUMAN_CONFIDENCE_SOURCE = 'humanconfidencesource';
+// HumanConfidenceSource's message on a request whose sealed result this
+// element can't redeem, the same in every language, whether or not the
+// Pipeline has a Cloud Request Engine.
+const NOT_REDEEMED = 'No value: nothing in the Pipeline redeems the sealed ' +
+  'result. Add a Cloud Request Engine with a License Key valid for Human ' +
+  'Confidence, as the package documentation shows.';
+
 /**
  * The Output fields given in each property's metadata beyond the name,
  * type, category, description and isList every element gives, with the
@@ -127,7 +144,9 @@ class DerivedPropertyElement extends FlowElement {
    * The properties written under `derived`, being those of every derived
    * property element in the pipelines this one is in. They all write one
    * element data, which the pipeline knows by its key, so each element
-   * gives them all.
+   * gives them all. Where they give HumanConfidence, HumanConfidenceSource
+   * is given too, as a request that carries a sealed result gives it no
+   * value with a message that says why.
    *
    * @returns {object} the metadata of each property, by name.
    */
@@ -140,7 +159,8 @@ class DerivedPropertyElement extends FlowElement {
         }
       }
     }
-    return Object.assign(properties, this.scriptProperties);
+    return withHumanConfidenceSource(
+      Object.assign(properties, this.scriptProperties));
   }
 
   /**
@@ -189,6 +209,7 @@ class DerivedPropertyElement extends FlowElement {
         ? new AspectPropertyValue(result.message)
         : new AspectPropertyValue(null, result.value);
     });
+    notRedeemed(flowData, data);
   }
 
   // -------------------------------------------------------------------
@@ -220,7 +241,7 @@ class DerivedPropertyElement extends FlowElement {
 
     let raw;
     try {
-      raw = elementData.get(name);
+      raw = readRaw(elementData, name, property.type);
     } catch (error) {
       // An element that does not have the property says why where it can,
       // and that reason is carried. Plain element data only says the
@@ -601,6 +622,109 @@ function findElementData (flowData, key) {
 }
 
 /**
+ * On a request that carries a sealed Human Confidence result, gives
+ * HumanConfidence Medium and HumanConfidenceSource no value, with a message
+ * that says why, where this element gives HumanConfidence. The element
+ * can't redeem the sealed result, as only a Cloud Request Engine does, so
+ * it must not give a High or Low worked out from the request alone, and
+ * never sets a source itself. See
+ * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#where-the-sealed-result-is-not-redeemed
+ *
+ * @param {FlowData} flowData the flow data being processed.
+ * @param {object} data the derived element data.
+ */
+function notRedeemed (flowData, data) {
+  const value = Object.keys(data.contents)
+    .find((name) => name.toLowerCase() === HUMAN_CONFIDENCE);
+  if (value === undefined || !carriesSealedResult(flowData.evidence)) {
+    return;
+  }
+  const source = Object.keys(data.contents)
+    .find((name) => name.toLowerCase() === HUMAN_CONFIDENCE_SOURCE);
+  data.contents[value] = new AspectPropertyValue(null, 'Medium');
+  data.contents[source || 'HumanConfidenceSource'] =
+    new AspectPropertyValue(NOT_REDEEMED);
+}
+
+/**
+ * Adds HumanConfidenceSource to properties that hold HumanConfidence and
+ * not HumanConfidenceSource, so that the no value and message notRedeemed
+ * gives it reach everything that lists the properties, such as the JSON.
+ * On a request that carries no sealed result the element data does not
+ * hold it, and the JSON leaves it out as before.
+ *
+ * @param {object} properties the metadata of each property, by name.
+ * @returns {object} the same properties.
+ */
+function withHumanConfidenceSource (properties) {
+  const names = Object.keys(properties);
+  const value = names.find((name) => name.toLowerCase() === HUMAN_CONFIDENCE);
+  if (value !== undefined && names.every((name) =>
+    name.toLowerCase() !== HUMAN_CONFIDENCE_SOURCE)) {
+    properties.HumanConfidenceSource = {
+      name: 'HumanConfidenceSource',
+      type: 'string',
+      category: properties[value].category,
+      description: 'How HumanConfidence was worked out, being Passive or ' +
+        'Active. Where a sealed result was not redeemed, it has no value, ' +
+        'with a message saying why.',
+      isList: false
+    };
+  }
+  return properties;
+}
+
+/**
+ * Whether the evidence holds query.humanconfidence, in any letter case,
+ * with a value that is not empty or only white space, whether an element
+ * accepts it or not.
+ *
+ * @param {object} evidence the flow data's evidence.
+ * @returns {boolean} true for a request that carries a sealed result.
+ */
+function carriesSealedResult (evidence) {
+  const unaccepted = typeof evidence.getUnaccepted === 'function'
+    ? evidence.getUnaccepted()
+    : {};
+  for (const store of [evidence.getAll(), unaccepted]) {
+    for (const [key, value] of Object.entries(store)) {
+      if (key.toLowerCase() === SEALED_RESULT_EVIDENCE &&
+        value !== undefined && value !== null &&
+        BLANK.test(String(value)) === false) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * The value an element holds for a property. Where the script reads the
+ * property as a boolean and the element can give the text it stored,
+ * that text is read. A typed boolean accessor has to answer true or
+ * false, so a stored Unknown, meaning the 51Degrees JavaScript has not
+ * run, would otherwise read as false, and the script could never see
+ * that there is no value. Every other type is read through the typed
+ * accessor, which gives 0 for a stored N/A number as the scripts expect.
+ *
+ * @param {object} elementData the element data.
+ * @param {string} name the property name.
+ * @param {string} type the type the script reads the property as.
+ * @returns {*} the value.
+ */
+function readRaw (elementData, name, type) {
+  // Asked with `in`, because asking element data for a member it does
+  // not have looks the name up as a property, which throws.
+  if (type === 'bool' && 'getStoredValueAsString' in elementData) {
+    const stored = elementData.getStoredValueAsString(name);
+    if (stored !== undefined) {
+      return stored;
+    }
+  }
+  return elementData.get(name);
+}
+
+/**
  * Whether a value is an AspectPropertyValue, from this copy of the
  * pipeline core or another.
  *
@@ -659,5 +783,11 @@ function messageOf (error) {
   if (error && typeof error.message === 'string') return error.message;
   return '';
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(DerivedPropertyElement.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = DerivedPropertyElement;

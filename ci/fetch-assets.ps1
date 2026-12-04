@@ -1,7 +1,9 @@
-# Takes no key or address. common-ci exports _51DEGREES_LICENSE_KEY before
-# this runs, and its steps/fetch-assets.ps1 downloads every licensed file
-# from the Distributor with it, failing with the variable named when it is
-# not set.
+# Takes no key or address. In GitHub Actions common-ci's
+# steps/fetch-assets.ps1 restores every data file, the licensed ones
+# included, from the one shared copy that its Nightly Shared Assets workflow
+# downloads each day, and fails on a file that is not there. On a
+# developer's machine it downloads a missing file, the licensed ones with the
+# license key in _51DEGREES_LICENSE_KEY.
 $ErrorActionPreference = 'Stop'
 
 # PreBuild is a job from the nightly-publish-main workflow

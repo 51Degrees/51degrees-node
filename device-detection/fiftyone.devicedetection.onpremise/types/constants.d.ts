@@ -1,3 +1,4 @@
+export let profileNotRead: string;
 export let dataUpdateUrl: string;
 export let deviceIdDescription: string;
 export let userAgentsDescription: string;

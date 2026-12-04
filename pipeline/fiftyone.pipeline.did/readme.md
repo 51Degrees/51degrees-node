@@ -453,7 +453,7 @@ const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 const client = new DidClient({
   resourceKey: process.env._51DEGREES_RESOURCE_KEY,
-  licenceKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
+  licenseKey: process.env._51DEGREES_LICENSE_KEY   // optional, see below
   // endpoint: defaults to _51DEGREES_CLOUD_ENDPOINT, then the public cloud
 });
 ```
@@ -461,7 +461,7 @@ const client = new DidClient({
 | Option | Meaning |
 | --- | --- |
 | `resourceKey` | Required for the public cloud. The page's resource key, public by nature. It travels in the route of the key and verify requests and in the form body of the redeem request. A private cloud serves those routes with no resource key, so a client for one is built without it |
-| `licenceKey` | Optional. A licence key of the same account, server side only. Needed to redeem where the account holds licence keys. Sent only in the body of the redeem request, never in a URL |
+| `licenseKey` | Optional. A License Key of the same account, server side only. Needed to redeem where the account holds License Keys. Sent only in the body of the redeem request, never in a URL. The older name `licenceKey` still works but is deprecated |
 | `endpoint` | Optional. The API base including the `/api/v4/` segment. Defaults to the `_51DEGREES_CLOUD_ENDPOINT` environment variable where the runtime has environment variables, the same variable the cloud request engine honours, then to `https://cloud.51degrees.com/api/v4/`. A value without a trailing slash gains one |
 | `fetch` | Optional. The HTTP transport, defaulting to the global `fetch`, on Node and in a browser alike. Tests inject one |
 
@@ -597,16 +597,49 @@ with the cloud's message.
 
 ```js
 const valid = await client.verify(fodId);   // boolean
+
+// The same check, with the Human Confidence Value the 51Did carries.
+const checked = await client.verifyDetailed(fodId);
+checked.valid                      // boolean
+checked.humanConfidence            // HumanConfidence: 'High', 'Medium', 'Low'
+                                   //   or 'Absent', for a valid signature
+                                   //   with a licence key valid for Human
+                                   //   Confidence
+checked.humanConfidenceRaw         // the humanConfidence word as sent
+checked.humanConfidenceNullReason  // why humanConfidence is not present
 ```
+
+`verifyDetailed` sends the licence key where the client has one, in the body
+of a POST, never in a URL. The cloud gives the Value only to a call that
+presents a licence key valid for Human Confidence, whoever holds it, and gives
+`humanConfidenceNullReason` to any other call. 'Absent' means the 51Did
+carries no Value, which is true of every 51Did made before the Value was
+added. A `humanConfidence` word this package does not know reads as 'Absent'
+too, and `humanConfidenceRaw` keeps it as sent. An answer without
+`humanConfidence` leaves both out. Where a valid signature or a `success`
+redeem answer holds neither `humanConfidence` nor
+`humanConfidenceNullReason`, as from a remote server that does not return
+the Value, there is no Value and `humanConfidenceNullReason` is a message
+saying the remote server did not return one. Verify and redeem read these fields the same way. Only an HTTP 200 can say the signature is valid. A 400 holding
+`valid` reads as invalid whatever `valid` says, with nothing else read from
+it, and any other status raises `DidClientError` whatever its body holds. `verify` itself is unchanged and never sends the licence key.
 
 **4. Redeem a sealed creator context result.** The verify-context and
 verify-full endpoints are browser calls, because the creator context describes
-the browser's own connection, and they return the verdict only as an encrypted
-`result` the browser cannot read or forge. The party that acts on it redeems it
-on the server, with the licence key, against the 51Did it knows independently.
+the browser's own connection, and they return the verdict only as a sealed
+result the browser cannot read or forge, in `sealedResult` and in `result`,
+its older name. The party that acts on it redeems it on the server, with the
+licence key, against the 51Did it knows independently.
 
 ```js
-const redeemed = await client.redeem(fodId, result, challenge);
+const redeemed = await client.redeem(fodId, sealedResult, transaction);
+redeemed.status       // RedeemStatus: 'success', 'expired', 'replayed',
+                      // 'unreadable' or 'unconfirmed'
+redeemed.humanConfidence // on success, with a licence key valid for
+                      //   Human Confidence: 'High', 'Medium', 'Low'
+                      //   or 'Absent'
+redeemed.humanConfidenceRaw // the humanConfidence word as sent
+redeemed.humanConfidenceNullReason // why humanConfidence is not present
 redeemed.context      // ContextResult: 'verified', 'mismatch', 'nocontext',
                       // 'misconfigured', 'invaliddate', 'notcheckable',
                       // 'expired', 'replayed', 'unreadable', 'unconfirmed'
@@ -625,6 +658,29 @@ redeemed.statusCode   // 200, or 503 for 'unconfirmed', which may be retried
 redeemed.raw          // the body as received
 redeemed.toJSON()     // the cloud's own response shape, for relaying to a page
 ```
+
+The client sends the sealed result as `sealedResult` and the transaction as
+`transaction`, and the same values under `result` and `challenge`, their
+obsolete names, so the call works with a cloud that reads only those. Read
+`status` first. Only `success` carries an unsealed result, being `signature`,
+`context`, `factors` and the Human Confidence Value, and the other four say
+why the sealed result was not redeemed. A cloud that sends no `status` wrote
+the reason to `context`, so `status` is then read from `context`. A
+verdict the check reached (`verified`, `mismatch`, `nocontext`,
+`misconfigured` or `invaliddate`) is `success`, each of the four reasons is
+itself, and any other word, `notcheckable` included, is `unreadable`. A
+status this package does not know is `unreadable`. The cloud still writes the
+reason to `context` too, so `ContextResult.EXPIRED`, `REPLAYED`, `UNREADABLE`
+and `UNCONFIRMED` keep their values, but they are obsolete in favor of
+`RedeemStatus`, and their docs mark them deprecated. `toJSON` leaves out
+`status` and the Human Confidence fields, so the Value reaches a page only
+where the server sends it.
+
+An HTTP 503 is `unconfirmed` whatever its body says, an empty body or one
+that is not JSON included, so `status`, `context` and `contextRaw` are all
+`unconfirmed` and nothing else is read from it. The body is kept in `raw`. A `humanConfidence` word this
+package does not know reads as 'Absent', and `humanConfidenceRaw` keeps it as
+sent. An answer without `humanConfidence` leaves both out.
 
 The factor names are in `Factor`, in the order the cloud lists them. From
 cloud release 4.4.38 the operating system and the browser each have a name
@@ -655,7 +711,50 @@ a 51Did is refused before the request with a `DidArgumentError` naming the
 status, a cloud that refuses the 51Did raises `DidArgumentError` (HTTP 400),
 a host that does not offer the creator context raises `DidNotSupportedError`
 (HTTP 404), and any other status raises `DidClientError` carrying
-`statusCode` and `body`. A transport failure raises the error `fetch` raised.
+`statusCode` and `body`. A 200 whose body is not a JSON object, or holds
+neither `status` nor `context`, raises nothing. Its `status` and `context`
+are `unreadable` and its `signature` is `unknown`. A transport failure raises
+the error `fetch` raised.
+
+## Redeeming Human Confidence on your server
+
+`HumanConfidenceClient` redeems a sealed Human Confidence result outside a
+Pipeline, as `DidClient.redeem` redeems a sealed creator context result. It
+makes one POST to `hc/redeem` under the endpoint, with the sealed result, the
+transaction and the License Key in the form body and nothing in the URL. A
+server that uses a Pipeline doesn't need it, because the Cloud Request Engine
+in that Pipeline redeems the sealed result in its own call.
+
+```js
+const {
+  HumanConfidenceClient, RedeemStatus
+} = require('fiftyone.pipeline.did');
+
+const client = new HumanConfidenceClient({ licenseKey });
+
+// sealedResult is the humanconfidence the page sent, and transaction is the
+// one your server gave the page.
+const result = await client.redeem(sealedResult, transaction);
+if (result.status === RedeemStatus.SUCCESS) {
+  console.log(result.humanConfidence, result.humanConfidenceSource);
+} else {
+  // Not redeemed. humanConfidence is Medium and there's no source.
+  console.log(result.status);
+}
+```
+
+`status` takes the same `RedeemStatus` values as `DidClient.redeem`. A 503
+is `unconfirmed`. A 200 whose body isn't a JSON object, holds no `status`, or
+is a `success` whose `humanConfidence` isn't `High`, `Medium` or `Low` or
+whose `humanConfidenceSource` isn't `Passive` or `Active`, is `unreadable`.
+`humanConfidence` is `Medium` wherever `status` isn't `success`, and
+`humanConfidenceSource` is given only on `success`. The client never repeats
+a request, as a sealed result redeems once, and never follows a redirect. Any
+other status code, a redirect included, or a request that doesn't complete,
+raises a `DidClientError` whose message names the endpoint and holds none of
+the sealed result, the transaction or the License Key. The endpoint is the
+`endpoint` option, else `_51DEGREES_CLOUD_ENDPOINT`, else
+`https://cloud.51degrees.com/api/v4/`.
 
 ## Verifying in a browser
 
@@ -775,7 +874,7 @@ lines, which a developer copies into their own server.
 const { FodId, DidClient } = require('fiftyone.pipeline.did');
 
 // Once, at start-up.
-const client = new DidClient({ resourceKey, licenceKey });
+const client = new DidClient({ resourceKey, licenseKey });
 
 // In the /redeem route, with 51did, result and challenge from the page.
 const read = FodId.tryParse(fiftyOneDid);

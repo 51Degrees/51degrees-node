@@ -59,7 +59,7 @@ const IpIntelligenceOnPremisePipelineBuilder =
   require51('fiftyone.ipintelligence.onpremise').IpIntelligenceOnPremisePipelineBuilder;
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils')).ExampleUtils;
-const exampleConstants = require51('fiftyone.ipintelligence.shared').exampleConstants;
+const exampleConstants = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).exampleConstants;
 
 // This example needs the diversity properties, which only the Enterprise
 // data file has. By default it uses the free Lite data file, which is

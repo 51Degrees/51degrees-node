@@ -142,6 +142,8 @@ describe('update on start-up with no data file', () => {
     'arrives', async () => {
     server = await serve(500);
     const pipeline = builderFor(server, folder, true).build();
+    const logged = [];
+    pipeline.on('error', (message) => logged.push(String(message)));
     const engine = pipeline.getElement('ip');
     expect(engine.evidenceKeyFilter.filterEvidenceKey('query.client-ip'))
       .toBeFalsy();
@@ -150,6 +152,12 @@ describe('update on start-up with no data file', () => {
     const flowData = pipeline.createFlowData();
     flowData.evidence.add('query.client-ip', IpAddress);
     expect(flowData.evidence.getAll()['query.client-ip']).toBe(IpAddress);
+
+    // The download started at build ends before the server stops, so it
+    // fails on the server's answer and not on a closed connection.
+    await expect(flowData.process()).rejects.toBeDefined();
+    expect(logged.some((message) => message.includes(
+      'HTTP status code \'500\''))).toBe(true);
   });
 
   test('accepts the data file\'s keys and keeps no others once it ' +

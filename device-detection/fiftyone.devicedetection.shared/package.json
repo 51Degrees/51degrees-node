@@ -1,6 +1,7 @@
 {
   "name": "fiftyone.devicedetection.shared",
   "version": "1.0.0",
+  "private": true,
   "description": "Shared utilities and base functionality for implementing device detection engines for the 51Degrees Pipeline API in Node.js.",
   "keywords": [
     "51degrees",

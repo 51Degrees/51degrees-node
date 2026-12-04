@@ -31,10 +31,13 @@ process.env.NODE_PATH = parentDir + path.delimiter + process.env.NODE_PATH;
 require('module').Module._initPaths();
 
 const cloudEnginePath = path.resolve(__dirname, '..', 'cloudEngine');
-const pipelineBuilderPath = path.resolve(__dirname, '..', '..', 'fiftyone.pipeline.core', 'pipelineBuilder');
 
 const CloudEngine = require(cloudEnginePath);
-const PipelineBuilder = require(pipelineBuilderPath);
+// The Pipeline comes from the same copy of fiftyone.pipeline.core that the
+// engine is built on. Where Publish installs the packages, the repository's
+// own copy is a different one, and its Flow Data does not wait for an
+// engine built on the installed copy.
+const { PipelineBuilder } = require('fiftyone.pipeline.core');
 
 // These tests call the live cloud service, so each fails rather than
 // skips when no resource key is set.
@@ -103,19 +106,21 @@ test('post with sequence evidence', async () => {
 });
 
 /**
- * Verify that a server using the engine gets a 51Did on its first call.
- * The engine sends the end user's User-Agent as evidence and never as its
- * own HTTP User-Agent header, so the cloud service does not treat the call
- * as a browser page that still has snippets to run. The usage is sent as
+ * Makes the engine's first call for a server, with the given requested
+ * Properties. The engine sends the end user's User-Agent as evidence and
+ * never as its own HTTP User-Agent header. The usage is sent as
  * query.id.usage, whose name contains a dot and must reach the service
  * whole. The standard usage is a marketing one, so the key needs the
- * CloudV5FODiD product as well as FODid. This is an integration test that
- * uses the live cloud service.
+ * CloudV5FODiD product as well as FODid.
+ *
+ * @param {Array<string>} requestedProperties the Properties to request
+ * @returns {Promise<object>} the fodid member of the answer
  */
-test('51Did on the first call', async () => {
-  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
-    'also needs the CloudV5FODiD product');
-  const cloud = new CloudRequestEngine({ resourceKey: myResourceKey });
+const firstCallFodid = async (requestedProperties) => {
+  const cloud = new CloudRequestEngine({
+    resourceKey: myResourceKey,
+    requestedProperties
+  });
   const pipeline = new PipelineBuilder()
     .add(cloud)
     .build();
@@ -136,8 +141,17 @@ test('51Did on the first call', async () => {
   data.evidence.add('server.client-ip', '81.2.69.142');
   data.evidence.add('query.id.usage', 'standard');
   await data.process();
+  return JSON.parse(data.cloud.cloud).fodid;
+};
 
-  const fodid = JSON.parse(data.cloud.cloud).fodid;
+/**
+ * Verify that a server whose call requests the 51Did gets one on its first
+ * call. This is an integration test that uses the live cloud service.
+ */
+test('51Did on the first call', async () => {
+  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
+    'also needs the CloudV5FODiD product');
+  const fodid = await firstCallFodid(['FODiD.IdProbGlobal']);
   if (!fodid || typeof fodid.idprobglobal !== 'string' ||
     fodid.idprobglobal.length === 0) {
     throw new Error(keys.missingMessage('a 51Did for id.usage=standard',

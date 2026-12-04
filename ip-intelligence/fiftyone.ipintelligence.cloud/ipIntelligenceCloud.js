@@ -113,7 +113,7 @@ class IpIntelligenceCloud extends CloudEngine {
    * engine gives it.
    *
    * @param {FlowData} flowData the flow data to process
-   * @returns {Promise<void>} resolves once the Element Data is set
+   * @returns {Promise<void>|void} resolves once the Element Data is set
    */
   processInternal (flowData) {
     const engine = this;
@@ -132,5 +132,11 @@ class IpIntelligenceCloud extends CloudEngine {
     });
   }
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(IpIntelligenceCloud.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = IpIntelligenceCloud;

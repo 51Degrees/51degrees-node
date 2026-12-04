@@ -35,11 +35,11 @@ declare class ShareUsage extends ShareUsage_base {
      * session id. It has no effect unless trackSession is true. The cookie
      * itself is never shared unless its name starts with '51D_', as no other
      * cookie is.
-     * @param {boolean} options.shareAllQueryStringParameters Deprecated, and
+     * @param {boolean} [options.shareAllQueryStringParameters] Deprecated, and
      * has no effect. A query string or HTTP form parameter is shared when its
      * name starts with '51D_' or a Flow Element of the Pipeline accepts it,
      * whatever the settings.
-     * @param {Array<string>|string|null} options.queryWhitelist Deprecated,
+     * @param {Array<string>|string|null} [options.queryWhitelist] Deprecated,
      * and has no effect, as shareAllQueryStringParameters says.
      * @param {Array<string>|string} options.headerBlacklist By default, all
      * HTTP headers except Cookie are shared. Individual headers can be
@@ -80,8 +80,8 @@ declare class ShareUsage extends ShareUsage_base {
         interval: number;
         requestedPackageSize: number;
         cookie: string;
-        shareAllQueryStringParameters: boolean;
-        queryWhitelist: Array<string> | string | null;
+        shareAllQueryStringParameters?: boolean;
+        queryWhitelist?: Array<string> | string | null;
         headerBlacklist: Array<string> | string;
         sharePercentage: number;
         endpoint: string;

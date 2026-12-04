@@ -28,8 +28,24 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * discovery request.
      * A blank value is the option unset, so the engine discovers for
      * itself, and text that is not the copy's JSON is refused.
+     * @param {number} [options.timeoutSeconds] the longest each request to
+     * the cloud service may take, from when it starts until its answer has
+     * arrived in full, after which it is stopped and fails. 2 by default.
+     * Zero or less means no limit.
+     * @param {number} [options.recoverySeconds] the recovery period, being
+     * how long the engine waits before it tries discovery again once
+     * failuresToEnterRecovery requests have failed discovery within
+     * failuresWindowSeconds, counting failures that would not stop the
+     * build, such as no answer or a 5xx. Requests in that time fail at once.
+     * 60 by default. Zero or less means there is no recovery period.
+     * @param {number} [options.failuresToEnterRecovery] how many requests
+     * must fail discovery within failuresWindowSeconds to start the recovery
+     * period. 10 by default.
+     * @param {number} [options.failuresWindowSeconds] the time within which
+     * failuresToEnterRecovery requests must fail discovery to start the
+     * recovery period. 100 by default.
      */
-    constructor({ resourceKey, licenseKey, requestedProperties, baseURL, cloudRequestOrigin, requestClient, discoveryState }: {
+    constructor({ resourceKey, licenseKey, requestedProperties, baseURL, cloudRequestOrigin, requestClient, discoveryState, timeoutSeconds, recoverySeconds, failuresToEnterRecovery, failuresWindowSeconds }: {
         resourceKey: string;
         licenseKey: string;
         requestedProperties: Array<string> | string;
@@ -37,10 +53,18 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
         cloudRequestOrigin: string;
         requestClient: RequestClient;
         discoveryState?: CloudDiscoveryState | string | object;
+        timeoutSeconds?: number;
+        recoverySeconds?: number;
+        failuresToEnterRecovery?: number;
+        failuresWindowSeconds?: number;
     }, ...args: any[]);
     resourceKey: string;
     licenseKey: string;
     requestedProperties: string[];
+    timeoutSeconds: number;
+    recoverySeconds: number;
+    failuresToEnterRecovery: number;
+    failuresWindowSeconds: number;
     notCoveredReported: boolean;
     cloudRequestOrigin: string;
     requestClient: RequestClient;
@@ -58,6 +82,23 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * then
      */
     getDiscoveryState(): CloudDiscoveryState | undefined;
+    /**
+     * Starts a page that runs the 51Degrees browser tests. The engine gives
+     * the page a new transaction and keeps it, so a sealed Human Confidence
+     * result the page sends back redeems only for that page, and only once.
+     * Put script in the page as the address of the 51Degrees client script.
+     * The page sends the sealed result back as the humanconfidence parameter
+     * and page as the humanconfidencepage parameter, and the web integration
+     * adds them as the Evidence query.humanconfidence and
+     * query.humanconfidencepage.
+     *
+     * @returns {{page: string, script: string}} the page, and the address of
+     * the client script for it
+     */
+    newHumanConfidencePage(): {
+        page: string;
+        script: string;
+    };
     /**
      * Check if the keys and properties have been fetched.
      *
@@ -88,9 +129,24 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * response. Readers wait for it with getAsync('cloud'), and the Pipeline
      * waits for it before processing finishes.
      *
+     * When an element that runs after this engine is not one that reads lazy
+     * properties with getAsync (see onlyAsyncReadersFollow), such as a
+     * customer's own element or an engine from an earlier release, the
+     * response is waited for here, so that element can read it with get.
+     *
      * @param {FlowData} flowData flowData to process
+     * @returns {Promise<void>} resolves once the Element Data is set, and the
+     * response has arrived where an element after this one needs it
      */
-    processInternal(flowData: FlowData): void;
+    processInternal(flowData: FlowData): Promise<void>;
+    /**
+     * Whether the cloud service listed any evidence keys. With none, the
+     * cache key would hold no evidence and every request would share one
+     * entry, so the cache is not used.
+     *
+     * @returns {boolean} true when the list of evidence keys is not empty
+     */
+    hasEvidenceKeys(): boolean;
     /**
      * Has the evidence keys and properties before processing, whatever else
      * is in the pipeline, because the cache key is built from the evidence
@@ -105,36 +161,61 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
     process(flowData: FlowData): Promise<any>;
     discovery: any;
     /**
+     * Processes through the cache, except for a request that carries a
+     * sealed Human Confidence result, which is neither served from the cache
+     * nor stored in it, so it always goes to the cloud service.
+     *
+     * @param {FlowData} flowData FlowData to process
+     * @returns {Promise} resolved once the FlowData is processed
+     */
+    processWithCache(flowData: FlowData): Promise<any>;
+    /**
      * The error messages a failed answer's body gives, being each entry of
      * its errors array, or the no data message when the body is empty. A body
      * that is not JSON, or has no errors array, gives none, so that
      * getErrorsFromResponse describes the failure by its status.
      *
      * @param {string} responseBody the response data to process
-     * @param {string} url the address the request went to
+     * @param {string} [url] the address the request went to
      * @returns {Array} The error messages
      */
-    getErrorMessages(responseBody: string, url: string): any[];
+    getErrorMessages(responseBody: string, url?: string): any[];
+    /**
+     * Text for a log entry or an error message, with the License Key left out
+     * whole, and each key in it where the setting holds several. No part of
+     * the key is kept, as human-confidence.md asks for every message the
+     * engine builds from a request or a response:
+     * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+     *
+     * @param {*} text the text
+     * @param {Array<string|undefined>} [withheld] other values to leave out,
+     * such as a sealed Human Confidence result and its transaction
+     * @returns {string} the text without them
+     */
+    hideSecrets(text: any, withheld?: Array<string | undefined>): string;
     /**
      * Logs each entry of the warnings array of a cloud response as a warning,
-     * with the license key masked as it is in the errors, because the cloud's
-     * text can name the key it was sent.
+     * with the License Key left out, because the cloud's text can name the
+     * key it was sent.
      *
      * @param {*} answer the response, parsed from JSON
      * @param {Array<object>} pipelines the pipelines to log to
+     * @param {Array<string|undefined>} [withheld] for a request that carries a
+     * sealed Human Confidence result, the other values the warnings must not
+     * hold
      */
-    logWarnings(answer: any, pipelines: Array<object>): void;
+    logWarnings(answer: any, pipelines: Array<object>, withheld?: Array<string | undefined>): void;
     /**
      * Used to handle errors from http requests
      *
      * @param {import('http').ServerResponse} response Responce to get errors from
-     * @param {string} url the address the request went to
+     * @param {string} [url] the address the request went to
      * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
      */
-    getErrorsFromResponse(response: import("http").ServerResponse, url: string): Array<CloudRequestError>;
+    getErrorsFromResponse(response: import("http").ServerResponse, url?: string): Array<CloudRequestError>;
     /**
      * The errors an answer with a success status carries, being one for each
-     * entry of its errors array, with the license key masked, or one saying
+     * entry of its errors array, with the license key left out, or one saying
      * the answer is empty. An answer that is not JSON is left to its reader.
      *
      * @param {string} body the answer
@@ -240,8 +321,11 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {Evidence} allEvidence All evidence in the flow data. This is used to
      * report which evidence keys are conflicting.
      * @param {object} evidence Evidence to add to the query Data.
+     * @param {boolean} [dropTransactions] true where a transaction or
+     * challenge from the request is left out, being where the request holds a
+     * humanconfidence value
      */
-    addQueryData(flowData: FlowData, queryData: object, allEvidence: Evidence, evidence: object): void;
+    addQueryData(flowData: FlowData, queryData: object, allEvidence: Evidence, evidence: object, dropTransactions?: boolean): void;
     /**
      * Get evidence with specified prefix.
      *

@@ -33,7 +33,7 @@
  */
 
 import { DeviceDetectionOnPremisePipelineBuilder } from '../../../';
-import { dataExtension, exampleConstants } from 'fiftyone.devicedetection.shared';
+import { dataExtension, exampleConstants } from '../../../../fiftyone.devicedetection.shared';
 import * as fiftyone from 'fiftyone.pipeline.core';
 import { ExampleUtils as _eu, NEEDS_ENTERPRISE } from '../exampleUtils';
 

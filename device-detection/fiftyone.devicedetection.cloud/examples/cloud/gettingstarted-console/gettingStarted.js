@@ -46,9 +46,9 @@ const fs = require('fs');
 const PipelineBuilder = require51('fiftyone.pipeline.core').PipelineBuilder;
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
-const exampleConstants = require51('fiftyone.devicedetection.shared').exampleConstants;
-const OptionsExtension = require51('fiftyone.devicedetection.shared').optionsExtension;
-const DataExtension = require51('fiftyone.devicedetection.shared').dataExtension;
+const exampleConstants = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).exampleConstants;
+const OptionsExtension = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).optionsExtension;
+const DataExtension = require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [

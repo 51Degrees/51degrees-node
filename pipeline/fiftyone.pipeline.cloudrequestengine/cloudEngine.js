@@ -24,6 +24,7 @@ const util = require('util');
 const engines = require('fiftyone.pipeline.engines');
 const core = require('fiftyone.pipeline.core');
 const errorMessages = require('./errorMessages');
+const humanConfidence = require('./humanConfidence');
 const Engine = engines.Engine;
 const AspectDataDictionary = engines.AspectDataDictionary;
 const AspectPropertyValue = core.AspectPropertyValue;
@@ -42,10 +43,27 @@ const BasicListEvidenceKeyFilter = core.BasicListEvidenceKeyFilter;
  *  pipeline before it. It takes that raw JSON response and
  * parses it to extract the part under its data key.
  * It also uses this data to generate a list of properties and an evidence key filter
+ *
+ * A cloud engine has no cache of its own, because it takes its results from
+ * the Cloud Request Engine, so the cache goes on the Cloud Request Engine.
+ *
+ * @see {@link https://github.com/51Degrees/specifications/blob/main/pipeline-specification/pipeline-elements/cloud-aspect-engine.md#configuration-options|Specification}
  **/
 class CloudEngine extends Engine {
   constructor () {
     super(...arguments);
+
+    /**
+     * Whether the warning that a given cache is ignored has been logged.
+     *
+     * @type {boolean}
+     */
+    this._cacheIgnoredLogged = false;
+
+    // A cache given here is ignored. The engine is in no Pipeline yet, so
+    // the warning goes to the console, as the on-premise engines' warnings
+    // about their options do.
+    this.ignoreCache((message) => console.warn(message));
 
     this.dataKey = 'CloudEngineBase'; // This should be overridden
 
@@ -92,7 +110,11 @@ class CloudEngine extends Engine {
   updateEngineWhenCloudRequestEngineReady (resolve, reject) {
     this._cloudRequestEngine.ready()
       .then(() => {
-        this._flowElement.properties = this._cloudRequestEngine.flowElementProperties[this._flowElement.dataKey];
+        // The cloud names some products in other letters than the answer
+        // does, such as FODid for fodid, so the product is found in any case.
+        this._flowElement.properties = memberIgnoringCase(
+          this._cloudRequestEngine.flowElementProperties,
+          this._flowElement.dataKey);
         this.updateProperties();
         this._flowElement.evidenceKeyFilter = new BasicListEvidenceKeyFilter(this._cloudRequestEngine.evidenceKeys);
         resolve(this);
@@ -115,6 +137,25 @@ class CloudEngine extends Engine {
   }
 
   /**
+   * Drops a cache given to the engine, logging the warning once for the
+   * engine. The engine uses no evidence, so a cache would have no key to
+   * tell one request from another.
+   *
+   * @param {Function} warn logs the warning's text
+   * @returns {void}
+   */
+  ignoreCache (warn) {
+    if (!this.cache) {
+      return;
+    }
+    this.cache = undefined;
+    if (this._cacheIgnoredLogged === false) {
+      this._cacheIgnoredLogged = true;
+      warn(util.format(errorMessages.cloudEngineCache, this.constructor.name));
+    }
+  }
+
+  /**
    * Waits for the Cloud Request Engine's raw JSON response. A failed
    * request is recorded once, as the Cloud Request Engine's error, and
    * gives undefined, so the cloud engine adds no data and no error of its
@@ -125,7 +166,12 @@ class CloudEngine extends Engine {
    */
   readResponse (flowData) {
     const cloud = flowData.get('cloud');
-    return cloud.getAsync('cloud').catch(function () {
+    const engine = this;
+    return cloud.getAsync('cloud').catch(function (failure) {
+      if (engine.dataKey === humanConfidence.derivedKey) {
+        humanConfidence.noteNotRedeemed(flowData,
+          humanConfidence.failureReason(failure));
+      }
       cloud.recordLazyFailures(flowData);
       return undefined;
     });
@@ -140,6 +186,15 @@ class CloudEngine extends Engine {
   processInternal (flowData) {
     const engine = this;
 
+    // Where the Cloud Request Engine failed before it added its data, such
+    // as when its discovery failed, that failure is this engine's too,
+    // rather than a reason to ask for discovery again.
+    const request = engine._cloudRequestEngine;
+    if (request && flowData.tryGet(request.dataKey) === undefined &&
+      flowData.errors && flowData.errors[request.dataKey] !== undefined) {
+      return Promise.reject(flowData.errors[request.dataKey]);
+    }
+
     return engine.ready().then(function () {
       return engine.readResponse(flowData);
     }).then(function (response) {
@@ -147,7 +202,9 @@ class CloudEngine extends Engine {
         return;
       }
       const cloudData = JSON.parse(response);
-      const elementData = cloudData ? cloudData[engine.dataKey] : undefined;
+      const elementData = cloudData
+        ? memberIgnoringCase(cloudData, engine.dataKey)
+        : undefined;
       const result = {};
 
       if (elementData === undefined) {
@@ -166,7 +223,8 @@ class CloudEngine extends Engine {
       } else if (elementData === null) {
         // A null element is an answer to this request, so its reason is
         // logged every time.
-        const reason = cloudData[engine.dataKey + 'nullreason'];
+        const reason = memberIgnoringCase(
+          cloudData, engine.dataKey + 'nullreason');
         flowData.pipeline.log('error', engine.dataKey + ' not populated. ' +
           (reason || util.format(errorMessages.elementNullNoReason,
             productHint(flowData, engine.dataKey))));
@@ -183,6 +241,12 @@ class CloudEngine extends Engine {
         });
       }
 
+      if (engine.dataKey === humanConfidence.derivedKey) {
+        humanConfidence.keepValues(result,
+          humanConfidence.sealedResult(flowData.evidence) !== undefined,
+          AspectPropertyValue, (key) => missingReason(engine, key));
+      }
+
       const data = new AspectDataDictionary(
         {
           flowElement: engine,
@@ -192,6 +256,89 @@ class CloudEngine extends Engine {
       flowData.setElementData(data);
     });
   }
+
+  /**
+   * Processes every request without a cache. A cache set on the engine
+   * since it was made is dropped, with the warning logged to the Pipeline,
+   * and never read from or stored in. For the derived element on a request
+   * that carries a sealed Human Confidence result, gives HumanConfidence
+   * Medium and HumanConfidenceSource no value, with a message that says
+   * why, wherever there is no response to read. A failed request is then
+   * recorded once, as the Cloud Request Engine's error, and this engine adds
+   * no error of its own.
+   *
+   * @param {FlowData} flowData FlowData to process
+   * @returns {Promise<void>} Completion promise
+   */
+  process (flowData) {
+    this.ignoreCache((message) => flowData.pipeline.log('warn', message));
+    if (this.dataKey !== humanConfidence.derivedKey ||
+      humanConfidence.sealedResult(flowData.evidence) === undefined) {
+      return Promise.resolve(this.processInternal(flowData));
+    }
+    return Promise.resolve()
+      .then(() => this.processInternal(flowData))
+      .catch(() => humanConfidence.noteNotRedeemed(flowData,
+        humanConfidence.notRedeemedReasons.requestFailed))
+      .then(() => {
+        if (hasData(flowData, this.dataKey) === false) {
+          flowData.setElementData(new AspectDataDictionary({
+            flowElement: this,
+            contents: humanConfidence.notRedeemedContents(
+              AspectPropertyValue,
+              humanConfidence.notRedeemedReason(flowData))
+          }));
+        }
+      });
+  }
+}
+
+/**
+ * Whether a Flow Data holds Element Data under a key.
+ *
+ * @param {FlowData} flowData the flow data
+ * @param {string} dataKey the key
+ * @returns {boolean} true when it does
+ */
+function hasData (flowData, dataKey) {
+  return flowData.tryGet(dataKey) !== undefined;
+}
+
+/**
+ * The reason a read gives for a Property the response leaves out.
+ *
+ * @param {CloudEngine} engine the engine
+ * @param {string} key the Property's key
+ * @returns {string|undefined} the reason
+ */
+function missingReason (engine, key) {
+  let reason;
+  try {
+    new engines.MissingPropertyService().check(key, engine);
+  } catch (error) {
+    reason = error.message;
+  }
+  return reason;
+}
+
+/**
+ * A member of an object by its name, in the letters given where there is
+ * one, and otherwise in any case.
+ *
+ * @param {object} owner the object, such as the cloud's answer
+ * @param {string} name the member's name, such as a product's data key
+ * @returns {*} the member, or undefined where there is none
+ */
+function memberIgnoringCase (owner, name) {
+  if (owner === null || typeof owner !== 'object') {
+    return undefined;
+  }
+  if (Object.prototype.hasOwnProperty.call(owner, name)) {
+    return owner[name];
+  }
+  const lower = String(name).toLowerCase();
+  const found = Object.keys(owner).find((key) => key.toLowerCase() === lower);
+  return found === undefined ? undefined : owner[found];
 }
 
 /**
@@ -209,5 +356,11 @@ function productHint (flowData, dataKey) {
     ? errorMessages.productHintLicenseKey
     : errorMessages.productHintResourceKey, dataKey);
 }
+
+// Reads another element's lazy properties only with getAsync, so a Cloud
+// Request Engine before it need not wait for its response.
+Object.defineProperty(CloudEngine.prototype, 'readsLazyPropertiesAsync', {
+  value: true
+});
 
 module.exports = CloudEngine;

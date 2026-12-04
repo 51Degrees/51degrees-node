@@ -80,10 +80,43 @@ const formEntries = function (body) {
       .map(name => [name, params.getAll(name).join(',')]);
   }
   if (typeof body === 'object') {
-    return Object.entries(body).map(([name, value]) =>
-      [name, Array.isArray(value) ? value.join(',') : value]);
+    return Object.entries(body)
+      .map(([name, value]) => [name, Array.isArray(value)
+        ? formTexts(value)
+        : formText(value)])
+      .filter(([name, value]) => value !== undefined);
   }
   return [];
+};
+
+/**
+ * The values of a repeated form name joined by commas, leaving out any
+ * with no text, or undefined where none has text.
+ *
+ * @param {Array<*>} values the values of a repeated form name
+ * @returns {string|undefined} the values as text
+ */
+const formTexts = function (values) {
+  const texts = values.map(formText).filter(text => text !== undefined);
+  return texts.length > 0 ? texts.join(',') : undefined;
+};
+
+/**
+ * The text of one form value, or undefined where it has none, as for an
+ * object a framework's extended form parser made from a name such as a[b].
+ *
+ * @param {*} value one form value
+ * @returns {string|undefined} the value as text
+ */
+const formText = function (value) {
+  if (value === null || typeof value === 'object') {
+    return undefined;
+  }
+  try {
+    return String(value);
+  } catch (e) {
+    return undefined;
+  }
 };
 
 /**
@@ -248,6 +281,9 @@ class Evidence {
    * The 51Degrees client script sends its values in a form body, so without
    * one or the other they never reach the pipeline.
    *
+   * A cookie that cannot be decoded, or a Referer header that is not a URL,
+   * is ignored with a warning, and the rest of the request is still added.
+   *
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
@@ -286,9 +322,19 @@ class Evidence {
         value.split(';').forEach((cookie) => {
           const parts = cookie.split('=');
 
-          requestHeaderKey = 'cookie' + '.' + parts.shift().trim();
+          const name = parts.shift().trim();
 
-          requestHeaderValue = decodeURI(parts.join('='));
+          requestHeaderKey = 'cookie' + '.' + name;
+
+          // The visitor's browser sends the cookie, so one that cannot be
+          // decoded is ignored rather than stopping the request.
+          try {
+            requestHeaderValue = decodeURI(parts.join('='));
+          } catch (e) {
+            this.flowData.pipeline.log('warn', 'The cookie \'' + name +
+              '\' could not be read, so it was ignored.');
+            return;
+          }
 
           evidence.add(requestHeaderKey, requestHeaderValue);
         });
@@ -305,20 +351,36 @@ class Evidence {
     // Use referer header to set protocol if set
 
     if (request.headers.referer) {
-      evidence.add(
-        'header.protocol',
-        new url.URL(request.headers.referer).protocol.replace(':', '')
-      );
+      // The visitor's browser sends the Referer, so one that is not a URL is
+      // ignored and the protocol stays as the connection gives it.
+      let referer;
+      try {
+        referer = new url.URL(request.headers.referer);
+      } catch (e) {
+        this.flowData.pipeline.log('warn', 'The Referer header is not a ' +
+          'URL, so the protocol was not read from it.');
+      }
+      if (referer) {
+        evidence.add('header.protocol', referer.protocol.replace(':', ''));
+      }
     }
 
     // Add IP address
 
-    evidence.add(
-      'server.client-ip',
-      request.connection.remoteAddress.toString()
-    );
+    // Once the visitor has closed the connection, Node no longer gives the
+    // addresses, so each is added only where Node still has it.
 
-    evidence.add('server.host-ip', request.connection.localAddress.toString());
+    if (request.connection.remoteAddress !== undefined) {
+      evidence.add(
+        'server.client-ip',
+        request.connection.remoteAddress.toString()
+      );
+    }
+
+    if (request.connection.localAddress !== undefined) {
+      evidence.add('server.host-ip',
+        request.connection.localAddress.toString());
+    }
 
     // Parsing URL using new URL constructor
 
@@ -326,17 +388,26 @@ class Evidence {
     const hostname = request.hostname || 'localhost'; // Use a default hostname if not available
     const port = request.socket?.localPort || ''; // Port may not be available in some cases
 
-    // If request.url already contains the protocol, hostname, and port, use it as is
-    const fullURL = request.url.includes('://') ? request.url : `${protocol}://${hostname}${port ? `:${port}` : ''}${request.url}`;
+    // If request.url starts with a scheme it is already a whole URL, so use
+    // it as is. A path whose query string holds a URL is still a path.
+    const fullURL = /^[a-z][a-z0-9+.-]*:\/\//i.test(request.url) ? request.url : `${protocol}://${hostname}${port ? `:${port}` : ''}${request.url}`;
 
-    // Get querystring data
+    // Get querystring data. The visitor's browser sends the request URL, so
+    // one that cannot be read leaves out the query string, not the request.
 
-    const URL = new url.URL(fullURL);
-    const query = URL.searchParams;
+    let URL;
+    try {
+      URL = new url.URL(fullURL);
+    } catch (e) {
+      this.flowData.pipeline.log('warn', 'The request URL could not be ' +
+        'read, so its query string was ignored.');
+    }
 
-    query.forEach(function (value, param) {
-      evidence.add('query.' + param, value);
-    });
+    if (URL) {
+      URL.searchParams.forEach(function (value, param) {
+        evidence.add('query.' + param, value);
+      });
+    }
 
     // Add form values, after the query string so that they replace it.
     if (isFormPost(request) && request.body !== undefined &&

@@ -24,6 +24,8 @@ const {
   FodId,
   DidClient,
   RedeemResult,
+  RedeemStatus,
+  HumanConfidence,
   ContextResult,
   SignatureResult,
   FactorResult,
@@ -292,6 +294,34 @@ describe('DidClient construction', () => {
     expect(client.endpoint).toBe('https://other.example/api/v4/');
   });
 
+  test('endpoint reads the deprecated FOD_CLOUD_API_URL when ' +
+    '_51DEGREES_CLOUD_ENDPOINT is unset, with one DeprecationWarning', () => {
+    delete process.env._51DEGREES_CLOUD_ENDPOINT;
+    const savedOld = process.env.FOD_CLOUD_API_URL;
+    const warn = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    process.env.FOD_CLOUD_API_URL = 'https://old.example/api/v4';
+    try {
+      const first = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      const second = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      expect(first.endpoint).toBe('https://old.example/api/v4/');
+      expect(second.endpoint).toBe('https://old.example/api/v4/');
+      const deprecations = warn.mock.calls.filter((call) =>
+        call[1] === 'DeprecationWarning' &&
+        String(call[0]).includes('FOD_CLOUD_API_URL'));
+      expect(deprecations).toHaveLength(1);
+      process.env._51DEGREES_CLOUD_ENDPOINT = 'https://new.example/api/v4/';
+      const third = new DidClient({ resourceKey: RESOURCE, fetch: fakeFetch(() => null) });
+      expect(third.endpoint).toBe('https://new.example/api/v4/');
+    } finally {
+      warn.mockRestore();
+      if (savedOld === undefined) {
+        delete process.env.FOD_CLOUD_API_URL;
+      } else {
+        process.env.FOD_CLOUD_API_URL = savedOld;
+      }
+    }
+  });
+
   test('endpoint option wins over the environment', () => {
     process.env._51DEGREES_CLOUD_ENDPOINT = 'https://other.example/api/v4';
     const client = new DidClient({
@@ -374,7 +404,7 @@ describe('DidClient in a browser', () => {
     await withoutProcess(() => Promise.all([
       client.publicKeys(),
       client.verify(fod),
-      client.redeem(fod, 'sealed', 'challenge')
+      client.redeem(fod, 'sealed', 'transaction')
     ]));
     expect(fetch.calls.map((call) => call.init.headers)).toEqual([
       {},
@@ -390,7 +420,7 @@ describe('DidClient in a browser', () => {
     await Promise.all([
       client.publicKeys(),
       client.verify(fod),
-      client.redeem(fod, 'sealed', 'challenge')
+      client.redeem(fod, 'sealed', 'transaction')
     ]);
     expect(fetch.calls.map((call) => call.init.headers)).toEqual([
       { 'User-Agent': USER_AGENT },
@@ -467,15 +497,16 @@ describe('DidClient without a resource key', () => {
     const fetch = fakeFetch(() =>
       response(200, { signature: 'verified', context: 'verified' }));
     const client = new DidClient({
-      endpoint: ENDPOINT, licenceKey: LICENCE, fetch
+      endpoint: ENDPOINT, licenseKey: LICENCE, fetch
     });
-    const redeemed = await client.redeem(fod, 'sealed', 'challenge');
+    const redeemed = await client.redeem(fod, 'sealed', 'transaction');
     expect(redeemed.context).toBe('verified');
     expect(fetch.calls[0].url).toBe(ENDPOINT + 'id/redeem');
     const form = new URLSearchParams(fetch.calls[0].init.body);
     expect(form.has('resource')).toBe(false);
     expect(Array.from(form.keys()).sort())
-      .toEqual(['51did', 'challenge', 'license', 'result']);
+      .toEqual(['51did', 'challenge', 'license', 'result', 'sealedResult',
+        'transaction']);
   });
 });
 
@@ -1312,6 +1343,36 @@ describe('DidClient verify (cloud)', () => {
     });
   });
 
+  test('200 invalid answers false', async () => {
+    const { client } = verifyClient(200, { valid: false });
+    await expect(client.verify(fod)).resolves.toBe(false);
+  });
+
+  test('valid true on any status but 200 or 400 raises DidClientError', async () => {
+    for (const status of [201, 401, 403, 404, 500, 503]) {
+      const { client } = verifyClient(status, { valid: true });
+      await expect(client.verify(fod)).rejects.toMatchObject({
+        name: 'DidClientError', statusCode: status
+      });
+    }
+  });
+
+  test('400 is invalid whatever valid says', async () => {
+    for (const valid of [true, false, 'true', null]) {
+      const { client } = verifyClient(400, { valid });
+      await expect(client.verify(fod)).resolves.toBe(false);
+    }
+  });
+
+  test('valid false on any status but 200 or 400 raises DidClientError', async () => {
+    for (const status of [401, 403, 500, 503]) {
+      const { client } = verifyClient(status, { valid: false });
+      await expect(client.verify(fod)).rejects.toMatchObject({
+        name: 'DidClientError', statusCode: status
+      });
+    }
+  });
+
   test('an empty string is refused before any request', async () => {
     const { client, fetch } = verifyClient(200, { valid: true });
     await expect(client.verify('')).rejects.toThrow(TypeError);
@@ -1319,10 +1380,269 @@ describe('DidClient verify (cloud)', () => {
   });
 });
 
+// The verify endpoint adds the Human Confidence Value a 51Did carries to the
+// answer for a valid signature, for a call that presents a License Key valid
+// for Human Confidence, and the reason it is not there to any other call.
+describe('DidClient verifyDetailed', () => {
+  const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
+  const NULL_REASON = 'humanConfidence is a paid feature. You need a ' +
+    'License Key valid for Human Confidence, presented on this call, to ' +
+    'retrieve it. Visit https://51degrees.com/pricing for details';
+  const NOT_RETURNED = 'No value: the remote server returned no Human ' +
+    'Confidence Value. Check that the cloud endpoint supports Human ' +
+    'Confidence.';
+
+  /**
+   *
+   * @param status
+   * @param body
+   * @param extra
+   */
+  /**
+   * A client whose verify request is answered with the given status and
+   * body.
+   *
+   * @param {number} status the HTTP status to answer with
+   * @param {string} body the body to answer with
+   * @param {object} [extra] more client options
+   * @returns {DidClient} the client
+   */
+  function verifyClient (status, body, extra = {}) {
+    const fetch = fakeFetch(() => response(status, body));
+    const client = new DidClient(Object.assign({
+      resourceKey: RESOURCE, endpoint: ENDPOINT, fetch
+    }, extra));
+    return { client, fetch };
+  }
+
+  test('without a licence key sends the same GET as verify and reads the reason', async () => {
+    const { client, fetch } = verifyClient(200, {
+      valid: true, humanConfidenceNullReason: NULL_REASON
+    });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({
+      valid: true, humanConfidenceNullReason: NULL_REASON
+    });
+    expect(fetch.calls).toHaveLength(1);
+    expect(fetch.calls[0].url).toBe(
+      ENDPOINT + 'id/verify/' + RESOURCE + '?51did=' + fod.asBase64Url() +
+      '&owid=' + fod.asBase64Url());
+    expect(fetch.calls[0].init.method).toBe('GET');
+  });
+
+  test('with a licence key sends a POST form and no key in the URL', async () => {
+    const { client, fetch } = verifyClient(200, {
+      valid: true, humanConfidence: 'High'
+    }, { licenseKey: LICENCE });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({
+      valid: true, humanConfidence: HumanConfidence.HIGH, humanConfidenceRaw: 'High'
+    });
+    expect(fetch.calls).toHaveLength(1);
+    const call = fetch.calls[0];
+    expect(call.url).toBe(ENDPOINT + 'id/verify');
+    expect(call.url).not.toContain(LICENCE);
+    expect(call.url).not.toContain(RESOURCE);
+    expect(call.init.method).toBe('POST');
+    expect(call.init.headers['User-Agent']).toBe(USER_AGENT);
+    expect(call.init.headers['Content-Type'])
+      .toBe('application/x-www-form-urlencoded');
+    const form = new URLSearchParams(call.init.body);
+    expect(form.get('resource')).toBe(RESOURCE);
+    expect(form.get('51did')).toBe(fod.asBase64Url());
+    expect(form.get('owid')).toBe(fod.asBase64Url());
+    expect(form.get('license')).toBe(LICENCE);
+    expect(Array.from(form.keys()).sort())
+      .toEqual(['51did', 'license', 'owid', 'resource']);
+  });
+
+  test('a private cloud gets no resource field', async () => {
+    const fetch = fakeFetch(() => response(200, {
+      valid: true, humanConfidence: 'Absent'
+    }));
+    const client = new DidClient({ endpoint: ENDPOINT, licenseKey: LICENCE, fetch });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({
+      valid: true, humanConfidence: HumanConfidence.ABSENT, humanConfidenceRaw: 'Absent'
+    });
+    const form = new URLSearchParams(fetch.calls[0].init.body);
+    expect(form.has('resource')).toBe(false);
+  });
+
+  test('verify itself is unchanged by a licence key', async () => {
+    const { client, fetch } = verifyClient(200, {
+      valid: true, humanConfidence: 'Low'
+    }, { licenseKey: LICENCE });
+    await expect(client.verify(fod)).resolves.toBe(true);
+    expect(fetch.calls[0].init.method).toBe('GET');
+    expect(fetch.calls[0].url).not.toContain(LICENCE);
+  });
+
+  test('every Value is read, ignoring case', async () => {
+    for (const [word, value] of [
+      ['High', HumanConfidence.HIGH],
+      ['Medium', HumanConfidence.MEDIUM],
+      ['Low', HumanConfidence.LOW],
+      ['Absent', HumanConfidence.ABSENT],
+      ['medium', HumanConfidence.MEDIUM],
+      ['ABSENT', HumanConfidence.ABSENT]
+    ]) {
+      const { client } = verifyClient(200, {
+        valid: true, humanConfidence: word
+      }, { licenseKey: LICENCE });
+      expect((await client.verifyDetailed(fod)).humanConfidence).toBe(value);
+    }
+  });
+
+  test('a Value this package does not know reads as Absent and keeps the word', async () => {
+    for (const [word, raw] of [
+      ['Splendid', 'Splendid'],
+      ['', ''],
+      [7, undefined],
+      [true, undefined],
+      [{}, undefined]
+    ]) {
+      const { client } = verifyClient(200, {
+        valid: true, humanConfidence: word
+      }, { licenseKey: LICENCE });
+      const answer = await client.verifyDetailed(fod);
+      expect(answer.humanConfidence).toBe(HumanConfidence.ABSENT);
+      expect(answer.humanConfidenceRaw).toBe(raw);
+      expect(Object.prototype.hasOwnProperty.call(answer, 'humanConfidenceRaw'))
+        .toBe(raw !== undefined);
+    }
+  });
+
+  test('verify and redeem read the Human Confidence fields the same way', async () => {
+    for (const fields of [
+      { humanConfidence: 'High' },
+      { humanConfidence: 'low' },
+      { humanConfidence: 'Splendid' },
+      { humanConfidence: 7 },
+      { humanConfidence: null },
+      { humanConfidenceNullReason: NULL_REASON },
+      { humanConfidenceNullReason: '' },
+      {}
+    ]) {
+      const { client } = verifyClient(200, Object.assign({ valid: true }, fields));
+      const verified = await client.verifyDetailed(fod);
+      const redeemed = RedeemResult.fromResponse(200, JSON.stringify(
+        Object.assign({
+          signature: 'verified', context: 'verified', status: 'success'
+        }, fields)));
+      for (const name of [
+        'humanConfidence', 'humanConfidenceRaw', 'humanConfidenceNullReason'
+      ]) {
+        expect([name, verified[name]]).toEqual([name, redeemed[name]]);
+      }
+    }
+  });
+
+  test('an answer without humanConfidence, or with it null, leaves it out', async () => {
+    for (const body of [
+      { valid: true },
+      { valid: true, humanConfidence: null },
+      { valid: true, humanConfidenceNullReason: NULL_REASON }
+    ]) {
+      const { client } = verifyClient(200, body, { licenseKey: LICENCE });
+      const answer = await client.verifyDetailed(fod);
+      expect(answer).not.toHaveProperty('humanConfidence');
+      expect(answer.valid).toBe(true);
+    }
+  });
+
+  test('a valid answer with neither field gives no Value and says so', async () => {
+    for (const body of [
+      { valid: true },
+      { valid: true, humanConfidence: null },
+      { valid: true, humanConfidenceNullReason: '' }
+    ]) {
+      const { client } = verifyClient(200, body, { licenseKey: LICENCE });
+      await expect(client.verifyDetailed(fod)).resolves.toEqual({
+        valid: true, humanConfidenceNullReason: NOT_RETURNED
+      });
+    }
+  });
+
+  test('an invalid answer with neither field gives no message', async () => {
+    const { client } = verifyClient(200, { valid: false });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
+  });
+
+  test('400 invalid answers false with no Value', async () => {
+    const { client } = verifyClient(400, { valid: false }, { licenseKey: LICENCE });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
+  });
+
+  test('400 invalid reads nothing else from the body', async () => {
+    const { client } = verifyClient(400, {
+      valid: false, humanConfidence: 'High'
+    }, { licenseKey: LICENCE });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
+  });
+
+  test('400 holding valid true reads as invalid with nothing else read', async () => {
+    const { client } = verifyClient(400, {
+      valid: true,
+      humanConfidence: 'High',
+      humanConfidenceNullReason: NULL_REASON
+    }, { licenseKey: LICENCE });
+    await expect(client.verifyDetailed(fod)).resolves.toEqual({ valid: false });
+  });
+
+  test('valid true on any status but 200 or 400 raises DidClientError', async () => {
+    for (const status of [201, 403, 500, 503]) {
+      const { client } = verifyClient(status, {
+        valid: true, humanConfidence: 'High'
+      }, { licenseKey: LICENCE });
+      const error = await client.verifyDetailed(fod)
+        .then(() => undefined, (e) => e);
+      expect(error).toBeInstanceOf(DidClientError);
+      expect(error.statusCode).toBe(status);
+    }
+  });
+
+  test('400 errors raises DidArgumentError with the licence key hidden', async () => {
+    const masked = '(hidden)';
+    const { client } = verifyClient(400, {
+      errors: ['Invalid license key(s) supplied: \'' + LICENCE + '\'']
+    }, { licenseKey: LICENCE });
+    const error = await client.verifyDetailed(fod)
+      .then(() => undefined, (e) => e);
+    expect(error).toBeInstanceOf(DidArgumentError);
+    expect(error.statusCode).toBe(400);
+    expect(error.message).toContain(masked);
+    expect(error.body).toContain(masked);
+    expect(require('util').inspect(error, { showHidden: true }))
+      .not.toContain(LICENCE);
+  });
+
+  test('another status raises DidClientError with the licence key hidden', async () => {
+    const masked = '(hidden)';
+    const { client } = verifyClient(401, 'Refused ' + LICENCE, {
+      licenseKey: LICENCE
+    });
+    const error = await client.verifyDetailed(fod)
+      .then(() => undefined, (e) => e);
+    expect(error).toHaveProperty('name', 'DidClientError');
+    expect(error.statusCode).toBe(401);
+    expect(error.body).toBe('Refused ' + masked);
+    expect(error.message).not.toContain(LICENCE);
+  });
+
+  test('a malformed identifier is refused before any request', async () => {
+    const { client, fetch } = verifyClient(200, { valid: true }, { licenseKey: LICENCE });
+    for (const [input, status] of MALFORMED) {
+      await expect(client.verifyDetailed(input)).rejects.toMatchObject({
+        name: 'DidArgumentError',
+        message: expect.stringContaining('(' + status + ')')
+      });
+    }
+    expect(fetch.calls).toHaveLength(0);
+  });
+});
+
 describe('DidClient redeem', () => {
   const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
   const RESULT = 'sealed-result-value';
-  const CHALLENGE = 'challenge-123';
+  const TRANSACTION = 'transaction-123';
 
   /**
    * A client with a licence key whose fetch answers every request with the
@@ -1336,19 +1656,19 @@ describe('DidClient redeem', () => {
   function redeemClient (status, body, extra = {}) {
     const fetch = fakeFetch(() => response(status, body));
     const client = new DidClient(Object.assign({
-      resourceKey: RESOURCE, licenceKey: LICENCE, endpoint: ENDPOINT, fetch
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
     }, extra));
     return { client, fetch };
   }
 
-  test('sends a POST form with the five fields and no key in the URL', async () => {
+  test('sends a POST form with the current and obsolete names and no key in the URL', async () => {
     const { client, fetch } = redeemClient(200, {
       signature: 'verified',
       context: 'verified',
       verifiedAt: '2026-08-07T09:15:32Z',
       secondsSinceVerified: 2
     });
-    await client.redeem(fod, RESULT, CHALLENGE);
+    await client.redeem(fod, RESULT, TRANSACTION);
     expect(fetch.calls).toHaveLength(1);
     const call = fetch.calls[0];
     expect(call.url).toBe(ENDPOINT + 'id/redeem');
@@ -1361,36 +1681,146 @@ describe('DidClient redeem', () => {
       .toBe('application/x-www-form-urlencoded');
     const form = new URLSearchParams(call.init.body);
     expect(form.get('51did')).toBe(fod.asBase64Url());
+    expect(form.get('sealedResult')).toBe(RESULT);
+    expect(form.get('transaction')).toBe(TRANSACTION);
+    // The same values under the obsolete names, for a cloud that reads only
+    // those.
     expect(form.get('result')).toBe(RESULT);
-    expect(form.get('challenge')).toBe(CHALLENGE);
+    expect(form.get('challenge')).toBe(TRANSACTION);
     expect(form.get('license')).toBe(LICENCE);
     expect(form.get('resource')).toBe(RESOURCE);
     expect(Array.from(form.keys()).sort())
-      .toEqual(['51did', 'challenge', 'license', 'resource', 'result']);
+      .toEqual(['51did', 'challenge', 'license', 'resource', 'result',
+        'sealedResult', 'transaction']);
   });
 
   test('omits license when no licence key was given', async () => {
     const { client, fetch } = redeemClient(200, { context: 'unreadable' }, {
-      licenceKey: undefined
+      licenseKey: undefined
     });
-    await client.redeem(fod, RESULT, CHALLENGE);
+    await client.redeem(fod, RESULT, TRANSACTION);
     const form = new URLSearchParams(fetch.calls[0].init.body);
     expect(form.has('license')).toBe(false);
     expect(Array.from(form.keys()).sort())
-      .toEqual(['51did', 'challenge', 'resource', 'result']);
+      .toEqual(['51did', 'challenge', 'resource', 'result', 'sealedResult',
+        'transaction']);
   });
 
-  test('a missing challenge is sent empty', async () => {
+  /**
+   * The license field of the form a client built with the options sends.
+   *
+   * @param {object} options the key options
+   * @returns {Promise<string|null>} the field, or null where none is sent
+   */
+  async function sentLicense (options) {
+    const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+    const client = new DidClient(Object.assign({
+      resourceKey: RESOURCE, endpoint: ENDPOINT, fetch
+    }, options));
+    await client.redeem(fod, RESULT, TRANSACTION);
+    return new URLSearchParams(fetch.calls[0].init.body).get('license');
+  }
+
+  test('takes the License Key as licenseKey', async () => {
+    expect(await sentLicense({ licenseKey: LICENCE })).toBe(LICENCE);
+  });
+
+  /**
+   * The DeprecationWarnings raised while the function runs, with the module
+   * loaded afresh, as the warning is given once in a process.
+   *
+   * @param {function(object): Promise<void>} run called with a fresh
+   * DidClient class
+   * @returns {Promise<string[]>} the messages of the warnings
+   */
+  async function oldNameWarnings (run) {
+    let FreshDidClient;
+    jest.isolateModules(() => {
+      FreshDidClient = require('../index').DidClient;
+    });
+    const spy = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      await run(FreshDidClient);
+      return spy.mock.calls
+        .filter((call) => call[1] === 'DeprecationWarning')
+        .map((call) => String(call[0]));
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test('gives no warning where only licenseKey is given', async () => {
+    const warnings = await oldNameWarnings(async (FreshDidClient) => {
+      const client = new FreshDidClient({
+        resourceKey: RESOURCE, licenseKey: LICENCE
+      });
+      expect(client.endpoint).toBeDefined();
+    });
+    expect(warnings).toEqual([]);
+  });
+
+  test('still takes the obsolete licenceKey, with one warning naming ' +
+    'licenseKey', async () => {
+    const warnings = await oldNameWarnings(async (FreshDidClient) => {
+      for (let i = 0; i < 2; i++) {
+        const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+        const client = new FreshDidClient({
+          resourceKey: RESOURCE, endpoint: ENDPOINT, fetch, licenceKey: LICENCE
+        });
+        await client.redeem(fod.asBase64(), RESULT, TRANSACTION);
+        expect(new URLSearchParams(fetch.calls[0].init.body).get('license'))
+          .toBe(LICENCE);
+      }
+    });
+    expect(warnings).toEqual([
+      'The licenceKey option of DidClient is obsolete. Use licenseKey.'
+    ]);
+  });
+
+  test('uses licenseKey where both names are given, with the warning',
+    async () => {
+      const warnings = await oldNameWarnings(async (FreshDidClient) => {
+        const fetch = fakeFetch(() => response(200, { context: 'unreadable' }));
+        const client = new FreshDidClient({
+          resourceKey: RESOURCE,
+          endpoint: ENDPOINT,
+          fetch,
+          licenseKey: LICENCE,
+          licenceKey: 'OTHER'
+        });
+        await client.redeem(fod.asBase64(), RESULT, TRANSACTION);
+        expect(new URLSearchParams(fetch.calls[0].init.body).get('license'))
+          .toBe(LICENCE);
+      });
+      expect(warnings).toHaveLength(1);
+    });
+
+  test('the type definitions mark licenceKey deprecated in favor of ' +
+    'licenseKey', () => {
+    const types = require('fs').readFileSync(
+      require('path').join(__dirname, '..', 'types', 'didClient.d.ts'),
+      'utf8');
+    const options = types.slice(types.indexOf('export type DidClientOptions'));
+    const block = options.slice(0, options.indexOf('\n};'));
+    expect(block).toMatch(/\n\s*licenseKey\?: string;/);
+    const alias = block.match(
+      /\/\*\*((?:(?!\*\/)[\s\S])*)\*\/\s*licenceKey\?: string;/);
+    expect(alias).not.toBeNull();
+    expect(alias[1]).toMatch(/@deprecated[\s\S]*licenseKey/);
+  });
+
+  test('a missing transaction is sent empty', async () => {
     const { client, fetch } = redeemClient(200, { context: 'unreadable' });
     await client.redeem(fod.asBase64(), RESULT);
     const form = new URLSearchParams(fetch.calls[0].init.body);
+    expect(form.get('transaction')).toBe('');
     expect(form.get('challenge')).toBe('');
     expect(form.get('51did')).toBe(fod.asBase64());
   });
 
   test('an over-long encoded value is refused before transport', async () => {
     const { client, fetch } = redeemClient(200, { context: 'unreadable' });
-    await expect(client.redeem(OVER_LONG, RESULT, CHALLENGE))
+    await expect(client.redeem(OVER_LONG, RESULT, TRANSACTION))
       .rejects.toBeInstanceOf(DidArgumentError);
     expect(fetch.calls).toHaveLength(0);
   });
@@ -1414,7 +1844,7 @@ describe('DidClient redeem', () => {
       secondsSinceVerified: 2
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result).toBeInstanceOf(RedeemResult);
     expect(result.statusCode).toBe(200);
     expect(result.context).toBe(ContextResult.MISMATCH);
@@ -1446,7 +1876,7 @@ describe('DidClient redeem', () => {
         }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors).toEqual(body.factors);
       expect(result.factors[Factor.PLATFORM_NAME])
         .toBe(FactorResult.VERIFIED);
@@ -1476,7 +1906,7 @@ describe('DidClient redeem', () => {
         }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors[Factor.TRANSPORT])
         .toBe(FactorResult.NOT_RECORDED);
       expect(result.factors[Factor.PLATFORM_VERSION])
@@ -1509,7 +1939,7 @@ describe('DidClient redeem', () => {
         }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors[Factor.TRANSPORT]).toBe(FactorResult.VERIFIED);
       expect(result.factors[Factor.DEVICE]).toBe(FactorResult.MISMATCH);
       expect(result.factors[Factor.BROWSER_IP]).toBe(FactorResult.VERIFIED);
@@ -1535,7 +1965,7 @@ describe('DidClient redeem', () => {
       factors: { newfactor: 'newword', device: 'verified' }
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.factors.newfactor).toBe(FactorResult.MISMATCH);
     expect(result.factors.device).toBe(FactorResult.VERIFIED);
   });
@@ -1553,7 +1983,7 @@ describe('DidClient redeem', () => {
       }
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.factors).toEqual({
       transport: FactorResult.VERIFIED,
       device: FactorResult.MISMATCH,
@@ -1571,7 +2001,7 @@ describe('DidClient redeem', () => {
       factors: { device: null, transport: 'verified' }
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.factors.device).toBe(FactorResult.MISMATCH);
     expect(result.factors.transport).toBe(FactorResult.VERIFIED);
   });
@@ -1583,7 +2013,7 @@ describe('DidClient redeem', () => {
       factors: { device: 'somethingnew', transport: 'verified' }
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(JSON.parse(result.raw).factors).toEqual(body.factors);
     expect(result).not.toHaveProperty('factorsRaw');
   });
@@ -1605,7 +2035,7 @@ describe('DidClient redeem', () => {
         factors: { transport: 'somethingnewer' }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors.transport).toBe(FactorResult.MISMATCH);
       expect(result.toJSON().factors).toEqual({ transport: 'mismatch' });
     });
@@ -1637,7 +2067,7 @@ describe('DidClient redeem', () => {
         }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors).toBeDefined();
       for (const name of [Factor.PLATFORM_NAME, Factor.PLATFORM_VERSION,
         Factor.BROWSER_NAME, Factor.BROWSER_VERSION]) {
@@ -1657,7 +2087,7 @@ describe('DidClient redeem', () => {
         factors: { transport: 'verified', laterfactor: 'mismatch' }
       };
       const { client } = redeemClient(200, body);
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.factors).toEqual(body.factors);
       expect(Object.isFrozen(result.factors)).toBe(true);
     });
@@ -1670,7 +2100,7 @@ describe('DidClient redeem', () => {
       secondsSinceVerified: 0
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.VERIFIED);
     expect(result.signature).toBe(SignatureResult.VERIFIED);
     expect(result.factors).toBeUndefined();
@@ -1685,7 +2115,7 @@ describe('DidClient redeem', () => {
       verifiedAt: '2026-08-07T09:15:32Z',
       secondsSinceVerified: 1
     });
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.signature).toBe(SignatureResult.INVALID);
   });
 
@@ -1696,7 +2126,7 @@ describe('DidClient redeem', () => {
       secondsSinceVerified: 14
     };
     const { client } = redeemClient(200, body);
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.EXPIRED);
     expect(result.signature).toBe(SignatureResult.UNKNOWN);
     expect(result.verifiedAt).toEqual(new Date('2026-08-07T09:15:32Z'));
@@ -1706,7 +2136,7 @@ describe('DidClient redeem', () => {
 
   test('replayed', async () => {
     const { client } = redeemClient(200, { context: 'replayed' });
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.REPLAYED);
     expect(result.verifiedAt).toBeUndefined();
     expect(result.secondsSinceVerified).toBeUndefined();
@@ -1715,7 +2145,7 @@ describe('DidClient redeem', () => {
 
   test('unreadable', async () => {
     const { client } = redeemClient(200, { context: 'unreadable' });
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.UNREADABLE);
     expect(result.signature).toBe(SignatureResult.UNKNOWN);
   });
@@ -1728,29 +2158,94 @@ describe('DidClient redeem', () => {
         verifiedAt: '2026-08-07T09:15:32Z',
         secondsSinceVerified: 1
       });
-      const result = await client.redeem(fod, RESULT, CHALLENGE);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
       expect(result.context).toBe(context);
     }
   });
 
   test('503 unconfirmed is a result the caller may retry', async () => {
     const { client } = redeemClient(503, { context: 'unconfirmed' });
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.statusCode).toBe(503);
     expect(result.context).toBe(ContextResult.UNCONFIRMED);
   });
 
+  test('503 is unconfirmed whatever its body says', async () => {
+    for (const body of [
+      {
+        signature: 'verified',
+        context: 'verified',
+        status: 'success',
+        humanConfidence: 'High',
+        humanConfidenceNullReason: 'not licensed',
+        factors: { transport: 'verified' },
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 2
+      },
+      { context: 'verified' },
+      { status: 'replayed', context: 'replayed' },
+      {},
+      '',
+      'Service Unavailable',
+      '[]'
+    ]) {
+      const { client } = redeemClient(503, body);
+      const result = await client.redeem(fod, RESULT, TRANSACTION);
+      expect(result.statusCode).toBe(503);
+      expect(result.status).toBe(RedeemStatus.UNCONFIRMED);
+      expect(result.context).toBe(ContextResult.UNCONFIRMED);
+      expect(result.contextRaw).toBe('unconfirmed');
+      expect(result.signature).toBe(SignatureResult.UNKNOWN);
+      expect(result.humanConfidence).toBeUndefined();
+      expect(result.humanConfidenceRaw).toBeUndefined();
+      expect(result.humanConfidenceNullReason).toBeUndefined();
+      expect(result.factors).toBeUndefined();
+      expect(result.verifiedAt).toBeUndefined();
+      expect(result.secondsSinceVerified).toBeUndefined();
+      expect(result.raw).toBe(
+        typeof body === 'string' ? body : JSON.stringify(body));
+    }
+  });
+
+  test('503 reads no context from its body', async () => {
+    const { client } = redeemClient(503, { context: 'verified' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.contextRaw).toBe('unconfirmed');
+    expect(result.raw).toBe('{"context":"verified"}');
+    expect(result.toJSON()).toEqual({ context: 'unconfirmed' });
+  });
+
   test('an unknown context string fails closed and keeps the raw value', async () => {
     const { client } = redeemClient(200, { context: 'splendid', signature: 'verified' });
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.UNREADABLE);
     expect(result.contextRaw).toBe('splendid');
     expect(result.toJSON().context).toBe('unreadable');
   });
 
+  test('an unknown status word fails closed and keeps the word as sent', async () => {
+    const { client } = redeemClient(200, { status: 'splendid', context: 'verified' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.status).toBe(RedeemStatus.UNREADABLE);
+    expect(result.statusRaw).toBe('splendid');
+  });
+
+  test('a 503 is unconfirmed and keeps the status word as sent', async () => {
+    const { client } = redeemClient(503, { status: 'busy' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.status).toBe(RedeemStatus.UNCONFIRMED);
+    expect(result.statusRaw).toBe('busy');
+  });
+
+  test('an answer with no status has no status word', async () => {
+    const { client } = redeemClient(200, { context: 'verified' });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.statusRaw).toBeUndefined();
+  });
+
   test('a missing context fails closed', async () => {
     const { client } = redeemClient(200, {});
-    const result = await client.redeem(fod, RESULT, CHALLENGE);
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
     expect(result.context).toBe(ContextResult.UNREADABLE);
     expect(result.contextRaw).toBe('');
   });
@@ -1761,7 +2256,7 @@ describe('DidClient redeem', () => {
     const { client } = redeemClient(400, {
       errors: ['Value for 51did is not a valid Base64-encoded 51Did: \'x\'.']
     });
-    await expect(client.redeem(fod, RESULT, CHALLENGE)).rejects.toMatchObject({
+    await expect(client.redeem(fod, RESULT, TRANSACTION)).rejects.toMatchObject({
       name: 'DidArgumentError',
       statusCode: 400,
       message: 'Value for 51did is not a valid Base64-encoded 51Did: \'x\'.'
@@ -1771,7 +2266,7 @@ describe('DidClient redeem', () => {
   test('a malformed identifier is refused with the reader status before any request', async () => {
     const { client, fetch } = redeemClient(200, { context: 'verified' });
     for (const [input, status] of MALFORMED) {
-      await expect(client.redeem(input, RESULT, CHALLENGE))
+      await expect(client.redeem(input, RESULT, TRANSACTION))
         .rejects.toMatchObject({
           name: 'DidArgumentError',
           statusCode: undefined,
@@ -1783,45 +2278,48 @@ describe('DidClient redeem', () => {
 
   test('404 raises DidNotSupportedError', async () => {
     const { client } = redeemClient(404, 'Not found');
-    const rejection = expect(client.redeem(fod, RESULT, CHALLENGE)).rejects;
+    const rejection = expect(client.redeem(fod, RESULT, TRANSACTION)).rejects;
     await rejection.toBeInstanceOf(DidNotSupportedError);
-    await expect(client.redeem(fod, RESULT, CHALLENGE)).rejects.toMatchObject({
+    await expect(client.redeem(fod, RESULT, TRANSACTION)).rejects.toMatchObject({
       statusCode: 404, body: 'Not found'
     });
   });
 
   test('another status raises DidClientError', async () => {
     const { client } = redeemClient(500, 'boom');
-    await expect(client.redeem(fod, RESULT, CHALLENGE)).rejects.toMatchObject({
+    await expect(client.redeem(fod, RESULT, TRANSACTION)).rejects.toMatchObject({
       name: 'DidClientError', statusCode: 500, body: 'boom'
     });
   });
 
-  test('a 200 that is not a JSON object raises DidClientError', async () => {
+  test('a 200 that is not a JSON object is unreadable, not an error', async () => {
     const { client } = redeemClient(200, 'not json');
-    await expect(client.redeem(fod, RESULT, CHALLENGE)).rejects.toMatchObject({
-      name: 'DidClientError', statusCode: 200, body: 'not json'
-    });
+    const result = await client.redeem(fod, RESULT, TRANSACTION);
+    expect(result.statusCode).toBe(200);
+    expect(result.raw).toBe('not json');
+    expect(result.status).toBe(RedeemStatus.UNREADABLE);
+    expect(result.context).toBe(ContextResult.UNREADABLE);
+    expect(result.signature).toBe(SignatureResult.UNKNOWN);
   });
 
   test('a transport failure propagates', async () => {
     const fetch = fakeFetch(() => { throw new TypeError('fetch failed'); });
     const client = new DidClient({ resourceKey: RESOURCE, endpoint: ENDPOINT, fetch });
-    await expect(client.redeem(fod, RESULT, CHALLENGE)).rejects.toThrow('fetch failed');
+    await expect(client.redeem(fod, RESULT, TRANSACTION)).rejects.toThrow('fetch failed');
   });
 
-  // The cloud refuses a licence key with an error that names it. Only the
-  // key's last 4 characters may reach an error's message or body.
+  // The cloud refuses a licence key with an error that names it. No part of
+  // the key may reach an error's message or body.
   test.each([
     [401, '{ "status":"401", "errors": ["Invalid license key(s) supplied: ' +
       '\\u0027' + LICENCE + '\\u0027"] }', 'DidClientError'],
     [400, { errors: ['Invalid license key(s) supplied: \'' + LICENCE + '\''] },
       'DidArgumentError'],
     [404, 'Nothing here for ' + LICENCE, 'DidNotSupportedError']
-  ])('a licence key named in a %s answer is masked', async (status, body, name) => {
-    const masked = '*'.repeat(LICENCE.length - 4) + LICENCE.slice(-4);
+  ])('a licence key named in a %s answer is hidden', async (status, body, name) => {
+    const masked = '(hidden)';
     const { client } = redeemClient(status, body);
-    const error = await client.redeem(fod, RESULT, CHALLENGE)
+    const error = await client.redeem(fod, RESULT, TRANSACTION)
       .then(() => undefined, (e) => e);
     expect(error).toHaveProperty('name', name);
     expect(error.message).toContain(masked);
@@ -1831,12 +2329,436 @@ describe('DidClient redeem', () => {
   });
 });
 
+// The redeem endpoint now adds `status` to every answer, the Human
+// Confidence Value (or the reason it is not there) on success, and
+// `obsolete` where a call used an old name. These are recorded answers in
+// the cloud's field order, beside today's answer for the same outcome.
+describe('DidClient redeem with the status and Human Confidence fields', () => {
+  const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
+  const NULL_REASON = 'humanConfidence is a paid feature. You need a ' +
+    'License Key valid for Human Confidence, presented on this call, to ' +
+    'retrieve it. Visit https://51degrees.com/pricing for details';
+  const NOT_RETURNED = 'No value: the remote server returned no Human ' +
+    'Confidence Value. Check that the cloud endpoint supports Human ' +
+    'Confidence.';
+  const OBSOLETE = [
+    'result is obsolete. Use sealedResult.',
+    'challenge is obsolete. Use transaction.'
+  ];
+  const FACTORS = {
+    transport: 'verified',
+    device: 'mismatch',
+    browserip: 'verified',
+    connectionip: 'verified',
+    asn: 'verified',
+    platformname: 'verified',
+    platformversion: 'notrecorded',
+    browsername: 'verified',
+    browserversion: 'verified'
+  };
+
+  // Each outcome as today's cloud answers it, the same answer from the
+  // updated cloud, and the status it carries.
+  const OUTCOMES = [
+    {
+      name: 'verified',
+      httpStatus: 200,
+      today: {
+        signature: 'verified',
+        context: 'verified',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 2
+      },
+      updated: {
+        signature: 'verified',
+        context: 'verified',
+        humanConfidence: 'High',
+        status: 'success',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 2
+      },
+      status: 'success'
+    },
+    {
+      name: 'mismatch',
+      httpStatus: 200,
+      today: {
+        signature: 'verified',
+        context: 'mismatch',
+        factors: FACTORS,
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 3
+      },
+      updated: {
+        signature: 'verified',
+        context: 'mismatch',
+        factors: FACTORS,
+        humanConfidenceNullReason: NULL_REASON,
+        status: 'success',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 3
+      },
+      status: 'success'
+    },
+    {
+      name: 'nocontext',
+      httpStatus: 200,
+      today: {
+        signature: 'invalid',
+        context: 'nocontext',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 1
+      },
+      updated: {
+        signature: 'invalid',
+        context: 'nocontext',
+        humanConfidence: 'Absent',
+        status: 'success',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 1
+      },
+      status: 'success'
+    },
+    {
+      name: 'expired',
+      httpStatus: 200,
+      today: {
+        context: 'expired',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 14
+      },
+      updated: {
+        context: 'expired',
+        status: 'expired',
+        verifiedAt: '2026-08-07T09:15:32Z',
+        secondsSinceVerified: 14
+      },
+      status: 'expired'
+    },
+    {
+      name: 'replayed',
+      httpStatus: 200,
+      today: { context: 'replayed' },
+      updated: { context: 'replayed', status: 'replayed' },
+      status: 'replayed'
+    },
+    {
+      name: 'unreadable',
+      httpStatus: 200,
+      today: { context: 'unreadable' },
+      updated: { context: 'unreadable', status: 'unreadable' },
+      status: 'unreadable'
+    },
+    {
+      name: 'unconfirmed',
+      httpStatus: 503,
+      today: { context: 'unconfirmed' },
+      updated: { context: 'unconfirmed', status: 'unconfirmed' },
+      status: 'unconfirmed'
+    }
+  ];
+
+  /**
+   * The members a caller read before `status` and the Human Confidence
+   * fields were added.
+   *
+   * @param {RedeemResult} result the result
+   * @returns {object} those members
+   */
+  function todaysMembers (result) {
+    return {
+      statusCode: result.statusCode,
+      context: result.context,
+      contextRaw: result.contextRaw,
+      signature: result.signature,
+      factors: result.factors,
+      verifiedAt: result.verifiedAt,
+      secondsSinceVerified: result.secondsSinceVerified,
+      json: result.toJSON()
+    };
+  }
+
+  test.each(OUTCOMES.map((outcome) => [outcome.name, outcome]))(
+    'the %s answer with the new fields reads as today\'s does',
+    async (name, outcome) => {
+      for (const body of [
+        outcome.updated,
+        Object.assign({}, outcome.updated, { sealedResult: 'x' }),
+        Object.assign({}, outcome.updated, { obsolete: OBSOLETE })
+      ]) {
+        const before = RedeemResult.fromResponse(
+          outcome.httpStatus, JSON.stringify(outcome.today));
+        const after = RedeemResult.fromResponse(
+          outcome.httpStatus, JSON.stringify(body));
+        expect(todaysMembers(after)).toEqual(todaysMembers(before));
+        expect(after.status).toBe(outcome.status);
+      }
+    });
+
+  test.each(OUTCOMES.map((outcome) => [outcome.name, outcome]))(
+    'today\'s %s answer, with no status, has the status read from context',
+    async (name, outcome) => {
+      const result = RedeemResult.fromResponse(
+        outcome.httpStatus, JSON.stringify(outcome.today));
+      expect(result.status).toBe(outcome.status);
+      expect(result.humanConfidence).toBeUndefined();
+      // A success is where a Value is expected, so its absence is said.
+      expect(result.humanConfidenceNullReason).toBe(
+        outcome.status === RedeemStatus.SUCCESS ? NOT_RETURNED : undefined);
+    });
+
+  test('a success with neither field gives no Value and says so', () => {
+    const result = RedeemResult.fromResponse(200, JSON.stringify({
+      status: 'success', signature: 'verified', context: 'verified'
+    }));
+    expect(result.humanConfidence).toBeUndefined();
+    expect(result.humanConfidenceRaw).toBeUndefined();
+    expect(result.humanConfidenceNullReason).toBe(NOT_RETURNED);
+    expect(result.toJSON()).toEqual({ signature: 'verified', context: 'verified' });
+  });
+
+  test('a status other than success with neither field gives no message', () => {
+    for (const status of ['expired', 'replayed', 'unreadable']) {
+      const result = RedeemResult.fromResponse(200,
+        JSON.stringify({ status, context: status }));
+      expect(result.humanConfidenceNullReason).toBeUndefined();
+    }
+  });
+
+  test('the status words are the cloud\'s five', () => {
+    expect(Object.isFrozen(RedeemStatus)).toBe(true);
+    expect(Object.keys(RedeemStatus)).toEqual([
+      'SUCCESS', 'EXPIRED', 'REPLAYED', 'UNCONFIRMED', 'UNREADABLE'
+    ]);
+    expect(Object.values(RedeemStatus)).toEqual([
+      'success', 'expired', 'replayed', 'unconfirmed', 'unreadable'
+    ]);
+  });
+
+  test('the Human Confidence Values are the cloud\'s four', () => {
+    expect(Object.isFrozen(HumanConfidence)).toBe(true);
+    expect(Object.keys(HumanConfidence)).toEqual([
+      'HIGH', 'MEDIUM', 'LOW', 'ABSENT'
+    ]);
+    expect(Object.values(HumanConfidence)).toEqual([
+      'High', 'Medium', 'Low', 'Absent'
+    ]);
+  });
+
+  test('a redeemed answer gives the Value', async () => {
+    const fetch = fakeFetch(() => response(200, OUTCOMES[0].updated));
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
+    });
+    const result = await client.redeem(fod, 'sealed', 'transaction');
+    expect(result.status).toBe(RedeemStatus.SUCCESS);
+    expect(result.context).toBe('verified');
+    expect(result.humanConfidence).toBe(HumanConfidence.HIGH);
+    expect(result.humanConfidenceNullReason).toBeUndefined();
+  });
+
+  test('every Value is read, ignoring case, and an unknown one is Absent', () => {
+    for (const [word, value, raw] of [
+      ['High', HumanConfidence.HIGH, 'High'],
+      ['Medium', HumanConfidence.MEDIUM, 'Medium'],
+      ['Low', HumanConfidence.LOW, 'Low'],
+      ['Absent', HumanConfidence.ABSENT, 'Absent'],
+      ['low', HumanConfidence.LOW, 'low'],
+      ['HIGH', HumanConfidence.HIGH, 'HIGH'],
+      ['Splendid', HumanConfidence.ABSENT, 'Splendid'],
+      ['', HumanConfidence.ABSENT, ''],
+      [7, HumanConfidence.ABSENT, undefined],
+      [{}, HumanConfidence.ABSENT, undefined],
+      [null, undefined, undefined]
+    ]) {
+      const result = RedeemResult.fromResponse(200, JSON.stringify({
+        signature: 'verified',
+        context: 'verified',
+        humanConfidence: word,
+        status: 'success'
+      }));
+      expect(result.humanConfidence).toBe(value);
+      expect(result.humanConfidenceRaw).toBe(raw);
+    }
+  });
+
+  test('an answer without humanConfidence leaves the Value out', () => {
+    for (const body of [
+      { signature: 'verified', context: 'verified', status: 'success' },
+      OUTCOMES[0].today
+    ]) {
+      const result = RedeemResult.fromResponse(200, JSON.stringify(body));
+      expect(result.humanConfidence).toBeUndefined();
+      expect(result.humanConfidenceRaw).toBeUndefined();
+    }
+    const withReason = RedeemResult.fromResponse(
+      200, JSON.stringify(OUTCOMES[1].updated));
+    expect(withReason.humanConfidence).toBeUndefined();
+    expect(withReason.humanConfidenceRaw).toBeUndefined();
+    expect(withReason.humanConfidenceNullReason).toBe(NULL_REASON);
+  });
+
+  test('redeem reads an unknown Value as Absent and keeps the word', async () => {
+    const fetch = fakeFetch(() => response(200, {
+      signature: 'verified',
+      context: 'verified',
+      status: 'success',
+      humanConfidence: 'Splendid'
+    }));
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenseKey: LICENCE, endpoint: ENDPOINT, fetch
+    });
+    const result = await client.redeem(fod, 'sealed', 'transaction');
+    expect(result.humanConfidence).toBe(HumanConfidence.ABSENT);
+    expect(result.humanConfidenceRaw).toBe('Splendid');
+  });
+
+  test('the reason the Value is not present is read as sent', () => {
+    const result = RedeemResult.fromResponse(
+      200, JSON.stringify(OUTCOMES[1].updated));
+    expect(result.humanConfidence).toBeUndefined();
+    expect(result.humanConfidenceNullReason).toBe(NULL_REASON);
+  });
+
+  test('a status this package does not know fails closed', () => {
+    for (const word of ['splendid', 'SUCCESS', '', 7, true, {}]) {
+      const result = RedeemResult.fromResponse(200, JSON.stringify({
+        signature: 'verified', context: 'verified', status: word
+      }));
+      expect(result.status).toBe(RedeemStatus.UNREADABLE);
+      expect(result.context).toBe('verified');
+    }
+  });
+
+  test('with no status, an unknown or missing context is unreadable', () => {
+    expect(RedeemResult.fromResponse(200, '{"context":"splendid"}').status)
+      .toBe(RedeemStatus.UNREADABLE);
+    expect(RedeemResult.fromResponse(200, '{}').status)
+      .toBe(RedeemStatus.UNREADABLE);
+  });
+
+  test('every verdict the check reaches is success when no status is sent', () => {
+    for (const context of ['verified', 'mismatch', 'nocontext',
+      'misconfigured', 'invaliddate']) {
+      expect(RedeemResult.fromResponse(200, JSON.stringify({ context })).status)
+        .toBe(RedeemStatus.SUCCESS);
+    }
+  });
+
+  test('with no status, notcheckable is unreadable and stays the context', () => {
+    const result = RedeemResult.fromResponse(200,
+      JSON.stringify({ signature: 'verified', context: 'notcheckable' }));
+    expect(result.status).toBe(RedeemStatus.UNREADABLE);
+    expect(result.context).toBe(ContextResult.NOT_CHECKABLE);
+  });
+
+  test('with no status, each reason is its own status', () => {
+    for (const context of ['expired', 'replayed', 'unreadable', 'unconfirmed']) {
+      expect(RedeemResult.fromResponse(200, JSON.stringify({ context })).status)
+        .toBe(context);
+    }
+  });
+});
+
+// The four reasons a sealed result was not redeemed are obsolete members of
+// ContextResult. They keep their values, because the cloud still writes them
+// to context. Their docs mark them deprecated, and reading them gives no
+// warning, so a test run that throws on a deprecation still passes.
+describe('ContextResult obsolete members', () => {
+  const OBSOLETE = [
+    ['EXPIRED', 'expired'],
+    ['REPLAYED', 'replayed'],
+    ['UNREADABLE', 'unreadable'],
+    ['UNCONFIRMED', 'unconfirmed']
+  ];
+
+  /**
+   * Loads a fresh copy of the package, so no warning has been given yet,
+   * and runs the function with process.emitWarning recorded.
+   *
+   * @param {function(object, jest.SpyInstance): void} fn given the package
+   * and the spy
+   */
+  function freshPackage (fn) {
+    const spy = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+    try {
+      jest.isolateModules(() => {
+        fn(require('../index'), spy);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test.each(OBSOLETE)('%s keeps its value as a plain member and gives no warning', (name, word) => {
+    freshPackage((did, spy) => {
+      const member = Object.getOwnPropertyDescriptor(did.ContextResult, name);
+      expect(member.value).toBe(word);
+      expect(member.get).toBeUndefined();
+      expect(did.ContextResult[name]).toBe(did.RedeemStatus[name]);
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  test('the other members and reading an answer give no warning', () => {
+    freshPackage((did, spy) => {
+      expect(did.ContextResult.VERIFIED).toBe('verified');
+      expect(did.ContextResult.MISMATCH).toBe('mismatch');
+      expect(did.ContextResult.NO_CONTEXT).toBe('nocontext');
+      expect(did.ContextResult.NOT_CHECKABLE).toBe('notcheckable');
+      expect(did.ContextResult.MISCONFIGURED).toBe('misconfigured');
+      expect(did.ContextResult.INVALID_DATE).toBe('invaliddate');
+      for (const [, word] of OBSOLETE) {
+        const result = did.RedeemResult.fromResponse(
+          200, JSON.stringify({ context: word, status: word }));
+        expect(result.context).toBe(word);
+        expect(result.status).toBe(word);
+      }
+      expect(did.RedeemResult.fromResponse(200, '{"context":"x"}').context)
+        .toBe('unreadable');
+      expect(spy).not.toHaveBeenCalled();
+    });
+  });
+
+  test('the object is still frozen and lists every member', () => {
+    freshPackage((did) => {
+      expect(Object.isFrozen(did.ContextResult)).toBe(true);
+      expect(Object.keys(did.ContextResult)).toEqual([
+        'VERIFIED', 'MISMATCH', 'NO_CONTEXT', 'NOT_CHECKABLE',
+        'MISCONFIGURED', 'INVALID_DATE', 'EXPIRED', 'REPLAYED', 'UNREADABLE',
+        'UNCONFIRMED'
+      ]);
+    });
+  });
+});
+
 describe('RedeemResult.fromResponse', () => {
-  test('builds from a body and refuses a non-object', () => {
+  test('builds from a body', () => {
     const result = RedeemResult.fromResponse(200, '{"context":"verified"}');
     expect(result.context).toBe(ContextResult.VERIFIED);
-    expect(() => RedeemResult.fromResponse(200, '[]')).toThrow(DidClientError);
-    expect(() => RedeemResult.fromResponse(200, 'x')).toThrow(DidClientError);
+  });
+
+  // A 200 whose body is not a JSON object, or holds neither status nor
+  // context, gives Unreadable for the Redemption and Context outcomes and
+  // Unknown for the Signature outcome, and throws nothing.
+  test.each([
+    ['not JSON', 'x'],
+    ['empty', ''],
+    ['a JSON array', '[]'],
+    ['a JSON string', '"verified"'],
+    ['JSON null', 'null'],
+    ['an object with neither member', '{}'],
+    ['a signature with neither member', '{"signature":"verified"}'],
+    ['an invalid signature with neither member',
+      '{"signature":"invalid","humanConfidence":"High"}'],
+    ['both members null', '{"status":null,"context":null,"signature":"verified"}']
+  ])('a 200 that is %s is unreadable', (name, body) => {
+    const result = RedeemResult.fromResponse(200, body);
+    expect(result.status).toBe(RedeemStatus.UNREADABLE);
+    expect(result.context).toBe(ContextResult.UNREADABLE);
+    expect(result.signature).toBe(SignatureResult.UNKNOWN);
+    expect(result.raw).toBe(body);
+    expect(result.statusCode).toBe(200);
   });
 
   test('toJSON writes verifiedAt to the second', () => {
@@ -1848,5 +2770,154 @@ describe('RedeemResult.fromResponse', () => {
     }));
     expect(result.toJSON().verifiedAt).toBe('2026-08-07T09:15:32Z');
     expect(JSON.parse(JSON.stringify(result))).toEqual(result.toJSON());
+  });
+});
+
+// A stand-in cloud that repeats the licence key, the sealed result and the
+// transaction it was sent back in an error answer. No part of any of them
+// is in the error the client raises, its body included, or in anything
+// written to the console or given as a warning, as the specification asks
+// of every message:
+// https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
+describe('DidClient errors hold no licence key, sealed result or transaction', () => {
+  const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
+  const LICENCE_KEY = 'LK7q9ZxW2mVb4Rt8';
+  // With the two characters a .NET JSON writer escapes by default, so a
+  // body can hold the value in a form other than its own.
+  const SEALED = 'Sx3+Jd/Wq8Np5Lk=';
+  const TRANSACTION_VALUE = 'Tz6Hc1Ye0Gu9Fo2P';
+  const STATUSES = [400, 401, 404, 500];
+  const SHAPES = ['errors', 'escaped', 'other json', 'text'];
+
+  /**
+   * The licence key, sealed result and transaction a request carried, in
+   * that order, leaving out any it did not carry.
+   *
+   * @param {object} init the request options
+   * @returns {string[]} the values sent
+   */
+  function sent (init) {
+    const form = new URLSearchParams(init.body || '');
+    return [form.get('license'), form.get('sealedResult'),
+      form.get('transaction')].filter((value) => value);
+  }
+
+  /**
+   * A client whose fetch answers with the status and a body of the given
+   * shape that repeats every value the request sent.
+   *
+   * @param {number} status the HTTP status
+   * @param {string} shape one of SHAPES
+   * @returns {object} the client and its fake fetch
+   */
+  function echoClient (status, shape) {
+    const fetch = fakeFetch((url, init) => {
+      const values = sent(init);
+      let body;
+      if (shape === 'errors') {
+        body = JSON.stringify({
+          errors: values.map((value) =>
+            'Invalid license key(s) supplied: \'' + value + '\'')
+        });
+      } else if (shape === 'escaped') {
+        body = JSON.stringify({ errors: values })
+          .split('+').join('\\u002B').split('/').join('\\u002F');
+      } else if (shape === 'other json') {
+        body = JSON.stringify({ message: values.join(' '), values });
+      } else {
+        body = 'Refused ' + values.join(' ');
+      }
+      return response(status, body);
+    });
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenseKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+    });
+    return { client, fetch };
+  }
+
+  /**
+   * Runs the call, which must fail, and gathers every text a caller or a
+   * log could see: the error in each form it prints in, its body, and
+   * anything written to the console or given as a warning meanwhile.
+   *
+   * @param {function(): Promise} call the call to make
+   * @returns {Promise<object>} the error and the texts
+   */
+  async function raised (call) {
+    const written = [];
+    const spies = ['log', 'info', 'warn', 'error', 'debug', 'trace']
+      .map((name) => jest.spyOn(console, name)
+        .mockImplementation((...args) => written.push(args.join(' '))));
+    spies.push(jest.spyOn(process, 'emitWarning')
+      .mockImplementation((...args) => written.push(args.join(' '))));
+    let error;
+    try {
+      error = await call().then(() => undefined, (e) => e);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+    const util = require('util');
+    const texts = [
+      String(error), error.message, error.stack, String(error.body),
+      util.inspect(error, { showHidden: true, depth: null }),
+      ...written
+    ];
+    return { error, texts };
+  }
+
+  /**
+   * Fails where any run of four characters of a value, the last four
+   * included, is in any of the texts.
+   *
+   * @param {string[]} texts the texts to search
+   * @param {string[]} values the values that must not appear
+   */
+  function expectNoPart (texts, values) {
+    for (const value of values) {
+      for (let start = 0; start + 4 <= value.length; start++) {
+        const part = value.slice(start, start + 4);
+        for (const text of texts) {
+          expect(text).not.toContain(part);
+        }
+      }
+    }
+  }
+
+  test.each(STATUSES.flatMap((status) =>
+    SHAPES.map((shape) => [status, shape])))(
+    'redeem answered %s with a %s body', async (status, shape) => {
+      const { client, fetch } = echoClient(status, shape);
+      const { error, texts } = await raised(
+        () => client.redeem(fod, SEALED, TRANSACTION_VALUE));
+      expect(sent(fetch.calls[0].init))
+        .toEqual([LICENCE_KEY, SEALED, TRANSACTION_VALUE]);
+      expect(error).toBeInstanceOf(DidClientError);
+      expect(error.statusCode).toBe(status);
+      expectNoPart(texts, [LICENCE_KEY, SEALED, TRANSACTION_VALUE]);
+    });
+
+  test.each(STATUSES.flatMap((status) =>
+    SHAPES.map((shape) => [status, shape])))(
+    'verifyDetailed answered %s with a %s body', async (status, shape) => {
+      const { client, fetch } = echoClient(status, shape);
+      const { error, texts } = await raised(() => client.verifyDetailed(fod));
+      expect(sent(fetch.calls[0].init)).toEqual([LICENCE_KEY]);
+      expect(error).toBeInstanceOf(DidClientError);
+      expect(error.statusCode).toBe(status);
+      expectNoPart(texts, [LICENCE_KEY]);
+    });
+
+  test('a message without the values is kept as the cloud wrote it', async () => {
+    const body = '{"errors":["\'zzz\' is not a valid Base64-encoded 51Did."]}';
+    const fetch = fakeFetch(() => response(400, body));
+    const client = new DidClient({
+      resourceKey: RESOURCE, licenseKey: LICENCE_KEY, endpoint: ENDPOINT, fetch
+    });
+    await expect(client.redeem(fod, SEALED, TRANSACTION_VALUE))
+      .rejects.toMatchObject({
+        name: 'DidArgumentError',
+        message: '\'zzz\' is not a valid Base64-encoded 51Did.',
+        body
+      });
   });
 });
