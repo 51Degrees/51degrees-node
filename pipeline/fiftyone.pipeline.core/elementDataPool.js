@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const ElementData = require('./elementData');
+const { hasMember } = require('./elementDataMembers');
 
 /**
  * A bounded pool of Element Data, so a Flow Element reuses instances rather
@@ -103,8 +104,7 @@ class ElementDataPool {
    * @param {ElementData} data the instance
    */
   static share (data) {
-    if (data !== null && typeof data === 'object' &&
-      data._pooling !== undefined) {
+    if (hasMember(data, '_pooling')) {
       data._pooling.shared = true;
     }
   }
@@ -116,8 +116,7 @@ class ElementDataPool {
    * @param {ElementData} data the instance
    */
   static release (data) {
-    if (data === null || typeof data !== 'object' ||
-      data._pooling === undefined) {
+    if (!hasMember(data, '_pooling')) {
       return;
     }
     const { pool, shared } = data._pooling;
