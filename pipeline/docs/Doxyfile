@@ -900,6 +900,7 @@ EXCLUDE_SYMBOLS        =
 EXAMPLE_PATH           = ../fiftyone.pipeline.core/examples \
                          ../fiftyone.pipeline.engines/examples \
                          ../fiftyone.pipeline.engines.fiftyone/examples \
+                         ../fiftyone.pipeline.cloudrequestengine/examples \
                          ../../../documentation/src/snippets
 
 # If the value of the EXAMPLE_PATH tag contains directories, you can use the
@@ -976,7 +977,7 @@ FILTER_SOURCE_PATTERNS =
 # (index.html). This can be useful if you have a project on for instance GitHub
 # and want to reuse the introduction page also for the doxygen output.
 
-USE_MDFILE_AS_MAINPAGE =
+USE_MDFILE_AS_MAINPAGE = ../readme.md
 
 #---------------------------------------------------------------------------
 # Configuration options related to source browsing
