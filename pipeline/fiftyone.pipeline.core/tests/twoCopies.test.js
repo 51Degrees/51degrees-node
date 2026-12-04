@@ -56,4 +56,30 @@ describe('A lazy property from another copy of the package', () => {
     await processing;
     expect(flowData.get('lazy').get('value')).toBe('worked out');
   });
+
+  // Element Data from an earlier release is a Proxy that throws on a member
+  // it doesn't have, and has none of the members this release added.
+  test('from an earlier release lets processing finish', async () => {
+    const element = new core.FlowElement({
+      dataKey: 'earlier',
+      processInternal: function (flowData) {
+        flowData.setElementData(new Proxy({ flowElement: this }, {
+          get (target, key) {
+            if (typeof key === 'symbol' || key in target) {
+              return target[key];
+            }
+            throw new Error(String(key) + ' not found');
+          }
+        }));
+      }
+    });
+    const pipeline = new core.PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(element)
+      .build();
+    const flowData = pipeline.createFlowData();
+    const timeout = new Promise((resolve, reject) =>
+      setTimeout(() => reject(new Error('process() did not finish')), 2000));
+    await Promise.race([flowData.process(), timeout]);
+    expect(() => flowData.dispose()).not.toThrow();
+  });
 });

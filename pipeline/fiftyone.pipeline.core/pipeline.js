@@ -21,6 +21,8 @@
  * ********************************************************************* */
 
 const LicenseKeys = require('./licenseKeys');
+const ElementData = require('./elementData');
+const { hasMember } = require('./elementDataMembers');
 const FlowData = require('./flowData');
 const EventEmitter = require('events');
 const EvidenceKeyFilter = require('./evidenceKeyFilter');
@@ -69,9 +71,8 @@ class PipelineEvidenceKeyFilter extends EvidenceKeyFilter {
  * @returns {boolean} true if it is Element Data
  */
 function isElementData (data) {
-  return data !== null && typeof data === 'object' &&
-    typeof data.hasLazyProperties === 'function' &&
-    typeof data._writes === 'object' && data._writes !== null;
+  return data instanceof ElementData ||
+    (hasMember(data, 'hasLazyProperties') && hasMember(data, '_writes'));
 }
 
 /**
@@ -116,8 +117,7 @@ function hasLazyProperties (flowData) {
  */
 function settleLazyProperties (flowData) {
   const all = [...new Set(Object.values(flowData.data))].filter((data) =>
-    data !== null && typeof data === 'object' &&
-    typeof data.lazySettled === 'function');
+    hasMember(data, 'lazySettled'));
   const pending = all.filter((data) => data.hasPendingLazyProperties());
   const record = () => all.forEach((data) =>
     data.recordLazyFailures(flowData));
