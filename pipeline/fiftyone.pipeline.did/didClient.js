@@ -1694,19 +1694,19 @@ class HumanConfidenceRedeemResult {
      * `unconfirmed`. A 200 whose body is not a JSON object, holds no
      * `status`, holds a word this package does not know, or is a `success`
      * whose Value or source this package does not know, is `unreadable`.
+     * Where it is not `success`, HumanConfidence is `Medium` and
+     * HumanConfidenceSource has no value.
      */
     this.status = status;
     const success = status === RedeemStatus.SUCCESS;
     /**
-     * @type {string} `High`, `Medium` or `Low`, being `Medium` wherever the
-     * outcome is not `success`
+     * @type {string} `High`, `Medium` or `Low`
      */
     this.humanConfidence = success
       ? body.humanConfidence
       : HumanConfidence.MEDIUM;
     /**
-     * @type {string | undefined} `Passive` or `Active` where the outcome is
-     * `success`, and undefined otherwise
+     * @type {string | undefined} `Passive` or `Active`
      */
     this.humanConfidenceSource = success
       ? body.humanConfidenceSource
