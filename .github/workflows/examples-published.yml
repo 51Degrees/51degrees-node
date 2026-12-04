@@ -82,6 +82,20 @@ jobs:
             "_51DEGREES_RESOURCE_KEY_BESPOKE is not available to this workflow.")
           exit 1
 
+      # The update examples refuse a Lite file, and the IP Intelligence
+      # examples' tests use the Enterprise file when it is there. The shared
+      # copy holds these two encrypted, so the step has the key, and it comes
+      # after the check above, as a fork has no secrets.
+      - name: Fetch the Enterprise data files
+        if: steps.key.outputs.run == 'true'
+        uses: 51Degrees/common-ci/actions/fetch-assets@main
+        env:
+          CACHE_ENCRYPTION_KEY: ${{ secrets.CACHE_ENCRYPTION_KEY }}
+        with:
+          assets: |
+            TAC-HashV41.hash
+            51Degrees-EnterpriseIpiV41.ipi
+
       - name: Test the examples against the published packages
         if: steps.key.outputs.run == 'true'
         shell: pwsh
