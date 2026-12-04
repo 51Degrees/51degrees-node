@@ -673,11 +673,19 @@ test('file watcher watches the file a symbolic link points to', async () => {
       .toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
     expect(dataFile.data).toBe('version 2');
 
-    // On macOS fs.watch can miss a change made straight after it starts.
-    await sleep(500);
+    // On macOS fs.watch can miss a change made straight after it starts, so
+    // the file is written again at each look until the watcher sees it, the
+    // way the busy watcher test waits for a change.
     const refreshed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
-    fs.writeFileSync(file, 'version 3');
+    for (let waited = 0; dataFile.data !== 'version 3';
+      waited += WatcherPollMilliseconds) {
+      if (waited > WatcherEventMilliseconds) {
+        throw new Error('The file watcher saw no change');
+      }
+      fs.writeFileSync(file, 'version 3');
+      await sleep(WatcherPollMilliseconds);
+    }
     await refreshed;
     expect(dataFile.data).toBe('version 3');
   } finally {
@@ -685,4 +693,4 @@ test('file watcher watches the file a symbolic link points to', async () => {
     // The folder is left in place, as in the watcher tests above.
     dataFile.finished = true;
   }
-});
+}, WatcherTestMilliseconds);
