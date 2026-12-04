@@ -21,8 +21,9 @@
  * ********************************************************************* */
 
 const LicenseKeys = require('./licenseKeys');
-const FlowData = require('./flowData');
 const ElementData = require('./elementData');
+const { hasMember } = require('./elementDataMembers');
+const FlowData = require('./flowData');
 const EventEmitter = require('events');
 const EvidenceKeyFilter = require('./evidenceKeyFilter');
 
@@ -62,6 +63,19 @@ class PipelineEvidenceKeyFilter extends EvidenceKeyFilter {
 }
 
 /**
+ * Whether data is Element Data, decided by what it can do rather than by its
+ * class, as settleLazyProperties decides it. An application can hold two
+ * copies of this package, and Element Data made from either is waited for.
+ *
+ * @param {*} data the data to test
+ * @returns {boolean} true if it is Element Data
+ */
+function isElementData (data) {
+  return data instanceof ElementData ||
+    (hasMember(data, 'hasLazyProperties') && hasMember(data, '_writes'));
+}
+
+/**
  * Records whether the flow elements that write an element data have
  * finished, which the element data checks before a write. Anything that is
  * not element data is left alone.
@@ -70,7 +84,7 @@ class PipelineEvidenceKeyFilter extends EvidenceKeyFilter {
  * @param {boolean} finished whether they have finished
  */
 function setFinished (data, finished) {
-  if (data instanceof ElementData) {
+  if (isElementData(data)) {
     data._writes.finished = finished;
   }
 }
@@ -85,7 +99,7 @@ function setFinished (data, finished) {
  */
 function hasLazyProperties (flowData) {
   for (let node = flowData.elementDataHead; node !== null; node = node.next) {
-    if (node.data instanceof ElementData && node.data.hasLazyProperties()) {
+    if (isElementData(node.data) && node.data.hasLazyProperties()) {
       return true;
     }
   }
@@ -103,8 +117,7 @@ function hasLazyProperties (flowData) {
  */
 function settleLazyProperties (flowData) {
   const all = [...new Set(Object.values(flowData.data))].filter((data) =>
-    data !== null && typeof data === 'object' &&
-    typeof data.lazySettled === 'function');
+    hasMember(data, 'lazySettled'));
   const pending = all.filter((data) => data.hasPendingLazyProperties());
   const record = () => all.forEach((data) =>
     data.recordLazyFailures(flowData));
