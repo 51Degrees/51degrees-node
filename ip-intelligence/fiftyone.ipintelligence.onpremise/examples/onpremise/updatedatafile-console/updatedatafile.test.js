@@ -36,11 +36,18 @@ const DataUpdateStandIn = require(path.join(ROOT, 'pipeline',
   'fiftyone.pipeline.engines', 'tests', 'dataUpdateStandIn'));
 const ExampleProcess = require(path.join(ROOT, 'pipeline',
   'fiftyone.pipeline.engines', 'tests', 'exampleProcess'));
-const DataFileUpdateService = require(path.join(ROOT, 'pipeline',
-  'fiftyone.pipeline.engines', 'dataFileUpdateService'));
-const IpIntelligenceOnPremisePipelineBuilder = require(path.join(ROOT,
-  'ip-intelligence', 'fiftyone.ipintelligence.onpremise',
-  'ipIntelligenceOnPremisePipelineBuilder'));
+// The packages are loaded as the example loads them, from the installed
+// copy where there is one, so the test runs against the same code as the
+// example, the repository's in a build and the published one in Publish.
+const load = (name) => {
+  try {
+    return require(path.join(__dirname, '..', '..', '..', 'node_modules', name));
+  } catch (e) {
+    return require(require.resolve(name, { paths: [__dirname] }));
+  }
+};
+const { DataFileUpdateService } = load('fiftyone.pipeline.engines');
+const { IpIntelligenceOnPremisePipelineBuilder } = load('fiftyone.ipintelligence.onpremise');
 
 const KEY = 'ABCDEFGH1234';
 

@@ -31,10 +31,13 @@ process.env.NODE_PATH = parentDir + path.delimiter + process.env.NODE_PATH;
 require('module').Module._initPaths();
 
 const cloudEnginePath = path.resolve(__dirname, '..', 'cloudEngine');
-const pipelineBuilderPath = path.resolve(__dirname, '..', '..', 'fiftyone.pipeline.core', 'pipelineBuilder');
 
 const CloudEngine = require(cloudEnginePath);
-const PipelineBuilder = require(pipelineBuilderPath);
+// The Pipeline comes from the same copy of fiftyone.pipeline.core that the
+// engine is built on. Where Publish installs the packages, the repository's
+// own copy is a different one, and its Flow Data does not wait for an
+// engine built on the installed copy.
+const { PipelineBuilder } = require('fiftyone.pipeline.core');
 
 // These tests call the live cloud service, so each fails rather than
 // skips when no resource key is set.
