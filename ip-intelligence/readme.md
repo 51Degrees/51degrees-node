@@ -16,10 +16,10 @@ Both options use the same evidence values and expose (almost all) the same prope
 
 ### Packages
 
-- [**fiftyone.ipintelligence.cloud**](fiftyone.ipintelligence.cloud) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees cloud service. A cloud builder is also included to build a pipeline for the IP intelligence cloud engine.
-- [**fiftyone.ipintelligence.onpremise**](fiftyone.ipintelligence.onpremise) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees data file. An on-premise builder is also included to build a pipeline for the IP intelligence on-premise engine.
-- [**fiftyone.ipintelligence.shared**](fiftyone.ipintelligence.shared) - Helpers the examples and tests in this repository share. It is not published to npm.
-- [**fiftyone.ipintelligence**](fiftyone.ipintelligence) - A Node.js pipeline builder which builds a pipeline for either the cloud or on-premise engine based on the input.
+- [**fiftyone.ipintelligence.cloud**](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees cloud service. A cloud builder is also included to build a pipeline for the IP intelligence cloud engine.
+- [**fiftyone.ipintelligence.onpremise**](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise) - A Node.js engine which retrieves engine results by consuming data from the 51Degrees data file. An on-premise builder is also included to build a pipeline for the IP intelligence on-premise engine.
+- [**fiftyone.ipintelligence.shared**](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.shared) - Helpers the examples and tests in this repository share. It is not published to npm.
+- [**fiftyone.ipintelligence**](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence) - A Node.js pipeline builder which builds a pipeline for either the cloud or on-premise engine based on the input.
 
 ### Dependencies
 
@@ -151,45 +151,45 @@ The manual steps are as follows.
 
 ### Examples
 
-For details of how to run the examples, please refer to [run examples](run_examples.md).
+For details of how to run the examples, please refer to [run examples](https://github.com/51Degrees/51degrees-node/blob/main/ip-intelligence/run_examples.md).
 The tables below describe the examples that are available.
 
 #### Cloud
 
 | Example                                | Description |
 |----------------------------------------|-------------|
-| [gettingstarted-console](fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-console)                 | How to use the 51Degrees Cloud service to determine details about the network, and location associated with an IP address. |
-| [gettingstarted-web](fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-web)                     | How to use the 51Degrees Cloud service to determine details about the source of a web request as part of a simple web server. |
-| [getallproperties-console](fiftyone.ipintelligence.cloud/examples/cloud/getallproperties-console)               | How to retrieve and enumerate all the IP intelligence properties available from the 51Degrees Cloud service. |
-| [metadata-console](fiftyone.ipintelligence.cloud/examples/cloud/metadata-console)                       | How to access the meta-data that relates to the IP intelligence algorithm. |
-| [mixed/gettingstarted-console](fiftyone.ipintelligence.cloud/examples/cloud/mixed/gettingstarted-console)            | How to use both device detection and IP intelligence from the 51Degrees Cloud service in a single pipeline. |
-| [mixed/gettingstarted-web](fiftyone.ipintelligence.cloud/examples/cloud/mixed/gettingstarted-web)                | How to use both device detection and IP intelligence from the 51Degrees Cloud service as part of a simple web server. |
+| [gettingstarted-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-console)                 | How to use the 51Degrees Cloud service to determine details about the network, and location associated with an IP address. |
+| [gettingstarted-web](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-web)                     | How to use the 51Degrees Cloud service to determine details about the source of a web request as part of a simple web server. |
+| [getallproperties-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/getallproperties-console)               | How to retrieve and enumerate all the IP intelligence properties available from the 51Degrees Cloud service. |
+| [metadata-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/metadata-console)                       | How to access the meta-data that relates to the IP intelligence algorithm. |
+| [mixed/gettingstarted-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/mixed/gettingstarted-console)            | How to use both device detection and IP intelligence from the 51Degrees Cloud service in a single pipeline. |
+| [mixed/gettingstarted-web](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/mixed/gettingstarted-web)                | How to use both device detection and IP intelligence from the 51Degrees Cloud service as part of a simple web server. |
 
 #### On-Premise
 
 | Example                                | Description |
 |----------------------------------------|-------------|
-| [automaticupdates/dataFileSystemWatcher.js](fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/dataFileSystemWatcher.js) | How to configure automatic updates using the file system watcher to monitor for changes to the data file. |
-| [automaticupdates/updateOnStartUp.js](fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/updateOnStartUp.js)    | How to configure the Pipeline to automatically update the IP intelligence data file on startup. |
-| [automaticupdates/updatePollingInterval.js](fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/updatePollingInterval.js) | How to configure and verify the various automatic data file update settings. |
-| [compare-console](fiftyone.ipintelligence.onpremise/examples/onpremise/compare-console)                        | How to compare the results of the IP intelligence service against a CSV file of known and true IP-Location records. |
-| [gettingstarted-console](fiftyone.ipintelligence.onpremise/examples/onpremise/gettingstarted-console)                | How to use the 51Degrees on-premise IP intelligence API to determine details about the network, and location associated with an IP address. |
-| [gettingstarted-web](fiftyone.ipintelligence.onpremise/examples/onpremise/gettingstarted-web)                     | How to use the 51Degrees on-premise IP intelligence API to determine details about the source of a web request as part of a simple web server. |
-| [metadata-console](fiftyone.ipintelligence.onpremise/examples/onpremise/metadata-console)                       | How to access the meta-data that relates to the IP intelligence algorithm. |
-| [metrics-console](fiftyone.ipintelligence.onpremise/examples/onpremise/metrics-console)                        | How to compile metrics describing the geographic areas returned for public IP addresses. Used to verify the published metrics for the IP intelligence service. |
-| [mixed/gettingstarted-console](fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-console)            | How to use both device detection and IP intelligence engines in a single pipeline. |
-| [mixed/gettingstarted-web](fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-web)                | How to use both device detection and IP intelligence engines as part of a simple web server. |
-| [mixed/gettingstarted-api](fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-api)                | How to run a local version of the 51Degrees cloud API using the device detection and IP intelligence on-premise engines. |
-| [offlineprocessing-console](fiftyone.ipintelligence.onpremise/examples/onpremise/offlineprocessing-console)              | How to process data for later viewing using an IP intelligence data file. |
-| [performance-console](fiftyone.ipintelligence.onpremise/examples/onpremise/performance-console)                    | How to run a simple performance test against an IP intelligence data file. |
-| [suspicious-console](fiftyone.ipintelligence.onpremise/examples/onpremise/suspicious-console)                     | How to combine IP intelligence properties to determine whether an IP is likely to be the source of suspicious requests. |
-| [updatedatafile-console](fiftyone.ipintelligence.onpremise/examples/onpremise/updatedatafile-console)                 | This example illustrates various parameters that can be adjusted when using the on-premise IP intelligence engine, and controls when a new data file is sought and when it is loaded by the IP intelligence software. |
+| [automaticupdates/dataFileSystemWatcher.js](https://github.com/51Degrees/51degrees-node/blob/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/dataFileSystemWatcher.js) | How to configure automatic updates using the file system watcher to monitor for changes to the data file. |
+| [automaticupdates/updateOnStartUp.js](https://github.com/51Degrees/51degrees-node/blob/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/updateOnStartUp.js)    | How to configure the Pipeline to automatically update the IP intelligence data file on startup. |
+| [automaticupdates/updatePollingInterval.js](https://github.com/51Degrees/51degrees-node/blob/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/automaticupdates/updatePollingInterval.js) | How to configure and verify the various automatic data file update settings. |
+| [compare-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/compare-console)                        | How to compare the results of the IP intelligence service against a CSV file of known and true IP-Location records. |
+| [gettingstarted-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/gettingstarted-console)                | How to use the 51Degrees on-premise IP intelligence API to determine details about the network, and location associated with an IP address. |
+| [gettingstarted-web](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/gettingstarted-web)                     | How to use the 51Degrees on-premise IP intelligence API to determine details about the source of a web request as part of a simple web server. |
+| [metadata-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/metadata-console)                       | How to access the meta-data that relates to the IP intelligence algorithm. |
+| [metrics-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/metrics-console)                        | How to compile metrics describing the geographic areas returned for public IP addresses. Used to verify the published metrics for the IP intelligence service. |
+| [mixed/gettingstarted-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-console)            | How to use both device detection and IP intelligence engines in a single pipeline. |
+| [mixed/gettingstarted-web](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-web)                | How to use both device detection and IP intelligence engines as part of a simple web server. |
+| [mixed/gettingstarted-api](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/mixed/gettingstarted-api)                | How to run a local version of the 51Degrees cloud API using the device detection and IP intelligence on-premise engines. |
+| [offlineprocessing-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/offlineprocessing-console)              | How to process data for later viewing using an IP intelligence data file. |
+| [performance-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/performance-console)                    | How to run a simple performance test against an IP intelligence data file. |
+| [suspicious-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/suspicious-console)                     | How to combine IP intelligence properties to determine whether an IP is likely to be the source of suspicious requests. |
+| [updatedatafile-console](https://github.com/51Degrees/51degrees-node/tree/main/ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/updatedatafile-console)                 | This example illustrates various parameters that can be adjusted when using the on-premise IP intelligence engine, and controls when a new data file is sought and when it is loaded by the IP intelligence software. |
 
 #### IP Intelligence
 
 | Example                                | Description |
 |----------------------------------------|-------------|
-| [gettingStarted.js](fiftyone.ipintelligence/examples/gettingStarted.js)                   |  Getting started example of using the 51Degrees IP intelligence algorithm to determine the country of a given IP address.|
+| [gettingStarted.js](https://github.com/51Degrees/51degrees-node/blob/main/ip-intelligence/fiftyone.ipintelligence/examples/gettingStarted.js)                   |  Getting started example of using the 51Degrees IP intelligence algorithm to determine the country of a given IP address.|
 
 ## Tests
 
