@@ -65,7 +65,7 @@ const PLATFORM_NAMES = new Set([
   // jest and jest-junit
   'JEST_WORKER_ID', 'JEST_JUNIT_OUTPUT_DIR',
   // GitHub Actions
-  'GITHUB_ACTIONS', 'GITHUB_JOB',
+  'GITHUB_ACTIONS', 'GITHUB_JOB', 'GITHUB_OUTPUT', 'RUNNER_TEMP',
   // The secrets and variables only CI uses, which a customer never sets
   'NPM_AUTH_TOKEN',
   ...Object.keys(STAGING_NAMES)
