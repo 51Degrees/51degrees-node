@@ -653,11 +653,14 @@ export class HumanConfidenceRedeemResult {
     raw: string;
     /** @type {string | undefined} the `status` exactly as the cloud sent it */
     statusRaw: string | undefined;
-    /** @type {string} one of {@link RedeemStatus} */
+    /**
+     * @type {string} one of {@link RedeemStatus}. Where it is not `success`,
+     * HumanConfidence is `Medium` and HumanConfidenceSource has no value.
+     */
     status: string;
-    /** @type {string} `High`, `Medium` or `Low`, being `Medium` wherever the outcome is not `success` */
+    /** @type {string} `High`, `Medium` or `Low` */
     humanConfidence: string;
-    /** @type {string | undefined} `Passive` or `Active` where the outcome is `success` */
+    /** @type {string | undefined} `Passive` or `Active` */
     humanConfidenceSource: string | undefined;
     /** @type {Date | undefined} when the cloud made the check */
     verifiedAt: Date | undefined;
