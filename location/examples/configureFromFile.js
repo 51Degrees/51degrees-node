@@ -55,6 +55,15 @@ Which country is the location [51.458048,-0.9822207999999999] in? United Kingdom
 
 const PipelineBuilder = require('fiftyone.pipeline.core').PipelineBuilder;
 
+// The helpers the location examples share.
+const ExampleUtils = require('./exampleUtils');
+
+// The properties shown that only a paid Resource Key returns.
+const PAID_PROPERTIES = ['Road'];
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-configurefromfile.js&utm_term=paid-properties';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -133,9 +142,22 @@ if (resourceKeySet) {
       // Echo out why the value isn't meaningful
       console.log(country.noValueMessage);
     }
+
+    // Road needs a paid Resource Key.
+    console.log(`Which road is the location [${latitude},${longitude}] ` +
+      `on? ${ExampleUtils.describeValue(flowData.location, 'road')}`);
   };
 
-  getCountry('51.458048', '-0.9822207999999999').then(() => console.log(FIND_OUT_MORE));
+  getCountry('51.458048', '-0.9822207999999999').then(() => {
+    // Say whether the Resource Key in use leaves out the paid properties
+    // shown, and how to get them.
+    const missing = ExampleUtils.getMissingPaidProperties(
+      pipeline, 'location', PAID_PROPERTIES);
+    if (missing.length > 0) {
+      console.log(ExampleUtils.getPaidKeyNote(missing, CONTACT_US));
+    }
+    console.log(FIND_OUT_MORE);
+  });
 } else {
   console.log(FIND_OUT_MORE);
 }

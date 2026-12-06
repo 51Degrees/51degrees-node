@@ -142,6 +142,14 @@ const DataExtension =
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
+// The properties shown that only a paid Resource Key returns.
+const PAID_PROPERTIES = [
+  'HardwareVendor', 'HardwareName', 'PlatformVendor', 'PlatformName',
+  'PlatformVersion', 'BrowserVendor', 'BrowserName', 'BrowserVersion'];
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-properties';
+
 // Where to go next, printed when the example ends with no resource key. The
 // page holds the same section when the server runs.
 const FIND_OUT_MORE = [
@@ -172,9 +180,10 @@ const NO_RESOURCE_KEY_MESSAGE =
   'be created at https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required. A free ' +
   'key populates the free properties only, whilst a key created at ' +
   'https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required also includes the paid ' +
-  'properties this example displays. See ' +
-  'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required to get a paid subscription with ' +
-  'more properties. Once complete, populate the config file or ' +
+  'properties this example displays. Contact us for a paid Resource ' +
+  'Key at ' +
+  'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-resource-key. ' +
+  'Once complete, populate the config file or ' +
   'environment variable mentioned at the start of this message ' +
   'with the key.';
 
@@ -288,6 +297,11 @@ const server = http.createServer(async (req, res) => {
 
       const device = flowData.device;
 
+      // The paid properties shown that the Resource Key in use does not
+      // include. The page says so, and how to get them.
+      const missing = ExampleUtils.getMissingPaidProperties(
+        pipeline, 'device', PAID_PROPERTIES);
+
       // Compile a response
       res.end(compiledFunction(
         {
@@ -295,6 +309,10 @@ const server = http.createServer(async (req, res) => {
           evidenceUsed: evidences,
           allEvidence,
           coreJsPath,
+          paidKeyNote: missing.length > 0
+            ? ExampleUtils.getPaidKeyNoteText(missing)
+            : '',
+          contactUs: CONTACT_US,
           hardwareVendor: DataExtension.getValueHelper(device, 'hardwarevendor'),
           hardwareName: DataExtension.getValueHelper(device, 'hardwarename'),
           deviceType: DataExtension.getValueHelper(device, 'devicetype'),

@@ -40,6 +40,16 @@ const COUNTRY = 'Which country is the location ' +
 const MOBILE = 'Does the User-Agent \'Mozilla/5.0 (iPhone; CPU iPhone OS ' +
   '11_2 like Mac OS X) AppleWebKit/604.4.7 (KHTML, like Gecko) ' +
   'Mobile/15C114\' represent a mobile device? true';
+const ROAD = expect.stringMatching(
+  /^Which road is the location \[51\.458048,-0\.9822207999999999\] on\? ./);
+// The note an example prints when the Resource Key in use does not include
+// Road, which needs a paid Resource Key.
+const roadNote = (file) => 'The Resource Key in use does not include Road, ' +
+  'which needs a paid Resource Key. If yours is paid, add it on the ' +
+  'configuration page. If it is free, contact us about a paid one at ' +
+  'https://51degrees.com/contact-us?utm_source=code&utm_medium=example' +
+  '&utm_campaign=51degrees-node' +
+  `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-properties`;
 const NEEDS_KEY = expect.stringMatching(
   /^You need to create a resource key at https:\/\/51degrees\.com\/configure/);
 const NEEDS_ISMOBILE = 'Make sure to include the ismobile property as it ' +
@@ -92,11 +102,20 @@ const runExample = (file) => {
 };
 
 // Checks the example printed the lines, then the Find out more section.
+// The note about Road shows only when the key does not include it, which
+// depends on the key, so it is checked apart from the other lines.
 const expectLines = (file, lines) => {
   const result = runExample(file);
   const rule = result.lines.lastIndexOf(RULE);
   expect(rule).toBeGreaterThan(-1);
-  expect(Object.assign({}, result, { lines: result.lines.slice(0, rule) }))
+  const printed = result.lines.slice(0, rule);
+  const notes = printed.filter((line) => line.startsWith('The Resource Key'));
+  for (const note of notes) {
+    expect(note).toBe(roadNote(file));
+  }
+  expect(Object.assign({}, result, {
+    lines: printed.filter((line) => !notes.includes(line))
+  }))
     .toEqual({
       error: undefined,
       status: 0,
@@ -107,14 +126,14 @@ const expectLines = (file, lines) => {
 };
 
 test('getting started', () => {
-  expectLines('gettingStarted.js', hasKey ? [COUNTRY] : [NEEDS_KEY]);
+  expectLines('gettingStarted.js', hasKey ? [COUNTRY, ROAD] : [NEEDS_KEY]);
 }, TIMEOUT_MS * 2);
 
 test('combining services', () => {
   expectLines('combiningServices.js',
-    hasKey ? [COUNTRY, MOBILE] : [NEEDS_KEY, NEEDS_ISMOBILE]);
+    hasKey ? [COUNTRY, ROAD, MOBILE] : [NEEDS_KEY, NEEDS_ISMOBILE]);
 }, TIMEOUT_MS * 2);
 
 test('configure from file', () => {
-  expectLines('configureFromFile.js', hasKey ? [COUNTRY] : [NEEDS_KEY]);
+  expectLines('configureFromFile.js', hasKey ? [COUNTRY, ROAD] : [NEEDS_KEY]);
 }, TIMEOUT_MS * 2);

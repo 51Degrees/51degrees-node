@@ -295,6 +295,43 @@ describe('creator context example endpoint', () => {
     }
   };
 
+  test('with no License Key it says where to ask for one', async () => {
+    const environment = Object.assign({}, process.env);
+    delete environment._51DEGREES_CLOUD_ENDPOINT;
+    delete environment._51DEGREES_LICENSE_KEY;
+    const port = await freePort();
+    const child = spawn(process.execPath, [serverPath], {
+      env: Object.assign(environment, {
+        _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
+        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+      }),
+      stdio: ['ignore', 'pipe', 'ignore']
+    });
+    let output = '';
+    try {
+      await new Promise((resolve, reject) => {
+        child.stdout.on('data', (chunk) => {
+          output += chunk;
+          if (output.includes('51Did demo on')) {
+            resolve();
+          }
+        });
+        child.once('error', reject);
+        child.once('exit', (code) =>
+          reject(new Error('the example stopped with code ' + code)));
+      });
+    } finally {
+      child.kill();
+    }
+    const line = output.split(/\r?\n/)
+      .find((text) => text.startsWith('No _51DEGREES_LICENSE_KEY set.'));
+    expect(line).toMatch(new RegExp(
+      'Contact us for a License Key at https://51degrees\\.com/contact-us' +
+      '\\?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+      '&utm_content=fiftyone\\.pipeline\\.did-examples-creator-context-' +
+      'web-server\\.js&utm_term=license-key-required$'));
+  }, 30000);
+
   // The line of the page that carries the API base.
   const apiLine = (base) => 'var API = "' + base + '";';
 
