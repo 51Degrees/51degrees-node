@@ -18,10 +18,11 @@ on:
         description: 'Publish even though the version moves the major or minor place'
         type: boolean
         default: false
-      # common-ci refuses a release less than a week after the last unless
-      # this is set, which is only for a release agreed to go out early.
+      # common-ci refuses a release that comes sooner after the last than the
+      # release rule allows unless this is set, which is only for a release
+      # agreed to go out early.
       allow-early-release:
-        description: 'Publish even though a package was released less than a week ago'
+        description: 'Publish even though a package was released too recently for the release rule'
         type: boolean
         default: false
 
