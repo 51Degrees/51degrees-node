@@ -251,8 +251,9 @@ function main () {
     // at start-up rather than by an unreadable verdict three steps later
     // that looks like a cryptographic failure.
     console.log('No _51DEGREES_LICENSE_KEY set. Redemption will work where ' +
-      'the account holds no licence keys, and will report the context ' +
-      'unreadable where it holds some.');
+      'the account holds no License Keys, and will report the context ' +
+      'unreadable where it holds some. Contact us for a License Key at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.did-examples-creator-context-web-server.js&utm_term=license-key-required');
   }
 
   // One client for the whole server. It caches the public key list, and
