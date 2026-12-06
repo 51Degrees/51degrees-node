@@ -66,8 +66,11 @@ const PLATFORM_NAMES = new Set([
   'JEST_WORKER_ID', 'JEST_JUNIT_OUTPUT_DIR',
   // GitHub Actions
   'GITHUB_ACTIONS', 'GITHUB_JOB', 'GITHUB_OUTPUT', 'RUNNER_TEMP',
-  // The secrets and variables only CI uses, which a customer never sets
-  'NPM_AUTH_TOKEN',
+  // The secrets and variables only CI uses, which a customer never sets.
+  // CACHE_ENCRYPTION_KEY decrypts the licensed files of common-ci's shared
+  // copy of the data files, and a workflow gives it to common-ci's
+  // fetch-assets step in that step's environment.
+  'NPM_AUTH_TOKEN', 'CACHE_ENCRYPTION_KEY',
   ...Object.keys(STAGING_NAMES)
 ]);
 
