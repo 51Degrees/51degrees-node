@@ -59,5 +59,11 @@ describe('Examples', () => {
     expect(result.stderr).not.toContain('the the ');
     // The message once named a different example.
     expect(result.stderr).not.toContain('Native model lookup');
+    // Showing every property needs a paid Resource Key, so the message
+    // gives the link to contact us for one.
+    expect(result.stderr).toContain('https://51degrees.com/contact-us' +
+      '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+      '&utm_content=fiftyone.devicedetection.cloud-examples-cloud-' +
+      'metadata-console-metadata.js&utm_term=paid-resource-key');
   }, 60000);
 });

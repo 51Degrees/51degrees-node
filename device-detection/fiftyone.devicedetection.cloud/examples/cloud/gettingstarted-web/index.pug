@@ -125,6 +125,13 @@ html
           | Apple devices the server cannot tell the exact model, so the callback shows
           | a smaller set of possible models than the first request.
 
+      if paidKeyNote
+        .c-eg-message
+          p.c-eg-message__text
+            | #{paidKeyNote}
+            |
+            a(href=contactUs)= contactUs
+
       .c-eg-message
         p.c-eg-message__text
           | Want to try on-premise?

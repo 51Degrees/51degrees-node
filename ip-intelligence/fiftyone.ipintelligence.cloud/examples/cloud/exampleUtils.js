@@ -33,11 +33,51 @@ const getResourceKeyFromEnv = function () {
   return process.env[RESOURCE_KEY_VARIABLE] || undefined;
 };
 
-// The common message shown when a resource key leaves one or more of
-// the properties used by an example without values.
-const PRICING_MESSAGE = 'Some properties used by this example are not ' +
-  'available with a free resource key. See https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-exampleutils.js&utm_term=pricing ' +
-  'to get a paid subscription with more properties.';
+// The paid properties, of those given, that the Resource Key in use leaves
+// out of the product's property list. The list comes from the cloud
+// service when the pipeline starts. When it could not be read, nothing is
+// known about the key, so none is given.
+const getMissingPaidProperties = function (pipeline, product, paidProperties) {
+  const cloud = pipeline.flowElements.cloud;
+  const products = cloud ? cloud.flowElementProperties : undefined;
+  if (!products || Object.keys(products).length === 0) {
+    return [];
+  }
+  const name = Object.keys(products)
+    .find((key) => key.toLowerCase() === product.toLowerCase());
+  const properties = name === undefined ? {} : products[name];
+  return paidProperties.filter(
+    (property) => !(property.toLowerCase() in properties));
+};
+
+// The names joined as a list, with a comma before "and" when there are
+// three or more.
+const joinNames = function (names) {
+  if (names.length < 3) {
+    return names.join(' and ');
+  }
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`;
+};
+
+// The note for paid properties the Resource Key in use leaves out, up to
+// the link to contact us, which follows it. A web page shows the link as a
+// link. It is right for a free key, and for a paid key set up without the
+// properties.
+const getPaidKeyNoteText = function (missing) {
+  const one = missing.length === 1;
+  return `The Resource Key in use does not include ${joinNames(missing)}, ` +
+    `which ${one ? 'needs' : 'need'} a paid Resource Key. If yours is ` +
+    `paid, add ${one ? 'it' : 'them'} on the configuration page. If it is ` +
+    'free, contact us about a paid one at';
+};
+
+// The whole note, with the link to contact us last, or an empty string
+// when no paid property is missing.
+const getPaidKeyNote = function (missing, contactUs) {
+  return missing.length === 0
+    ? ''
+    : `${getPaidKeyNoteText(missing)} ${contactUs}`;
+};
 
 // Content types for the small set of static assets served by the web
 // examples. The shared pattern-library CSS and JS live under each
@@ -91,7 +131,9 @@ const serveStaticAsset = (req, res, publicDir) => {
 
 module.exports = {
   RESOURCE_KEY_VARIABLE,
-  PRICING_MESSAGE,
+  getMissingPaidProperties,
+  getPaidKeyNote,
+  getPaidKeyNoteText,
   getResourceKeyFromEnv,
   serveStaticAsset
 };

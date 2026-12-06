@@ -412,7 +412,8 @@ function main () {
       'passive step, and the Cloud Request Engine needs a License Key to ' +
       'redeem a ' +
       'sealed result, so after the browser tests HumanConfidence will be ' +
-      'Medium with no source.');
+      'Medium with no source. Contact us for a License Key at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-web-server.js&utm_term=license-key-required');
   }
 
   // The API base ends in exactly one slash, so every URL is the base plus

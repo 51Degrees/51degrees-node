@@ -76,6 +76,9 @@ const ExampleUtils = require(path.join(__dirname, '/../../exampleUtils'));
 const OptionsExtension = require(path.join(__dirname, '../../../../../fiftyone.ipintelligence.shared')).optionsExtension;
 const DataExtension = require(path.join(__dirname, '../../../../../fiftyone.ipintelligence.shared')).dataExtension;
 
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-console-gettingstarted.js&utm_term=paid-properties';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -115,6 +118,15 @@ const combinedEvidence = [
     ['query.client-ip', '8.8.8.8']
   ])
 ];
+
+// The properties shown that only a paid Resource Key returns, for each
+// product.
+const PAID_DEVICE_PROPERTIES = ['PlatformName', 'PlatformVersion',
+  'BrowserName', 'BrowserVersion', 'HardwareName', 'HardwareVendor'];
+const PAID_IP_PROPERTIES = ['CountryCode', 'Region', 'State', 'Town',
+  'Latitude', 'Longitude', 'RegisteredName', 'RegisteredOwner',
+  'RegisteredCountry', 'IpRangeStart', 'IpRangeEnd', 'AccuracyRadiusMin',
+  'TimeZoneOffset'];
 
 const outputValue = function (name, elementData, propertyName) {
   return `\n\t${name}: ` +
@@ -194,9 +206,10 @@ const run = async function (options, output) {
       'subscription. A free key created at ' +
       'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-console-gettingstarted.js&utm_term=resource-key-required populates only the ' +
       'free properties, which for IP intelligence are Country, ' +
-      'LocationConfidence, Ip and IpV6. See ' +
-      'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-console-gettingstarted.js&utm_term=resource-key-required to get a paid subscription with ' +
-      'more properties. Once complete, populate the config file or ' +
+      'LocationConfidence, Ip, and IpV6. Contact us for a paid ' +
+      'Resource Key at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-console-gettingstarted.js&utm_term=paid-resource-key. ' +
+      'Once complete, populate the config file or ' +
       'environment variable mentioned at the start of this message ' +
       'with the key.'
     );
@@ -212,6 +225,16 @@ const run = async function (options, output) {
   // carry out some sample lookups
   for (const values of combinedEvidence) {
     await analyse(values, pipeline, output);
+  }
+
+  // Say once, after the results, which of the paid properties shown the
+  // Resource Key in use does not include, and how to get them.
+  const missing = ExampleUtils.getMissingPaidProperties(
+    pipeline, 'device', PAID_DEVICE_PROPERTIES).concat(
+    ExampleUtils.getMissingPaidProperties(
+      pipeline, 'ip', PAID_IP_PROPERTIES));
+  if (missing.length > 0) {
+    output.write(ExampleUtils.getPaidKeyNote(missing, CONTACT_US) + '\n');
   }
 };
 

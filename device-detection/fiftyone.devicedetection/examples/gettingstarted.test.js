@@ -32,6 +32,19 @@ const TIMEOUT_MS = 60000;
 const EXAMPLE_KEY_NAME = '_51DEGREES_RESOURCE_KEY';
 const TEST_KEY_NAME = '_51DEGREES_RESOURCE_KEY_BESPOKE';
 
+// The links to contact us for a paid Resource Key that the example prints,
+// with no resource key and when hardwarevendor has no value.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code' +
+  '&utm_medium=example&utm_campaign=51degrees-node' +
+  '&utm_content=fiftyone.devicedetection-examples-gettingstarted.js';
+const PAID_RESOURCE_KEY_LINK = `${CONTACT_US}&utm_term=paid-resource-key`;
+// The note the example prints when the Resource Key in use does not
+// include HardwareVendor.
+const PAID_KEY_NOTE = 'The Resource Key in use does not include ' +
+  'HardwareVendor, which needs a paid Resource Key. If yours is paid, add ' +
+  'it on the configuration page. If it is free, contact us about a paid ' +
+  `one at ${CONTACT_US}&utm_term=paid-properties`;
+
 // The line the example writes after the first line that starts with the
 // text given.
 const answerTo = (output, question) => {
@@ -67,8 +80,19 @@ describe('Examples', () => {
         "Is user agent 'Mozilla/5.0 (iPhone")).toBe('true');
       expect(answerTo(result.stdout,
         "Is user agent 'Mozilla/5.0 (Windows NT")).toBe('false');
+      // HardwareVendor needs a paid Resource Key. Each User-Agent gets its
+      // value or the reason for none, and when the key in use does not
+      // include it the example says so once, with the link to contact us.
+      const lines = result.stdout.split('\n').map((line) => line.trim());
+      expect(lines.filter((line) => line === 'Hardware vendor:').length)
+        .toBe(2);
+      const notes = lines
+        .filter((line) => line.startsWith('The Resource Key in use'));
+      expect(notes.length).toBeLessThanOrEqual(1);
+      expect(notes.filter((line) => line !== PAID_KEY_NOTE)).toEqual([]);
     } else {
       expect(result.stdout).toContain('You need to create a resource key');
+      expect(result.stdout).toContain(PAID_RESOURCE_KEY_LINK);
     }
   }, TIMEOUT_MS);
 });
