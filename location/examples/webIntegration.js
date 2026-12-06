@@ -35,8 +35,9 @@ const FiftyOneDegreesLocation = require('fiftyone.geolocation');
 // The helpers the location examples share.
 const ExampleUtils = require('./exampleUtils');
 
-// The properties shown that only a paid Resource Key returns.
-const PAID_PROPERTIES = ['Road'];
+// The properties shown that only a paid Resource Key returns. Country and
+// JavaScript are in a free key, so they are not here.
+const PAID_PROPERTIES = ['State', 'County', 'Town', 'Road'];
 
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-webintegration.js&utm_term=paid-properties';
@@ -69,9 +70,9 @@ const FIND_OUT_MORE = [
 
 // Obtain a resource key with the properties required to test this
 // example for free: https://51degrees.com/configure/v399y42f?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-webintegration.js&utm_term=top
-// The properties used in this example are:
-// Country, State, County, Town, JavaScript, and Road, which needs a paid
-// Resource Key
+// The properties used in this example are Country and JavaScript, which a
+// free Resource Key includes, and State, County, Town and Road, which need a
+// paid Resource Key.
 const myResourceKey = process.env._51DEGREES_RESOURCE_KEY ||
   '!!YOUR_RESOURCE_KEY!!';
 // We need 'server' to be defined here so that, when this example

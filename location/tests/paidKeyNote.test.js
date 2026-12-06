@@ -58,8 +58,9 @@ const EXAMPLES = path.relative(
 const property = (Name, Type, Category) =>
   ({ Name, Type, Category, DelayExecution: false });
 
-// The free location properties the examples show.
-const FREE_LOCATION = ['Country', 'State', 'County', 'Town', 'JavaScript'];
+// Location properties a free Resource Key includes, per common-metadata's
+// Cloud V5 Basic product. State, County and Town need a paid key.
+const FREE_LOCATION = ['Country', 'JavaScript'];
 
 // The answers of the cloud service for a key with the location properties
 // given, with the device's IsMobile for the example that detects the
@@ -95,7 +96,7 @@ const answers = (location) => ({
   })
 });
 const FREE_KEY = answers(FREE_LOCATION);
-const PAID_KEY = answers(FREE_LOCATION.concat(['Road']));
+const PAID_KEY = answers(FREE_LOCATION.concat(['State', 'County', 'Town', 'Road']));
 // A list with no products, which says nothing about the key.
 const UNKNOWN_LIST = answers(undefined);
 
@@ -107,10 +108,17 @@ const contactUs = (file) => 'https://51degrees.com/contact-us' +
 // The text every note starts with.
 const NOTE_START = 'The Resource Key in use does not include ';
 
-// The note about Road, up to the link.
+// The note about Road, up to the link, for the console examples that show
+// only Road from a paid key.
 const ROAD_NOTE = 'The Resource Key in use does not include Road, which ' +
   'needs a paid Resource Key. If yours is paid, add it on the ' +
   'configuration page. If it is free, contact us about a paid one at';
+
+// The note for the web example, which shows State, County, Town and Road.
+const WEB_PAID_NOTE = 'The Resource Key in use does not include State, ' +
+  'County, Town, and Road, which need a paid Resource Key. If yours is ' +
+  'paid, add them on the configuration page. If it is free, contact us ' +
+  'about a paid one at';
 
 const CONSOLE_EXAMPLES = [
   'gettingStarted.js',
@@ -263,14 +271,14 @@ const fetchPage = async (keyAnswers) => {
 
 const link = contactUs('webIntegration.js');
 
-test('web: names Road for a key without it', async () => {
+test('web: names the paid properties for a key without them', async () => {
   const page = await fetchPage(FREE_KEY);
   expect(page.status).toBe(200);
-  expect(page.body).toContain(ROAD_NOTE);
+  expect(page.body).toContain(WEB_PAID_NOTE);
   expect(page.body).toContain(`<a href="${link}">${link}</a>`);
 }, TIMEOUT_MS);
 
-test('web: says nothing about paid properties for a key with Road', async () => {
+test('web: says nothing about paid properties for a key with them', async () => {
   const page = await fetchPage(PAID_KEY);
   expect(page.status).toBe(200);
   expect(page.body).not.toContain(NOTE_START);
