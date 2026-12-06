@@ -266,3 +266,32 @@ describe('under a license key alone', () => {
     expect(errors[0]).not.toContain('undefined');
   });
 });
+
+// The BrowserDerivedCloudEngine logs nothing when an answer has no browser
+// tests, because they only come with a request that names HumanConfidence.
+test('the BrowserDerivedCloudEngine logs nothing for an answer without ' +
+  'browserderived', async () => {
+  const BrowserDerivedCloudEngine = require('../browserDerivedCloudEngine');
+  const pipeline = new PipelineBuilder()
+    .add(new CloudRequestEngine({
+      resourceKey: 'AAAAAAAAAAAA',
+      requestClient: new MockRequestClient({
+        properties: {
+          Products: {
+            browserderived: {
+              Properties: [{ Name: 'Q7Hx2b', Type: 'JavaScript' }]
+            }
+          }
+        },
+        json: { device: { ismobile: true } }
+      })
+    }))
+    .add(new BrowserDerivedCloudEngine())
+    .build();
+  const logged = [];
+  pipeline.on('error', (message) => logged.push(String(message)));
+  pipeline.on('warn', (message) => logged.push(String(message)));
+  const flowData = pipeline.createFlowData();
+  await flowData.process();
+  expect(logged.filter((m) => m.includes('browserderived'))).toEqual([]);
+});

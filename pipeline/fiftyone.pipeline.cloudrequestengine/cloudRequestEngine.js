@@ -613,26 +613,96 @@ function isSealedHumanConfidence (value) {
 }
 
 /**
+ * Finds a member of an object by name, in any letter case.
+ *
+ * @param {object} owner the object
+ * @param {string} name the member's name
+ * @returns {*} the member, or undefined if there is none
+ */
+function memberInAnyCase (owner, name) {
+  if (owner === null || typeof owner !== 'object') {
+    return undefined;
+  }
+  const lower = name.toLowerCase();
+  const key = Object.keys(owner).find((k) => k.toLowerCase() === lower);
+  return key === undefined ? undefined : owner[key];
+}
+
+/**
+ * Checks that a value in a response is not empty, meaning it is neither
+ * null nor empty text.
+ *
+ * @param {*} value the value
+ * @returns {boolean} true if the value is not empty
+ */
+function isNotEmpty (value) {
+  return value !== null && value !== undefined && value !== '';
+}
+
+/**
+ * Tells whether a response's browserderived member holds a JavaScript
+ * Property that is not empty. The caching rule says how to tell one.
+ *
+ * A Property is JavaScript if the response's javascriptProperties lists it
+ * as "browserderived." followed by its name, or if the accessible
+ * Properties give it the JavaScript type. Letter case is ignored in both.
+ * If the accessible Properties have no type for it and the response has no
+ * javascriptProperties, any Property that is not empty counts. Entries
+ * that give null reasons are not Properties.
+ *
+ * @see https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/caching.md
+ * @param {object} tests the browserderived member
+ * @param {*} listed the response's javascriptProperties
+ * @param {object} accessible the accessible Properties by product, as
+ * flowElementProperties holds them
+ * @returns {boolean} true if such a Property is there
+ */
+function holdsBrowserTest (tests, listed, accessible) {
+  const list = Array.isArray(listed)
+    ? listed.filter((entry) => typeof entry === 'string')
+      .map((entry) => entry.toLowerCase())
+    : undefined;
+  const typed = memberInAnyCase(accessible, 'browserderived');
+  return Object.entries(tests).some(([name, held]) => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith('nullreason') || !isNotEmpty(held)) {
+      return false;
+    }
+    const meta = memberInAnyCase(typed, lower);
+    const type = meta && typeof meta.type === 'string' && meta.type !== ''
+      ? meta.type
+      : undefined;
+    return (list !== undefined && list.includes('browserderived.' + lower)) ||
+      (type !== undefined && type.toLowerCase() === 'javascript') ||
+      (type === undefined && list === undefined);
+  });
+}
+
+/**
  * Whether the response in an element data holds a value made for the one
  * visitor that asked for it, which no other request may be given. That is
- * a top level fodid member, which holds a 51Did, or any element holding
- * the browser tests' script or a HumanConfidence that is a sealed result.
- * Names are matched in any case. A response that cannot be read is cached.
+ * a top level fodid member, which holds a 51Did, a browserderived member
+ * with a browser test in it (see holdsBrowserTest), or any element whose
+ * HumanConfidence is a sealed result. Names are matched in any case.
+ * A response that cannot be read is cached.
  *
  * @param {object} data the element data of a response
+ * @param {object} accessible the accessible Properties by product, as
+ * flowElementProperties holds them
  * @returns {boolean} true if the response holds such a value
  */
-function holdsPerRequestValue (data) {
+function holdsPerRequestValue (data, accessible) {
   try {
     const text = data.get('cloud');
     if (typeof text !== 'string' ||
-      !/fodid|browsertestsjavascript|humanconfidence/i.test(text)) {
+      !/fodid|browserderived|humanconfidence/i.test(text)) {
       return false;
     }
     const response = JSON.parse(text);
     if (response === null || typeof response !== 'object') {
       return false;
     }
+    const listed = memberInAnyCase(response, 'javascriptProperties');
     return Object.entries(response).some(([name, value]) => {
       const lower = name.toLowerCase();
       if (lower === 'fodid') {
@@ -641,14 +711,13 @@ function holdsPerRequestValue (data) {
       if (value === null || typeof value !== 'object') {
         return false;
       }
-      return Object.entries(value).some(([property, held]) => {
-        const lowerProperty = property.toLowerCase();
-        if (lowerProperty === 'browsertestsjavascript') {
-          return typeof held === 'string' && held.length > 0;
-        }
-        return lowerProperty === 'humanconfidence' &&
-          isSealedHumanConfidence(held);
-      });
+      if (lower === 'browserderived' &&
+        holdsBrowserTest(value, listed, accessible)) {
+        return true;
+      }
+      return Object.entries(value).some(([property, held]) =>
+        property.toLowerCase() === 'humanconfidence' &&
+        isSealedHumanConfidence(held));
     });
   } catch (e) {
     return false;
@@ -1129,8 +1198,8 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * A response made for one visitor, being one that holds a 51Did, the
-   * browser tests' script or a sealed Human Confidence result (see
+   * A response made for one visitor, meaning it holds a 51Did, a browser
+   * test or a sealed Human Confidence result (see
    * holdsPerRequestValue), or one made for a request carrying per request
    * evidence (see carriesPerRequestEvidence), is neither stored in the cache
    * nor served from it. The answer is worked out once for each element
@@ -1148,7 +1217,7 @@ class CloudRequestEngine extends Engine {
     }
     let cacheable = cacheableData.get(data);
     if (cacheable === undefined) {
-      cacheable = !holdsPerRequestValue(data);
+      cacheable = !holdsPerRequestValue(data, this.flowElementProperties);
       cacheableData.set(data, cacheable);
     }
     return cacheable;

@@ -24,5 +24,6 @@ module.exports = {
   CloudRequestEngine: require('./cloudRequestEngine'),
   CloudEngine: require('./cloudEngine'),
   DerivedCloudEngine: require('./derivedCloudEngine'),
+  BrowserDerivedCloudEngine: require('./browserDerivedCloudEngine'),
   CloudDiscoveryState: require('./cloudDiscoveryState')
 };

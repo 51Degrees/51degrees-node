@@ -20,13 +20,15 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-// The Element Data of the CloudRequestEngine, of a CloudEngine and of the
-// DerivedCloudEngine is read only once each has finished.
+// Once each engine has finished, its Element Data is read only. Covers the
+// CloudRequestEngine, a CloudEngine, the BrowserDerivedCloudEngine and the
+// DerivedCloudEngine.
 
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const CloudEngine = require('../cloudEngine');
 const DerivedCloudEngine = require('../derivedCloudEngine');
+const BrowserDerivedCloudEngine = require('../browserDerivedCloudEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
 
 test('the cloud engines\' Element Data is read only once processed',
@@ -66,3 +68,19 @@ test('the DerivedCloudEngine Element Data is read only once processed, ' +
   expect(() => { flowData.derived.probe = 1; })
     .toThrow('has finished processing');
 });
+
+test('the BrowserDerivedCloudEngine Element Data is read only once processed',
+  async () => {
+    const flowData = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new CloudRequestEngine({
+        resourceKey: 'AAAAAAAAAAAA',
+        requestClient: new MockRequestClient({
+          json: { browserderived: { q7hx2bjavascript: 'run();' } }
+        })
+      }))
+      .add(new BrowserDerivedCloudEngine())
+      .build().createFlowData();
+    await flowData.process();
+    expect(() => { flowData.browserderived.probe = 1; })
+      .toThrow('has finished processing');
+  });

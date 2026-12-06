@@ -28,6 +28,10 @@ const { LruCache, AspectDataDictionary } = require('fiftyone.pipeline.engines');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
 
+// Default products from the stand-in client. The browser test cases add
+// browserderived to them.
+const defaultProducts = () => new MockRequestClient().properties.Products;
+
 const baseJson = {
   device: { ismobile: false },
   javascriptProperties: []
@@ -228,13 +232,13 @@ describe('cloud request engine cache', () => {
   // prefix, in any case and including the name 51D_ alone, whether or not
   // the cloud service lists it, as the engine sends it to the cloud.
   test.each([
-    'cookie.51D_BrowserTestsAnswer',
-    'query.51D_BrowserTestsAnswer',
+    'cookie.51D_Q7Hx2bAnswer',
+    'query.51D_Q7Hx2bAnswer',
     'cookie.51D_',
     'query.51d_',
     'COOKIE.51d_Anything',
-    'session.51D_BrowserTestsAnswer',
-    'header.51D_BrowserTestsAnswer',
+    'session.51D_Q7Hx2bAnswer',
+    'header.51D_Q7Hx2bAnswer',
     'server.51D_x',
     'form.51d_x'
   ])('gives requests that differ only in %s their own answers',
@@ -252,9 +256,9 @@ describe('cloud request engine cache', () => {
     async () => {
       const client = new CountingClient(twoAnswers);
       const pipeline = build(client);
-      await requestWith(pipeline, 'cookie.51D_BrowserTestsAnswer', 'a');
+      await requestWith(pipeline, 'cookie.51D_Q7Hx2bAnswer', 'a');
       const second =
-        await requestWith(pipeline, 'cookie.51D_BrowserTestsAnswer', 'a');
+        await requestWith(pipeline, 'cookie.51D_Q7Hx2bAnswer', 'a');
       expect(client.posts).toBe(1);
       expect(second.device.ismobile).toBe(true);
     });
@@ -273,21 +277,124 @@ describe('cloud request engine cache', () => {
       expect(second.device.ismobile).toBe(false);
     });
 
-  // The browser tests' script and a sealed HumanConfidence are found in any
-  // element of the response.
-  test.each([
-    ['a sealed HumanConfidence', { HumanConfidence: 'sealed-value' }],
-    ["the browser tests' script", { BrowserTestsJavaScript: 'run();' }]
-  ])('does not store or serve a response with %s under device',
-    async (name, values) => {
-      const client = new CountingClient([
-        { ...baseJson, device: { ismobile: true, ...values } },
-        { ...baseJson, device: { ismobile: false, ...values } }
-      ]);
-      const pipeline = build(client);
-      await request(pipeline);
-      const second = await request(pipeline);
-      expect(client.posts).toBe(2);
-      expect(second.device.ismobile).toBe(false);
+  // A sealed HumanConfidence is found in any element of the response.
+  test('does not store or serve a response with a sealed HumanConfidence ' +
+    'under device', async () => {
+    const values = { HumanConfidence: 'sealed-value' };
+    const client = new CountingClient([
+      { ...baseJson, device: { ismobile: true, ...values } },
+      { ...baseJson, device: { ismobile: false, ...values } }
+    ]);
+    const pipeline = build(client);
+    await request(pipeline);
+    const second = await request(pipeline);
+    expect(client.posts).toBe(2);
+    expect(second.device.ismobile).toBe(false);
+  });
+
+  // Browser tests are the JavaScript Properties of browserderived. These
+  // cases tell them apart the way the caching rule says. All names are
+  // made up.
+  const typed = {
+    Products: {
+      ...defaultProducts(),
+      browserderived: {
+        Properties: [
+          { Name: 'Q7Hx2b', Type: 'JavaScript' },
+          { Name: 'W4tLabel', Type: 'String' }
+        ]
+      }
+    }
+  };
+  // The type is text, which leaves javascriptProperties as the only way to
+  // make it a JavaScript Property.
+  const textTyped = {
+    Products: {
+      ...defaultProducts(),
+      browserderived: { Properties: [{ Name: 'K2Mz9P', Type: 'String' }] }
+    }
+  };
+  const untyped = {
+    Products: { ...defaultProducts(), browserderived: { Properties: [] } }
+  };
+  const browserTestCases = [
+    ['only the accessible Properties type it, in another letter case', typed,
+      { browserderived: { Q7HX2B: 'run();' } }],
+    ['only javascriptProperties lists it', textTyped,
+      {
+        browserderived: { k2mz9p: 'run();' },
+        javascriptProperties: ['browserderived.k2mz9p']
+      }],
+    ['only javascriptProperties lists it, in another letter case', textTyped,
+      {
+        browserderived: { k2mz9p: 'run();' },
+        javascriptProperties: ['BrowserDerived.K2Mz9P']
+      }],
+    ['the accessible Properties give no type and nothing lists it', untyped,
+      // javascriptProperties is undefined, and JSON leaves it out entirely.
+      {
+        browserderived: { k2mz9p: 'run();' },
+        javascriptProperties: undefined
+      }]
+  ];
+
+  // The accessible Properties are supplied before the engine is built.
+  const buildWith = (client, properties, cache) => {
+    client.properties = properties;
+    const engine = new CloudRequestEngine({
+      resourceKey: 'AAAAAAAAAAAA',
+      requestClient: client,
+      cache: cache || new LruCache({ size: 10 })
     });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(engine).build();
+    return { engine, pipeline };
+  };
+
+  test.each(browserTestCases)('does not store a response with a browser ' +
+    'test where %s', async (name, properties, body) => {
+    const client = new CountingClient([{ ...baseJson, ...body }]);
+    const { pipeline } = buildWith(client, properties);
+    await request(pipeline);
+    await request(pipeline);
+    expect(client.posts).toBe(2);
+  });
+
+  test.each(browserTestCases)('does not serve a stored response with a ' +
+    'browser test where %s', async (name, properties, body) => {
+    const client = new CountingClient([baseJson]);
+    const cache = new LruCache({ size: 10 });
+    const { engine, pipeline } = buildWith(client, properties, cache);
+    await engine.ready();
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.User-Agent', 'iPhone');
+    cache.put(engine.cacheKey(flowData), new AspectDataDictionary({
+      flowElement: engine,
+      contents: { cloud: JSON.stringify({ ...baseJson, ...body }) }
+    }));
+    await flowData.process();
+    expect(client.posts).toBe(1);
+    expect(JSON.parse(flowData.cloud.cloud)).toEqual(baseJson);
+  });
+
+  test.each([
+    ['a Property of browserderived the accessible Properties type as text',
+      { browserderived: { w4tlabel: 'plain' }, javascriptProperties: [] }],
+    ['a Property of browserderived with no type that javascriptProperties ' +
+      'leaves out', {
+      browserderived: { k2mz9p: 'plain' },
+      javascriptProperties: ['browserderived.other']
+    }],
+    ['a JavaScript Property of another element',
+      {
+        device: { q7hx2b: 'run();' },
+        javascriptProperties: ['device.q7hx2b']
+      }]
+  ])('caches a response with %s', async (name, body) => {
+    const client = new CountingClient([{ ...baseJson, ...body }]);
+    const { pipeline } = buildWith(client, typed);
+    await request(pipeline);
+    await request(pipeline);
+    expect(client.posts).toBe(1);
+  });
 });

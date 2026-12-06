@@ -32,18 +32,28 @@ const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const { LruCache } = require('fiftyone.pipeline.engines');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const CloudEngine = require('../cloudEngine');
+const BrowserDerivedCloudEngine = require('../browserDerivedCloudEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
+const runClientScript = require('./classes/runClientScript');
 
 const RESOURCE_KEY = 'AAAAAAAAAAAA';
 
-const SCRIPT = 'document.cookie = "51D_BrowserTestsAnswer=answer";';
+// Two browser tests with made-up names, which a package that knows one name
+// cannot pass. Each test stores an answer under a made-up 51D_ name.
+const SCRIPT = 'document.cookie = "51D_Q7Hx2bAnswer=answer";';
+const SECOND_SCRIPT = 'document.cookie = "51D_K2Mz9PAnswer=second";';
 
 const properties = {
   Products: {
     browserderived: {
       DataTier: 'CloudV4Free',
       Properties: [{
-        Name: 'BrowserTestsJavaScript',
+        Name: 'Q7Hx2bJavaScript',
+        Type: 'JavaScript',
+        Category: 'Javascript',
+        DelayExecution: false
+      }, {
+        Name: 'K2Mz9P',
         Type: 'JavaScript',
         Category: 'Javascript',
         DelayExecution: false
@@ -80,20 +90,21 @@ const keys = [
 
 // The first iteration hands out the browser tests and holds the 51Did back.
 const handsOutTests = {
-  browserderived: { browsertestsjavascript: SCRIPT },
+  browserderived: { q7hx2bjavascript: SCRIPT, k2mz9p: SECOND_SCRIPT },
   derived: { humanconfidence: 'Medium', humanconfidencesource: 'Passive' },
   fodid: {
     idprobglobal: null,
     idprobglobalnullreason: 'The browser test answers have not come back yet.'
   },
-  javascriptProperties: ['browserderived.browsertestsjavascript']
+  javascriptProperties: ['browserderived.q7hx2bjavascript',
+    'browserderived.k2mz9p']
 };
 
 // The iteration carrying the answers makes the 51Did.
 const carriesAnswers = {
   browserderived: {
-    browsertestsjavascript: null,
-    browsertestsjavascriptnullreason: 'The answers have been sent.'
+    q7hx2bjavascript: null,
+    q7hx2bjavascriptnullreason: 'The answers have been sent.'
   },
   derived: { humanconfidence: 'sealed', humanconfidencesource: 'Active' },
   fodid: { idprobglobal: 'AQID' },
@@ -131,7 +142,7 @@ const build = async (client, cache) => {
     javascriptBuilderSettings: { endPoint: '/json' }
   })
     .add(cloud)
-    .add(cloudEngine('browserderived'))
+    .add(new BrowserDerivedCloudEngine())
     .add(cloudEngine('derived'))
     .add(cloudEngine('fodid'))
     .build();
@@ -169,7 +180,7 @@ const pageCallback = (first, answers) => Object.assign({
 }, answers);
 
 const answers = {
-  'query.51D_BrowserTestsAnswer': 'answer',
+  'query.51D_Q7Hx2bAnswer': 'answer',
   'query.bc-run': 'run-token'
 };
 
@@ -190,6 +201,31 @@ describe('server route browser tests', () => {
     expect(sent['id.usage']).toBe('non-marketing');
   });
 
+  // Both made-up browser tests reach the Flow Data and are run by the
+  // client script. Their answers reach the cloud with the next request.
+  test('runs both browser tests and sends their answers next', async () => {
+    const client = new IterationsClient([handsOutTests, carriesAnswers]);
+    const pipeline = await build(client);
+    const first = await iteration(pipeline, {});
+    const run = await runClientScript(first.javascriptbuilder.javascript);
+    expect(run.error).toBeNull();
+    expect(run.completed).toBe(true);
+    expect(run.requests).toHaveLength(1);
+    const posted = Object.fromEntries(
+      new URLSearchParams(run.requests[0].body));
+    expect(posted['51D_Q7Hx2bAnswer']).toBe('answer');
+    expect(posted['51D_K2Mz9PAnswer']).toBe('second');
+    const answers = {};
+    for (const [name, value] of Object.entries(posted)) {
+      answers['query.' + name] = value;
+    }
+    await iteration(pipeline, answers);
+    expect(client.posts).toHaveLength(2);
+    expect(client.posts[1].content['51D_Q7Hx2bAnswer']).toBe('answer');
+    expect(client.posts[1].content['51D_K2Mz9PAnswer']).toBe('second');
+    expect(client.posts[0].content['51D_Q7Hx2bAnswer']).toBeUndefined();
+  });
+
   test('gives the page the browser tests, the session id and the sequence',
     async () => {
       const client = new IterationsClient([handsOutTests]);
@@ -197,8 +233,10 @@ describe('server route browser tests', () => {
       const first = await iteration(pipeline, {});
       const json = first.jsonbundler.json;
       expect(json.javascriptProperties)
-        .toContain('browserderived.browsertestsjavascript');
-      expect(json.browserderived.browsertestsjavascript).toBe(SCRIPT);
+        .toContain('browserderived.q7hx2bjavascript');
+      expect(json.javascriptProperties).toContain('browserderived.k2mz9p');
+      expect(json.browserderived.q7hx2bjavascript).toBe(SCRIPT);
+      expect(json.browserderived.k2mz9p).toBe(SECOND_SCRIPT);
       // The 51Did is held back, so the page has none yet.
       expect(json.fodid.idprobglobal).toBeFalsy();
       const script = first.javascriptbuilder.javascript;
@@ -217,7 +255,7 @@ describe('server route browser tests', () => {
     const [one, two] = client.posts.map((post) => post.content);
     expect(two['session-id']).toBe(one['session-id']);
     expect(two.sequence).toBeGreaterThan(one.sequence);
-    expect(two['51D_BrowserTestsAnswer']).toBe('answer');
+    expect(two['51D_Q7Hx2bAnswer']).toBe('answer');
     expect(two['bc-run']).toBe('run-token');
     expect(two['client-ip']).toBe(visitor['server.client-ip']);
     expect(two.ja4).toBe(visitor['query.ja4']);
@@ -246,9 +284,9 @@ describe('server route browser tests', () => {
     const pipeline = await build(client);
     const first = await iteration(pipeline, {});
     await iteration(pipeline, pageCallback(first, {
-      'cookie.51D_BrowserTestsAnswer': 'answer'
+      'cookie.51D_Q7Hx2bAnswer': 'answer'
     }));
-    expect(client.posts[1].content['51D_BrowserTestsAnswer']).toBe('answer');
+    expect(client.posts[1].content['51D_Q7Hx2bAnswer']).toBe('answer');
   });
 
   test('sends every iteration up to the last the script makes', async () => {
@@ -314,7 +352,7 @@ describe('server route browser tests', () => {
       const first = await iteration(pipeline, {});
       const second = await iteration(pipeline, pageCallback(first, answers));
       expect(client.posts).toHaveLength(2);
-      expect(client.posts[1].content['51D_BrowserTestsAnswer']).toBe('answer');
+      expect(client.posts[1].content['51D_Q7Hx2bAnswer']).toBe('answer');
       expect(second.derived.humanconfidencesource.value).toBe('Active');
       // Nor is what it got stored for the next.
       await iteration(pipeline, pageCallback(first, answers));
@@ -338,7 +376,7 @@ describe('server route browser tests', () => {
 
 // The response cache rule. A response made for one visitor is never stored
 // in or served from the cache. That is a response carrying a sealed Human
-// Confidence result, the browser tests' script or a 51Did, or one for a
+// Confidence result, a browser test or a 51Did, or one for a
 // request carrying a session id, sequence, JA4 or HTTP/2 settings. These
 // tests use a Pipeline without the Sequence element, so a request carries
 // none of those unless a test adds it.
@@ -446,11 +484,12 @@ describe('server route response cache', () => {
     expect(client.posts).toHaveLength(1);
   });
 
-  test('neither stores nor serves the browser tests\' script', async () => {
+  test('neither stores nor serves the browser tests', async () => {
     const client = new IterationsClient([{
-      browserderived: { browsertestsjavascript: SCRIPT },
+      browserderived: { q7hx2bjavascript: SCRIPT, k2mz9p: SECOND_SCRIPT },
       derived: { humanconfidence: 'Medium', humanconfidencesource: 'Passive' },
-      javascriptProperties: ['browserderived.browsertestsjavascript']
+      javascriptProperties: ['browserderived.q7hx2bjavascript',
+        'browserderived.k2mz9p']
     }]);
     const pipeline = await buildPlain(client);
     await plainRequest(pipeline);
