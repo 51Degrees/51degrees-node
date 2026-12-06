@@ -69,6 +69,7 @@ const EXAMPLES = [
 // The other files in the examples folders. These are the helpers the
 // examples share and the web servers, whose page holds the section.
 const NOT_EXAMPLES = [
+  'fiftyone.ipintelligence/examples/exampleUtils.js',
   'fiftyone.ipintelligence.cloud/examples/cloud/exampleUtils.js',
   'fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-web/gettingStarted.js',
   'fiftyone.ipintelligence.cloud/examples/cloud/mixed/gettingstarted-web/gettingStarted.js',
