@@ -8,12 +8,13 @@ name: Cloud 51Did Tests
 # refused the marketing usages, so it runs only the tier test
 # (tests/tierEntitlement.integration.test.js), which checks that refusal.
 #
-# Each step is given only the keys its test reads, under their own names,
-# from the organization secrets of the same names.
+# One step runs both files, with the three keys under their own names, from
+# the organization secrets of the same names.
 #
-# A run with no key fails. A cloud test that passes without calling the
-# cloud has proved nothing. A pull request from a fork gets no secrets, so
-# run this workflow from a branch in this repository.
+# A run with any key missing fails, and so does a file that passed no test,
+# because a cloud test that passes without calling the cloud has proved
+# nothing. A pull request from a fork gets no secrets, so it passes with a
+# warning.
 
 on:
   workflow_dispatch:
@@ -52,15 +53,63 @@ jobs:
           node-version: '20'
       - name: Install
         run: npm install --no-audit --no-fund
-      - name: Cloud 51Did test with the 51Did resource key
+      # The tests read each key under its own name. The step fails when a
+      # key is missing, and when a test file passed no test, because a cloud
+      # test that passes without calling the cloud has proved nothing. With
+      # every key set, a test that still skips does so by design, and is
+      # shown as a warning. A pull request from a fork gets no secrets, so
+      # it passes with a warning.
+      - name: Cloud 51Did tests
+        shell: pwsh
         env:
           _51DEGREES_RESOURCE_KEY_51DID: ${{ secrets._51DEGREES_RESOURCE_KEY_51DID }}
           # Redeems with the 51Did resource key, which is of the same account.
           _51DEGREES_LICENSE_KEY_51DID: ${{ secrets._51DEGREES_LICENSE_KEY_51DID }}
-        run: npx jest tests/didClient.integration.test.js
-      - name: Cloud 51Did tier test with the Basic key
-        # Runs even when the step above failed, so a run reports both.
-        if: ${{ !cancelled() }}
-        env:
+          # For the tier test.
           _51DEGREES_RESOURCE_KEY_BASIC: ${{ secrets._51DEGREES_RESOURCE_KEY_BASIC }}
-        run: npx jest tests/tierEntitlement.integration.test.js
+        run: |
+          if (-not $env:_51DEGREES_CLOUD_ENDPOINT) {
+            Remove-Item -Path 'Env:_51DEGREES_CLOUD_ENDPOINT' -ErrorAction SilentlyContinue
+          }
+          # Each key, with the organization secret it comes from.
+          $names = [ordered]@{
+            _51DEGREES_RESOURCE_KEY_51DID = 'organization secret _51DEGREES_RESOURCE_KEY_51DID'
+            _51DEGREES_LICENSE_KEY_51DID = 'organization secret _51DEGREES_LICENSE_KEY_51DID'
+            _51DEGREES_RESOURCE_KEY_BASIC = 'organization secret _51DEGREES_RESOURCE_KEY_BASIC'
+          }
+          $missing = @($names.Keys |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if ($missing) {
+            if ('${{ github.event.pull_request.head.repo.fork == true }}' -eq 'true') {
+              Write-Host ('::warning title=No keys::A fork has no secrets, so ' +
+                'the cloud 51Did tests did not run.')
+              exit 0
+            }
+            foreach ($name in $missing) {
+              Write-Host "::error::$name is empty or missing. It comes from the $($names[$name])."
+            }
+            exit 1
+          }
+          $failed = $false
+          # Both files run, so a run reports both.
+          foreach ($file in 'tests/didClient.integration.test.js',
+              'tests/tierEntitlement.integration.test.js') {
+            $report = Join-Path '${{ runner.temp }}' "$([IO.Path]::GetFileName($file)).json"
+            npx jest $file --json "--outputFile=$report"
+            if ($LASTEXITCODE -ne 0) { $failed = $true }
+            if (-not (Test-Path $report)) {
+              Write-Host "::error::$file wrote no results, so its tests did not run."
+              $failed = $true
+              continue
+            }
+            $result = Get-Content -Raw $report | ConvertFrom-Json
+            foreach ($test in @($result.testResults.assertionResults |
+                Where-Object status -in 'pending', 'skipped', 'todo')) {
+              Write-Host "::warning::$($test.fullName) skipped."
+            }
+            if ($result.numPassedTests -eq 0) {
+              Write-Host "::error::No test in $file passed."
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
