@@ -33,6 +33,8 @@
  * ```
  * Which country is the IP address '8.8.8.8' in?
  * United States
+ * Which town is the IP address '8.8.8.8' in?
+ * (the town, or why there is no value)
  * ```
  *
  */
@@ -46,6 +48,13 @@ const require51 = (requestedPackage) => {
 };
 
 const IpIntelligencePipelineBuilder = require51('fiftyone.ipintelligence').IpIntelligencePipelineBuilder;
+
+// The helpers the IP Intelligence cloud examples share.
+const ExampleUtils = require(path.join(__dirname, '..', '..',
+  'fiftyone.ipintelligence.cloud', 'examples', 'cloud', 'exampleUtils'));
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence-examples-gettingstarted.js&utm_term=paid-properties';
 
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
@@ -120,7 +129,35 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
       // Echo out why the value isn't meaningful
       console.log(country.noValueMessage);
     }
+
+    // Check the town property, which only a paid Resource Key returns. A
+    // key without it may leave it out of the results, and reading it then
+    // throws, so that is treated as no value.
+    let town;
+    try {
+      town = flowData.ip.town;
+    } catch (e) {
+      town = undefined;
+    }
+
+    console.log(`Which town is the IP address '${ipAddress}' in?`);
+
+    if (town && town.hasValue) {
+      console.log(town.value);
+    } else {
+      // Echo out why the value isn't meaningful
+      console.log(town ? town.noValueMessage : 'Unknown');
+    }
   };
 
-  checkCountry('8.8.8.8').then(() => console.log(FIND_OUT_MORE));
+  checkCountry('8.8.8.8').then(() => {
+    // Say whether the Resource Key in use leaves out town, and how to get
+    // it.
+    const missing = ExampleUtils.getMissingPaidProperties(
+      pipeline, 'ip', ['Town']);
+    if (missing.length > 0) {
+      console.log(ExampleUtils.getPaidKeyNote(missing, CONTACT_US));
+    }
+    console.log(FIND_OUT_MORE);
+  });
 }

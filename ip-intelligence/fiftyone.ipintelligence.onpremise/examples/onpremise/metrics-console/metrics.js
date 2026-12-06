@@ -287,7 +287,7 @@ const processIp = async function (pipeline, wktAreas, groups, ipAddress) {
   const keyValues = KEY_PROPERTIES.map(function (propertyName) {
     return getKeyValue(ip, propertyName);
   });
-  const key = keyValues.join(' ');
+  const key = keyValues.join('\u0000');
   let metric = groups.get(key);
   if (metric === undefined) {
     metric = {
@@ -323,7 +323,7 @@ const writeToCsv = function (output, groups) {
   output.write(OUTPUT_FIELDS.join(',') + '\n');
   const metrics = Array.from(groups.values());
   metrics.sort(function (a, b) {
-    return a.keyValues.join(' ') < b.keyValues.join(' ') ? -1 : 1;
+    return a.keyValues.join('\u0000') < b.keyValues.join('\u0000') ? -1 : 1;
   });
   for (const metric of metrics) {
     const averageAreaKm = metric.areaCount > 0

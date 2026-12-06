@@ -20,9 +20,9 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-// A stand-in for the cloud service on this machine, and a way to run the TAC
-// and native model lookup examples against it from their own folders, as a
-// person runs them. The tests that use it need no real key and no network.
+// A stand-in for the cloud service on this machine, and a way to run the
+// cloud examples against it from their own folders, as a person runs them.
+// The tests that use it need no real key and no network.
 
 const childProcess = require('child_process');
 const fs = require('fs');
@@ -214,5 +214,6 @@ module.exports = {
   TIMEOUT_MS,
   fixture,
   printed,
-  runAgainstStandIn
+  runAgainstStandIn,
+  startStandIn
 };

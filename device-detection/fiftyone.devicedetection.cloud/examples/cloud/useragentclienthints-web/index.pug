@@ -83,6 +83,13 @@ html
             td.c-eg-table__cell.c-eg-table__cell--key Browser Version:
             td.c-eg-table__cell #{browserVersion}
 
+      if paidKeyNote
+        .c-eg-message
+          p.c-eg-message__text
+            | #{paidKeyNote}
+            |
+            a(href=contactUs)= contactUs
+
       .c-eg-message
         p.c-eg-message__text
           | Want to try on-premise?

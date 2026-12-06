@@ -29,6 +29,16 @@ const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
+// The note the example prints when the Resource Key in use does not
+// include HardwareVendor.
+const PAID_KEY_NOTE = 'The Resource Key in use does not include ' +
+  'HardwareVendor, which needs a paid Resource Key. If yours is paid, add ' +
+  'it on the configuration page. If it is free, contact us about a paid ' +
+  'one at https://51degrees.com/contact-us' +
+  '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+  '&utm_content=fiftyone.devicedetection.cloud-examples-cloud-' +
+  'configurator-console-configurator.js&utm_term=paid-properties';
+
 describe('Examples', () => {
   test('cloud configurator', async () => {
     const resourceKey = keyUtils.getResourceKey(
@@ -50,5 +60,14 @@ describe('Examples', () => {
     expect(output.text()).toContain('device.ismobile: ');
     expect(output.faults()).toEqual([]);
     expect(output.text().trim()).not.toBe('device.ismobile:');
+
+    // HardwareVendor needs a paid Resource Key. When the key in use does
+    // not include it, the example says so with the link to contact us.
+    expect(output.lines()
+      .find((line) => line.startsWith('device.hardwarevendor: ')))
+      .toBeDefined();
+    const notes = output.lines()
+      .filter((line) => line.startsWith('The Resource Key in use'));
+    expect(notes.filter((line) => line !== PAID_KEY_NOTE)).toEqual([]);
   });
 });

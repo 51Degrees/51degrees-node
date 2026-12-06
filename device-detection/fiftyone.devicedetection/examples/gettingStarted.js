@@ -33,9 +33,13 @@
  * ```
  * Is user agent 'Mozilla/5.0 (iPhone; CPU iPhone OS 11_2 like Mac OS X) AppleWebKit/604.4.7 (KHTML, like Gecko) Mobile/15C114' a mobile?
  * true
+ * Hardware vendor:
+ * Apple
  *
  * Is user agent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/78.0.3904.97 Safari/537.36' a mobile?
  * false
+ * Hardware vendor:
+ * Unknown
  * ```
  *
  */
@@ -49,6 +53,13 @@ const require51 = (requestedPackage) => {
 };
 
 const DeviceDetectionPipelineBuilder = require51('fiftyone.devicedetection').DeviceDetectionPipelineBuilder;
+
+// The helpers the Device Detection cloud examples share.
+const ExampleUtils = require(path.join(__dirname, '..', '..',
+  'fiftyone.devicedetection.cloud', 'examples', 'cloud', 'exampleUtils'));
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=paid-properties';
 
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
@@ -69,7 +80,8 @@ const FIND_OUT_MORE = [
 // https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=top
 // and paste it into the code, replacing !!YOUR_RESOURCE_KEY!! below. The link
 // selects the free properties, which include the ismobile property used by
-// this example.
+// this example. The example also asks for hardwarevendor, which only a paid
+// Resource Key returns.
 
 // The resource key is read from the '_51DEGREES_RESOURCE_KEY'
 // environment variable.
@@ -83,6 +95,9 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
         'into the code, replacing !!YOUR_RESOURCE_KEY!!.');
   console.log('Make sure to include the ismobile property ' +
         'as it is used by this example.');
+  console.log('The example also shows hardwarevendor, which needs a paid ' +
+        'Resource Key. Contact us for one at ' +
+        'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=paid-resource-key');
   console.log(FIND_OUT_MORE);
 } else {
   // Construct the device detection pipeline using the
@@ -125,6 +140,25 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
       console.log(ismobile.noValueMessage);
     }
 
+    // Check the hardwarevendor property, which only a paid Resource Key
+    // returns. A key without it may leave it out of the results, and
+    // reading it then throws, so that is treated as no value.
+    let hardwarevendor;
+    try {
+      hardwarevendor = flowData.device.hardwarevendor;
+    } catch (e) {
+      hardwarevendor = undefined;
+    }
+
+    console.log('Hardware vendor:');
+
+    if (hardwarevendor && hardwarevendor.hasValue) {
+      console.log(hardwarevendor.value);
+    } else {
+      // Output why there is no value.
+      console.log(hardwarevendor ? hardwarevendor.noValueMessage : 'Unknown');
+    }
+
     console.log(' ');
   };
 
@@ -135,5 +169,14 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
   Promise.all([
     checkIfMobile(desktopUA),
     checkIfMobile(iPhoneUA)
-  ]).then(() => console.log(FIND_OUT_MORE));
+  ]).then(() => {
+    // Say whether the Resource Key in use leaves out hardwarevendor, and
+    // how to get it.
+    const missing = ExampleUtils.getMissingPaidProperties(
+      pipeline, 'device', ['HardwareVendor']);
+    if (missing.length > 0) {
+      console.log(ExampleUtils.getPaidKeyNote(missing, CONTACT_US));
+    }
+    console.log(FIND_OUT_MORE);
+  });
 }

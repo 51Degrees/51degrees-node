@@ -59,6 +59,17 @@ const CREATE_KEY_LINK = new RegExp(
   'https://51degrees\\.com/configure[^\\s\'"<>]*' +
   '\\?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&');
 
+// The examples that show a property only a paid Resource Key returns,
+// which is every one, so each says where to ask for a paid Resource Key.
+const PAID_KEY_EXAMPLES = CLOUD_EXAMPLES;
+
+// The link to contact us for a paid Resource Key, tagged with the example's
+// file, as the example prints it.
+const paidKeyLink = (file) => 'https://51degrees.com/contact-us' +
+  '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+  `&utm_content=${file.replace(/\//g, '-').toLowerCase()}` +
+  '&utm_term=paid-resource-key';
+
 // Long enough for an example to start and stop. A web example that starts
 // its server with no key runs until this ends it.
 const TIMEOUT_MS = 30000;
@@ -107,6 +118,9 @@ describe('cloud examples with no resource key', () => {
       }).toEqual({ status: 0, signal: null, printed: '' });
       expect(printed).toContain(RESOURCE_KEY_NAME);
       expect(printed).toMatch(CREATE_KEY_LINK);
+      if (PAID_KEY_EXAMPLES.includes(file)) {
+        expect(printed).toContain(paidKeyLink(file));
+      }
       const links = sectionLinks(result.stdout || '');
       expect(links.length).toBeGreaterThan(0);
       for (const line of links) {
