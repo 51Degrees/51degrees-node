@@ -270,7 +270,10 @@ describe('deviceDetectionOnPremise', () => {
         autoUpdate: false
       }).build();
     const device = pipeline.getElement('device');
-    expect(Object.entries(device.components).length).toBe(5);
+    // The number of components can change when the data file is rebuilt, so
+    // check the shape, not the count: there are components, each property sits
+    // under its own component, and the Metrics component is present.
+    expect(Object.entries(device.components).length).toBeGreaterThan(0);
     let metricsComponent = false;
     for (const component of Object.values(device.components)) {
       const properties = component.getProperties();
