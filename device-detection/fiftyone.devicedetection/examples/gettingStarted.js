@@ -55,8 +55,7 @@ const require51 = (requestedPackage) => {
 const DeviceDetectionPipelineBuilder = require51('fiftyone.devicedetection').DeviceDetectionPipelineBuilder;
 
 // The helpers the Device Detection cloud examples share.
-const ExampleUtils = require(path.join(__dirname, '..', '..',
-  'fiftyone.devicedetection.cloud', 'examples', 'cloud', 'exampleUtils'));
+const ExampleUtils = require(path.join(__dirname, 'exampleUtils'));
 
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=paid-properties';

@@ -50,8 +50,7 @@ const require51 = (requestedPackage) => {
 const IpIntelligencePipelineBuilder = require51('fiftyone.ipintelligence').IpIntelligencePipelineBuilder;
 
 // The helpers the IP Intelligence cloud examples share.
-const ExampleUtils = require(path.join(__dirname, '..', '..',
-  'fiftyone.ipintelligence.cloud', 'examples', 'cloud', 'exampleUtils'));
+const ExampleUtils = require(path.join(__dirname, 'exampleUtils'));
 
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence-examples-gettingstarted.js&utm_term=paid-properties';
