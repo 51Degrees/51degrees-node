@@ -69,14 +69,13 @@ const DATA_FILE = path.join(ROOT, 'cxx', 'data', 'ip-intelligence',
 // its update on start-up, as that holds every request the test checks. By
 // then the example has copied the data file, which is several GB, twice and
 // read it twice, so a run takes as long as the runner's disk does. In the
-// nightly publish tests of 5 and 6 December that part took 25 to 36 s on
-// macOS, 36 to 99 s on Ubuntu, 60 to 79 s on Ubuntu ARM and 76 to 91 s on
-// Windows. One Windows runner on 6 December was slower at every step and
-// took 264 and 289 s. The reload the example goes on to make is left out,
-// because it copies and reads the file once more and the example allows it
-// only three minutes, which that runner would not have met. One run has
-// 600 s, about twice the slowest, and the test a minute more to stop it and
-// clean up.
+// nightly publish tests that part took 25 to 36 s on macOS, 36 to 99 s on
+// Ubuntu, 60 to 79 s on Ubuntu ARM and 76 to 91 s on Windows. One slow
+// Windows runner, slower at every step, took 264 and 289 s. The reload the
+// example goes on to make is left out, because it copies and reads the file
+// once more and the example allows it only three minutes, which that runner
+// would not have met. One run has 600 s, about twice the slowest, and the
+// test a minute more to stop it and clean up.
 const RUN_LIMIT_MS = 600 * 1000;
 const TIMEOUT_MS = RUN_LIMIT_MS + 60 * 1000;
 
