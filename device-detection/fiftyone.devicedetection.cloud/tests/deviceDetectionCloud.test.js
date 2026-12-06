@@ -86,13 +86,13 @@ describe('deviceDetectionCloud', () => {
 
   // Check that for a successful detection, all properties loaded by the engine
   // are accessible in the results.
+  // The Properties the cloud returns for a Resource Key are the ones its
+  // accessibleproperties answer lists, as the Pipeline specification says,
+  // and the engine takes that list as its own. So each Property the engine
+  // lists must be in the results, with a value or the reason it has none. A
+  // Property the key does not include is not listed, so it is not expected,
+  // as in Java's ValueTests.availableProperties.
   test('Available Properties', async () => {
-    const line = await readFirstLine(CSVDataFile).catch(e => {});
-
-    const properties = line
-      .replace(/["\r]/g, '')
-      .split(',');
-
     const requestEngine = new RequestEngineBuilder({
       resourceKey: myResourceKey
     });
@@ -108,6 +108,10 @@ describe('deviceDetectionCloud', () => {
     flowData.evidence.add('header.user-agent', MobileUserAgent);
 
     await flowData.process();
+
+    // A key with no device product leaves the engine no properties.
+    const properties = Object.keys(engine.properties || {});
+    expect(properties.length).toBeGreaterThan(0);
 
     properties.forEach(key => {
     // TODO: Once 'setheader' properties are supported, remove this check.
