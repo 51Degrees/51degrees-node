@@ -162,6 +162,13 @@ Naming HumanConfidence delays the client script's complete handlers by the
 time the browser tests take and one more request. A page can read the
 first response's Properties sooner through its change handlers.
 
+The browser tests are the JavaScript Properties of the `browserderived`
+Element. They need a `BrowserDerivedCloudEngine` after the
+`CloudRequestEngine`. The device detection cloud pipeline builders add one
+for you. If you build the Pipeline another way, add one there yourself.
+With the engine in place, the client script your server serves runs the
+tests.
+
 Where a page sets a Content Security Policy, the browser tests need these.
 
 | Directive | Must allow |

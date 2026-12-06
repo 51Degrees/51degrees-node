@@ -74,6 +74,14 @@ class CloudEngine extends Engine {
      */
     this._missingElementReported = false;
 
+    /**
+     * Whether to log an answer that lacks this engine's element. Set it
+     * false in an engine whose element only comes with some requests.
+     *
+     * @type {boolean}
+     */
+    this.warnsOnMissingElement = true;
+
     this.registrationCallbacks.push((pipeline, flowElement) => {
       this.handlePipelineRegistration(pipeline, flowElement);
     });
@@ -214,7 +222,8 @@ class CloudEngine extends Engine {
         // while the keys and the list stay the same, so it is a warning,
         // logged once rather than on every request, and the request carries
         // on with empty element data.
-        if (engine._missingElementReported === false) {
+        if (engine.warnsOnMissingElement &&
+          engine._missingElementReported === false) {
           engine._missingElementReported = true;
           flowData.pipeline.log('warn', util.format(
             errorMessages.elementMissing, engine.dataKey, engine.dataKey,
