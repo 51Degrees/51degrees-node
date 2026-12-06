@@ -40,6 +40,16 @@ const noResourceKey = 'This test calls the live 51Degrees cloud service, ' +
 const TestLat = '51.4578261';
 const TestLon = '-0.975922996290084';
 
+// The live cloud service is shared with every CI run, and its first answer on
+// a cold runner can take longer than the Cloud Request Engine's 2 second
+// default. That default is the customer one, in the engine's sharedValues.js,
+// and is left as it is; these tests set a longer limit of their own, because
+// they check what the service answers, not how fast. The slowest of 540
+// answers the Java geo-location tests measured across every Build and Test job
+// was 0.77 s, and 15 seconds is about 20 times that; a direct measurement of
+// the evidencekeys answer from here put it at about 45 ms.
+const cloudTimeoutSeconds = 15;
+
 // Check that if no evidence is yet available for location
 // engine, accessing a valid property will return HasValue=false
 // and a correct error message.
@@ -49,7 +59,8 @@ test('No evidence error message', done => {
   }
 
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
-    resourceKey: myResourceKey
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds
   }).build();
   const flowData = pipeline.createFlowData();
 
@@ -75,7 +86,8 @@ test('Available Properties 51Degrees', async done => {
 
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
     resourceKey: myResourceKey,
-    locationProvider: 'fiftyonedegrees'
+    locationProvider: 'fiftyonedegrees',
+    timeoutSeconds: cloudTimeoutSeconds
   }).build();
   const engine = pipeline.flowElements.location;
 
@@ -89,7 +101,8 @@ test('Value Types 51Degrees', async done => {
 
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
     resourceKey: myResourceKey,
-    locationProvider: 'fiftyonedegrees'
+    locationProvider: 'fiftyonedegrees',
+    timeoutSeconds: cloudTimeoutSeconds
   }).build();
   const engine = pipeline.flowElements.location;
 
