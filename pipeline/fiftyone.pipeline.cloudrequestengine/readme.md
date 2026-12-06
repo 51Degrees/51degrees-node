@@ -163,8 +163,11 @@ time the browser tests take and one more request. A page can read the
 first response's Properties sooner through its change handlers.
 
 The browser tests are the JavaScript Properties of the `browserderived`
-Element. Add a `BrowserDerivedCloudEngine` after the `CloudRequestEngine`,
-and the client script your server serves runs them.
+Element. They need a `BrowserDerivedCloudEngine` after the
+`CloudRequestEngine`. The device detection cloud pipeline builders add one
+for you. If you build the Pipeline another way, add one there yourself.
+With the engine in place, the client script your server serves runs the
+tests.
 
 Where a page sets a Content Security Policy, the browser tests need these.
 

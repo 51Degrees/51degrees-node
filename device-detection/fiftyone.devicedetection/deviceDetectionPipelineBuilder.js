@@ -23,7 +23,9 @@
 const core = require('fiftyone.pipeline.core');
 const DeviceDetectionOnPremise = require('fiftyone.devicedetection.onpremise').DeviceDetectionOnPremise;
 const DeviceDetectionCloud = require('fiftyone.devicedetection.cloud').DeviceDetectionCloud;
-const CloudRequestEngine = require('fiftyone.pipeline.cloudrequestengine').CloudRequestEngine;
+const {
+  CloudRequestEngine, BrowserDerivedCloudEngine
+} = require('fiftyone.pipeline.cloudrequestengine');
 const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
@@ -203,6 +205,12 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
           timeoutSeconds,
           recoverySeconds
         }));
+
+      // The browserderived engine goes in next. Its JavaScript Properties
+      // are the browser tests that come with HumanConfidence, and the
+      // client script runs them.
+
+      this.flowElements.push(new BrowserDerivedCloudEngine());
 
       // Then add the cloud device detection engine
 

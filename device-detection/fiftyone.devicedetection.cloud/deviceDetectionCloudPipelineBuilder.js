@@ -22,14 +22,19 @@
 
 const core = require('fiftyone.pipeline.core');
 const DeviceDetectionCloud = require('./deviceDetectionCloud');
-const CloudRequestEngine = require('fiftyone.pipeline.cloudrequestengine').CloudRequestEngine;
+const {
+  CloudRequestEngine, BrowserDerivedCloudEngine
+} = require('fiftyone.pipeline.cloudrequestengine');
 const PipelineBuilder = core.PipelineBuilder;
 const LruCache = require('fiftyone.pipeline.engines').LruCache;
 
 /**
  * Extension of pipelineBuilder class that allows for the quick
  * generation of a device detection cloud pipeline. Adds share usage,
- * caching.
+ * caching. The pipeline holds three engines: the cloud request engine, the
+ * browserderived cloud engine and the device detection cloud engine. The
+ * browserderived one adds the browser tests to the Flow Data as JavaScript
+ * Properties for the client script to run.
  */
 class DeviceDetectionCloudPipelineBuilder extends PipelineBuilder {
   /**
@@ -103,6 +108,12 @@ class DeviceDetectionCloudPipelineBuilder extends PipelineBuilder {
         timeoutSeconds,
         recoverySeconds
       }));
+
+    // Next the browserderived engine. The browser tests that come with
+    // HumanConfidence are its JavaScript Properties, which the client
+    // script runs.
+
+    this.flowElements.push(new BrowserDerivedCloudEngine());
 
     // Then add the cloud device detection engine
 
