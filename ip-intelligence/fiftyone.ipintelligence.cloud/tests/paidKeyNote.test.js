@@ -105,6 +105,11 @@ const freeKey = (withDevice) => answers(
 const paidKey = (withDevice) => answers(
   accessibleProperties(PAID_IP, withDevice && PAID_DEVICE, 'CloudV5Bespoke'),
   withDevice);
+// A key with every IP Intelligence property but only the free device
+// properties. The device properties it lacks are in every paid Resource Key.
+const ipPaidKey = (withDevice) => answers(
+  accessibleProperties(PAID_IP, withDevice && FREE_DEVICE, 'CloudV5Pro'),
+  withDevice);
 // A list with no products, which says nothing about the key.
 const unknownList = (withDevice) => answers('{"Products":{}}', withDevice);
 
@@ -136,6 +141,13 @@ const CREATE_NOTE = 'Some of these properties are not in your Resource Key, ' +
   'Create a new Resource Key that includes the ones you need at';
 const CONTACT_NOTE = 'Several of them are only in the Pro and Bespoke ' +
   'Resource Keys, so contact us about one at';
+// The two lines when every property missing is in every paid Resource Key,
+// so no Pro or Bespoke Resource Key is named.
+const CREATE_NOTE_ANY = 'Some of these properties need a paid Resource Key. ' +
+  'A Resource Key\'s properties are chosen when it is created and cannot be ' +
+  'changed, so create a new Resource Key that includes them at';
+const CONTACT_NOTE_ANY = 'A paid Resource Key needs a paid License Key. If ' +
+  'you do not have one, contact us at';
 
 // Checks the example ended normally and logged no error.
 const expectEndedNormally = (result) => {
@@ -150,25 +162,30 @@ const expectEndedNormally = (result) => {
   expect(result.stdout.split(/\r?\n/)).toContain('Find out more:');
 };
 
-// The create line the example printed, with its link.
-const createLine = (content) => `${CREATE_NOTE} ${configureUs(content)}`;
+// The create line the example printed, with its link. proOnly is whether
+// the note names the Pro and Bespoke Resource Keys.
+const createLine = (content, proOnly = true) =>
+  `${proOnly ? CREATE_NOTE : CREATE_NOTE_ANY} ${configureUs(content)}`;
 // The contact line the example printed, with its link.
-const contactLine = (content) => `${CONTACT_NOTE} ${contactUs(content)}`;
+const contactLine = (content, proOnly = true) =>
+  `${proOnly ? CONTACT_NOTE : CONTACT_NOTE_ANY} ${contactUs(content)}`;
 
-// Each console example, its folder, whether it detects the device too, and
-// the content slug its links are tagged with.
+// Each console example, its folder, whether it detects the device too, the
+// content slug its links are tagged with, and whether a free key's note names
+// the Pro and Bespoke Resource Keys. The umbrella example checks only Town,
+// which is in every paid Resource Key.
 const CONSOLE_EXAMPLES = [
   [folderOf(path.join(EXAMPLES, 'gettingstarted-console')),
     'gettingStarted.js', false,
-    cloudContent('gettingstarted-console-gettingstarted.js')],
+    cloudContent('gettingstarted-console-gettingstarted.js'), true],
   [folderOf(path.join(EXAMPLES, 'getallproperties-console')),
     'getAllProperties.js', false,
-    cloudContent('getallproperties-console-getallproperties.js')],
+    cloudContent('getallproperties-console-getallproperties.js'), true],
   [folderOf(path.join(EXAMPLES, 'mixed', 'gettingstarted-console')),
     'gettingStarted.js', true,
-    cloudContent('mixed-gettingstarted-console-gettingstarted.js')],
+    cloudContent('mixed-gettingstarted-console-gettingstarted.js'), true],
   [folderOf(UMBRELLA_EXAMPLES), 'gettingStarted.js', false,
-    'fiftyone.ipintelligence-examples-gettingstarted.js']
+    'fiftyone.ipintelligence-examples-gettingstarted.js', false]
 ];
 
 describe('the paid key note', () => {
@@ -180,6 +197,16 @@ describe('the paid key note', () => {
     'line with contact us', () => {
     expect(ExampleUtils.getPaidKeyNote(['RegisteredName'], 'CFG', 'LINK'))
       .toBe(`${CREATE_NOTE} CFG\n${CONTACT_NOTE} LINK`);
+  });
+
+  test('names no Pro or Bespoke Resource Key when every property missing ' +
+    'is in every paid one', () => {
+    expect(ExampleUtils.getPaidKeyNote(['Town'], 'CFG', 'LINK', false))
+      .toBe(`${CREATE_NOTE_ANY} CFG\n${CONTACT_NOTE_ANY} LINK`);
+    expect(ExampleUtils.getPaidKeyNoteText(false))
+      .toEqual({ create: CREATE_NOTE_ANY, contact: CONTACT_NOTE_ANY });
+    expect(ExampleUtils.getPaidKeyNoteText())
+      .toEqual({ create: CREATE_NOTE, contact: CONTACT_NOTE });
   });
 
   test('is empty when nothing is missing', () => {
@@ -224,14 +251,14 @@ describe('the paid key note', () => {
 describe('cloud console examples', () => {
   test.each(CONSOLE_EXAMPLES)(
     '%s %s prints the paid key note for a free key',
-    async (folder, file, withDevice, content) => {
+    async (folder, file, withDevice, content, proOnly) => {
       const result = await runAgainstStandIn(folder, file,
         freeKey(withDevice));
       expectEndedNormally(result);
       const output = result.stdout;
-      expect(output.split(createLine(content)).length - 1).toBe(1);
-      expect(output).toContain(createLine(content));
-      expect(output).toContain(contactLine(content));
+      expect(output.split(createLine(content, proOnly)).length - 1).toBe(1);
+      expect(output).toContain(createLine(content, proOnly));
+      expect(output).toContain(contactLine(content, proOnly));
       // The note never tells the reader to add properties to the key in use.
       expect(output).not.toContain('If yours is paid');
     }, TIMEOUT_MS + JEST_MARGIN_MS);
@@ -243,6 +270,7 @@ describe('cloud console examples', () => {
         paidKey(withDevice));
       expectEndedNormally(result);
       expect(result.stdout).not.toContain(CREATE_NOTE);
+      expect(result.stdout).not.toContain(CREATE_NOTE_ANY);
     }, TIMEOUT_MS + JEST_MARGIN_MS);
 
   test.each(CONSOLE_EXAMPLES)(
@@ -254,6 +282,19 @@ describe('cloud console examples', () => {
       expect(printed(result)).not.toContain(CREATE_NOTE);
       expect(printed(result)).not.toContain('utm_term=paid-properties');
     }, TIMEOUT_MS + JEST_MARGIN_MS);
+});
+
+describe('the mixed console example', () => {
+  const [folder, file, , content] = CONSOLE_EXAMPLES[2];
+
+  test('names no Pro or Bespoke Resource Key when only device properties ' +
+    'are missing', async () => {
+    const result = await runAgainstStandIn(folder, file, ipPaidKey(true));
+    expectEndedNormally(result);
+    expect(result.stdout).toContain(createLine(content, false));
+    expect(result.stdout).toContain(contactLine(content, false));
+    expect(result.stdout).not.toContain(CONTACT_NOTE);
+  }, TIMEOUT_MS + JEST_MARGIN_MS);
 });
 
 describe('cloud web examples', () => {
@@ -327,6 +368,16 @@ describe('cloud web examples', () => {
     'them', async (folder, withDevice) => {
     const page = await fetchPage(folder, withDevice, paidKey(withDevice));
     expect(page).not.toContain(escaped(CREATE_NOTE));
+    expect(page).not.toContain(escaped(CREATE_NOTE_ANY));
+  }, TIMEOUT_MS);
+
+  test('mixed/gettingstarted-web names no Pro or Bespoke Resource Key when ' +
+    'only device properties are missing', async () => {
+    const page = await fetchPage('mixed/gettingstarted-web', true,
+      ipPaidKey(true));
+    expect(page).toContain(escaped(CREATE_NOTE_ANY));
+    expect(page).toContain(escaped(CONTACT_NOTE_ANY));
+    expect(page).not.toContain(escaped(CONTACT_NOTE));
   }, TIMEOUT_MS);
 
   test.each(PAGES)('%s says nothing about paid properties when the list is ' +

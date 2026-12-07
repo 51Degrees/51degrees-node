@@ -213,8 +213,8 @@ cd ../../../../..
 The output has the same `Input values:` and `Results:` blocks. With a key that
 has only the free properties, the platform and browser lines read
 `Unknown (...)`, and the example ends with a note naming the paid properties
-the key leaves out, how to add them to a paid key, and the link to contact us
-about a paid one. The IP Intelligence cloud example, in
+the key leaves out, how to create a new Resource Key that includes them, and
+the link to contact us about a paid one. The IP Intelligence cloud example, in
 `ip-intelligence/fiftyone.ipintelligence.cloud/examples/cloud/gettingstarted-console`,
 reads its key from `_51DEGREES_RESOURCE_KEY` instead.
 
