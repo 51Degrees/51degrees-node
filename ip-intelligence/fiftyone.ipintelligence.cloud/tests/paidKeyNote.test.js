@@ -110,6 +110,12 @@ const paidKey = (withDevice) => answers(
 const ipPaidKey = (withDevice) => answers(
   accessibleProperties(PAID_IP, withDevice && FREE_DEVICE, 'CloudV5Pro'),
   withDevice);
+// A key with every property the examples show except Town, which is in every
+// paid Resource Key, so a missing Town needs no Pro or Bespoke Resource Key.
+const townMissingKey = (withDevice) => answers(
+  accessibleProperties(PAID_IP.filter((name) => name !== 'Town'),
+    withDevice && PAID_DEVICE, 'CloudV5Pro'),
+  withDevice);
 // A list with no products, which says nothing about the key.
 const unknownList = (withDevice) => answers('{"Products":{}}', withDevice);
 
@@ -209,6 +215,17 @@ describe('the paid key note', () => {
       .toEqual({ create: CREATE_NOTE, contact: CONTACT_NOTE });
   });
 
+  test('names the Pro and Bespoke Resource Keys only when a property only ' +
+    'they have is missing', () => {
+    // Town is in every paid Resource Key, so it alone needs no Pro or Bespoke
+    // one. RegisteredName and CountryCode are only in those keys.
+    expect(ExampleUtils.needsProKey(['Town'])).toBe(false);
+    expect(ExampleUtils.needsProKey(['Town', 'Latitude'])).toBe(false);
+    expect(ExampleUtils.needsProKey(['Town', 'RegisteredName'])).toBe(true);
+    expect(ExampleUtils.needsProKey(['countrycode'])).toBe(true);
+    expect(ExampleUtils.needsProKey([])).toBe(false);
+  });
+
   test('is empty when nothing is missing', () => {
     expect(ExampleUtils.getPaidKeyNote([], 'CFG', 'LINK')).toBe('');
   });
@@ -281,6 +298,19 @@ describe('cloud console examples', () => {
       expect(result.signal).toBeNull();
       expect(printed(result)).not.toContain(CREATE_NOTE);
       expect(printed(result)).not.toContain('utm_term=paid-properties');
+    }, TIMEOUT_MS + JEST_MARGIN_MS);
+});
+
+describe('a key that only lacks Town', () => {
+  test.each(CONSOLE_EXAMPLES.slice(0, 3))(
+    '%s %s names no Pro or Bespoke Resource Key',
+    async (folder, file, withDevice, content) => {
+      const result = await runAgainstStandIn(folder, file,
+        townMissingKey(withDevice));
+      expectEndedNormally(result);
+      expect(result.stdout).toContain(createLine(content, false));
+      expect(result.stdout).toContain(contactLine(content, false));
+      expect(result.stdout).not.toContain(CONTACT_NOTE);
     }, TIMEOUT_MS + JEST_MARGIN_MS);
 });
 
@@ -375,6 +405,15 @@ describe('cloud web examples', () => {
     'only device properties are missing', async () => {
     const page = await fetchPage('mixed/gettingstarted-web', true,
       ipPaidKey(true));
+    expect(page).toContain(escaped(CREATE_NOTE_ANY));
+    expect(page).toContain(escaped(CONTACT_NOTE_ANY));
+    expect(page).not.toContain(escaped(CONTACT_NOTE));
+  }, TIMEOUT_MS);
+
+  test.each(PAGES)('%s names no Pro or Bespoke Resource Key when only Town ' +
+    'is missing', async (folder, withDevice) => {
+    const page = await fetchPage(folder, withDevice,
+      townMissingKey(withDevice));
     expect(page).toContain(escaped(CREATE_NOTE_ANY));
     expect(page).toContain(escaped(CONTACT_NOTE_ANY));
     expect(page).not.toContain(escaped(CONTACT_NOTE));
