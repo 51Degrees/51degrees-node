@@ -4,7 +4,7 @@
     "Image": "ubuntu-22.04",
     "Language": "node",
     "LanguageVersion": "26",
-    "RunPerformance": false,
+    "RunPerformance": true,
     "PackageRequirement": true
   },
   {
@@ -12,7 +12,7 @@
     "Image": "ubuntu-22.04-arm",
     "Language": "node",
     "LanguageVersion": "26",
-    "RunPerformance": false,
+    "RunPerformance": true,
     "PackageRequirement": true
   },
   {
@@ -20,7 +20,7 @@
     "Image": "windows-latest",
     "Language": "node",
     "LanguageVersion": "26",
-    "RunPerformance": false,
+    "RunPerformance": true,
     "PackageRequirement": true
   },
   {
@@ -28,7 +28,7 @@
     "Image": "macos-latest",
     "Language": "node",
     "LanguageVersion": "26",
-    "RunPerformance": false,
+    "RunPerformance": true,
     "PackageRequirement": true
   },
   {
@@ -36,7 +36,7 @@
     "Image": "ubuntu-22.04",
     "Language": "node",
     "LanguageVersion": "24",
-    "RunPerformance": true,
+    "RunPerformance": false,
     "PackageRequirement": true
   },
   {
@@ -52,7 +52,7 @@
     "Image": "ubuntu-22.04-arm",
     "Language": "node",
     "LanguageVersion": "24",
-    "RunPerformance": true,
+    "RunPerformance": false,
     "PackageRequirement": true
   },
   {
@@ -68,7 +68,7 @@
     "Image": "windows-latest",
     "Language": "node",
     "LanguageVersion": "24",
-    "RunPerformance": true,
+    "RunPerformance": false,
     "PackageRequirement": true
   },
   {
@@ -84,7 +84,7 @@
     "Image": "macos-latest",
     "Language": "node",
     "LanguageVersion": "24",
-    "RunPerformance": true,
+    "RunPerformance": false,
     "PackageRequirement": true
   },
   {
