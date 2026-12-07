@@ -131,6 +131,11 @@ const PAID_IP_PROPERTIES = ['CountryCode', 'Region', 'State', 'Town',
   'Latitude', 'Longitude', 'RegisteredName', 'RegisteredOwner',
   'RegisteredCountry', 'IpRangeStart', 'IpRangeEnd', 'AccuracyRadiusMin',
   'TimeZoneOffset'];
+// The paid IP Intelligence properties that are only in the Pro and Bespoke
+// Resource Keys. The note names those keys only when one of these is missing.
+const PRO_ONLY_IP_PROPERTIES = ['CountryCode', 'Region', 'State',
+  'RegisteredName', 'RegisteredOwner', 'RegisteredCountry', 'IpRangeStart',
+  'IpRangeEnd'];
 
 const outputValue = function (name, elementData, propertyName) {
   return `\n\t${name}: ` +
@@ -237,9 +242,11 @@ const run = async function (options, output) {
     pipeline, 'device', PAID_DEVICE_PROPERTIES).concat(
     ExampleUtils.getMissingPaidProperties(
       pipeline, 'ip', PAID_IP_PROPERTIES));
+  const proOnly = missing.some(
+    (name) => PRO_ONLY_IP_PROPERTIES.includes(name));
   if (missing.length > 0) {
-    output.write(
-      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US) + '\n');
+    output.write(ExampleUtils.getPaidKeyNote(
+      missing, CONFIGURE_US, CONTACT_US, proOnly) + '\n');
   }
 };
 

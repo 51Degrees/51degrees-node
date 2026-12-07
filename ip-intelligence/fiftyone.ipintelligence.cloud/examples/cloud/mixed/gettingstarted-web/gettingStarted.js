@@ -93,6 +93,11 @@ const PAID_DEVICE_PROPERTIES = [
 const PAID_IP_PROPERTIES = [
   'RegisteredName', 'RegisteredOwner', 'RegisteredCountry', 'IpRangeStart',
   'IpRangeEnd', 'CountryCode', 'Town', 'Latitude', 'Longitude'];
+// The paid IP Intelligence properties that are only in the Pro and Bespoke
+// Resource Keys. The note names those keys only when one of these is missing.
+const PRO_ONLY_IP_PROPERTIES = [
+  'RegisteredName', 'RegisteredOwner', 'RegisteredCountry', 'IpRangeStart',
+  'IpRangeEnd', 'CountryCode'];
 
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-web-gettingstarted.js&utm_term=paid-properties';
@@ -279,7 +284,8 @@ const server = http.createServer(async (req, res) => {
         allEvidence,
         inputIpAddress,
         paidKeyNote: missing.length > 0
-          ? ExampleUtils.getPaidKeyNoteText()
+          ? ExampleUtils.getPaidKeyNoteText(missing.some(
+            (name) => PRO_ONLY_IP_PROPERTIES.includes(name)))
           : null,
         configureUs: CONFIGURE_US,
         contactUs: CONTACT_US,
