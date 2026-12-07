@@ -37,12 +37,12 @@ const constants = require(path.join(__dirname, '/../constants'));
 const fs = require('fs');
 
 const LiteDataFile = path.join(__dirname, '../../../cxx/data/device-detection/51Degrees-LiteV4.1.hash');
-const EnterpriseDataFile = path.join(__dirname, '../../../cxx/data/device-detection/Enterprise-HashV41.hash');
-// The Enterprise data file where CI has linked it in, otherwise the free
-// Lite one. Nothing is written under the Enterprise name, so another test
-// never takes a copy of the Lite file for the Enterprise one.
-const DataFile = fs.existsSync(EnterpriseDataFile)
-  ? EnterpriseDataFile
+const TacDataFile = path.join(__dirname, '../../../cxx/data/device-detection/TAC-HashV41.hash');
+// The TAC data file where CI has linked it in, otherwise the free Lite one.
+// Nothing is written under the TAC name, so another test never takes a copy
+// of the Lite file for the TAC one.
+const DataFile = fs.existsSync(TacDataFile)
+  ? TacDataFile
   : LiteDataFile;
 
 const MobileUserAgent =

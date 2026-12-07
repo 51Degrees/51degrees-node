@@ -253,11 +253,10 @@ reads its key from `_51DEGREES_RESOURCE_KEY` instead.
   file system.
 - **What CI does not test.** CI runs the console examples through their jest
   tests, which call each example's `run` with a path from the test helpers,
-  so the lookup above never runs there. `ci/fetch-assets.ps1` links the paid
-  Device Detection file in as `tests/51Degrees-LiteV4.1.hash`, which the tests
-  look at first, and the paid IP Intelligence file in as
-  `51Degrees-LiteV41.ipi`, so CI reads the Lite IP Intelligence file only when
-  it has no IP Intelligence licence.
+  so the lookup above never runs there. `ci/fetch-assets.ps1` links each paid
+  data file in under its own name, `TAC-HashV41.hash` and
+  `51Degrees-EnterpriseIpiV41.ipi`, and each Lite name holds the free Lite
+  file. A test that needs a paid file reads it by its own name.
 
 ## Environment variable names
 
@@ -358,11 +357,11 @@ Tests and examples read data from `cxx/data/device-detection` and
 paths relative to the file. Each free data file there is a `<file>.link` rather
 than the file. `cxx/data/get-data-files.sh` and `.ps1` download them, and the
 examples run the script for a linked file that is missing.
-`ci/fetch-assets.ps1` links the enterprise files in, some under the Lite names,
-and copies or links every other file in from common-ci's assets, which each
-run caches once, so no test job downloads a data file. A file added to the
-data repository needs an entry in common-ci's `steps/fetch-assets.ps1`
-before CI can use it.
+`ci/fetch-assets.ps1` links the paid files in under their own names, never
+under a Lite name, and copies or links every other file in from common-ci's
+assets, which each run caches once, so no test job downloads a data file. A
+file added to the data repository needs an entry in common-ci's
+`steps/fetch-assets.ps1` before CI can use it.
 Nothing reads the older `cxx/device-detection-data` and
 `cxx/ip-intelligence-data` submodules.
 

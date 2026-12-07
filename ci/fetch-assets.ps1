@@ -25,25 +25,21 @@ $assets = '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml',
 ./steps/fetch-assets.ps1 -Assets $assets
 foreach ($asset in $assets) {
     switch -Exact -CaseSensitive ($asset) {
-        'TAC-HashV41.hash' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/Enterprise-HashV41.hash", "$PSScriptRoot/../device-detection/fiftyone.devicedetection.onpremise/tests/51Degrees-LiteV4.1.hash"}
         '51Degrees.csv' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$PSScriptRoot/../device-detection/fiftyone.devicedetection.cloud/tests/$_"}
         '51Degrees-LiteV4.1.hash' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/$_", "$deviceDetectionData/51Degrees.hash"}
         default {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/$_"}
     }
 }
 
-# The free Lite file under its asset name, for the tests that run the
-# examples as a fresh clone does, because the Lite name can hold the
-# Enterprise file.
+# The free Lite file, under its asset name and under the name the data
+# repository saves it as, which the tests and examples look for.
 $liteAsset = '51Degrees-LiteIpiV41.ipi'
 ./steps/fetch-assets.ps1 -Assets $liteAsset
-New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$liteAsset" -Path "$ipIntelligenceData/$liteAsset"
+New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$liteAsset" -Path "$ipIntelligenceData/$liteAsset", "$ipIntelligenceData/51Degrees-LiteV41.ipi"
 
 $asset = '51Degrees-EnterpriseIpiV41.ipi'
 ./steps/fetch-assets.ps1 -Assets $asset
 New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/$asset"
-# The Enterprise file stands in for the Lite one too.
-New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$asset" -Path "$ipIntelligenceData/51Degrees-LiteV41.ipi"
 # The Asn file the IP Intelligence tests use.
 $asn = '51Degrees-IPIV4AsnIpiV41.ipi'
 ./steps/fetch-assets.ps1 -Assets $asn
