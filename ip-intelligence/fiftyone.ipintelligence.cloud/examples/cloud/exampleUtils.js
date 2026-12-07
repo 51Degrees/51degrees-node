@@ -57,6 +57,28 @@ const getMissingPaidProperties = function (pipeline, product, shown) {
     !(property.toLowerCase() in properties));
 };
 
+// The IP Intelligence Properties that are only in the Pro and Bespoke
+// Resource Keys, in lower case. The Essentials Resource Key does not have
+// them, so the note names the Pro and Bespoke keys only when one of these is
+// missing. Any other paid Property, such as Town, is in every paid key.
+const PRO_ONLY_PROPERTIES = [
+  'accuracyradiusmax', 'address', 'areas', 'asn', 'asnname', 'building',
+  'connectiontype', 'continentcode2', 'continentgeonameid', 'countrycode',
+  'countrygeonameid', 'county', 'countygeonameid', 'currencycode', 'dialcode',
+  'humanprobability', 'iprangeend', 'iprangestart', 'isbroadband',
+  'iscellular', 'ishosted', 'isproxy', 'ispublicrouter', 'istor', 'isvpn',
+  'languagecode', 'mcc', 'region', 'registeredcountry',
+  'registeredcountrygeonameid', 'registeredname', 'registeredowner', 'road',
+  'state', 'stategeonameid', 'stategeonameidsgeographical', 'streetnumber',
+  'suburb', 'timezoneiana', 'towngeonameid'];
+
+// Whether the note should name the Pro and Bespoke Resource Keys, which is
+// when one of the missing Properties is only in those keys.
+const needsProKey = function (missing) {
+  return missing.some((property) =>
+    PRO_ONLY_PROPERTIES.includes(property.toLowerCase()));
+};
+
 // The two lines of the note the examples show when the Resource Key in use
 // leaves out a Property that needs a paid Resource Key. A Resource Key's
 // Properties cannot be changed after it is created, so the note says to
@@ -156,5 +178,6 @@ module.exports = {
   getPaidKeyNote,
   getPaidKeyNoteText,
   getResourceKeyFromEnv,
+  needsProKey,
   serveStaticAsset
 };

@@ -103,6 +103,15 @@ const answers = (location, tier) => ({
 const FREE_KEY = answers(FREE_LOCATION, 'CloudV5Basic');
 const PAID_KEY = answers(
   FREE_LOCATION.concat(['State', 'County', 'Town', 'Road']), 'CloudV5Bespoke');
+// A key with the free properties and Town, which is in every paid Resource
+// Key. It lacks State, County and Road, which are only in the Pro and Bespoke
+// Resource Keys.
+const TOWN_ONLY_KEY = answers(
+  FREE_LOCATION.concat(['Town']), 'CloudV5Essentials');
+// A key with every property the web example shows except Town, so a missing
+// Town needs no Pro or Bespoke Resource Key.
+const TOWN_MISSING_KEY = answers(
+  FREE_LOCATION.concat(['State', 'County', 'Road']), 'CloudV5Pro');
 // A list with no products, which says nothing about the key.
 const UNKNOWN_LIST = answers(undefined);
 
@@ -127,6 +136,14 @@ const CREATE_NOTE = 'Some of these properties are not in your Resource Key, ' +
   'Create a new Resource Key that includes the ones you need at';
 const CONTACT_NOTE = 'Several of them are only in the Pro and Bespoke ' +
   'Resource Keys, so contact us about one at';
+
+// The two lines when every property missing is in every paid Resource Key,
+// so no Pro or Bespoke Resource Key is named.
+const CREATE_NOTE_ANY = 'Some of these properties need a paid Resource Key. ' +
+  'A Resource Key\'s properties are chosen when it is created and cannot be ' +
+  'changed, so create a new Resource Key that includes them at';
+const CONTACT_NOTE_ANY = 'A paid Resource Key needs a paid License Key. If ' +
+  'you do not have one, contact us at';
 
 // The create line the example printed, with its link.
 const createLine = (file) => `${CREATE_NOTE} ${configureUs(file)}`;
@@ -183,6 +200,27 @@ test('note: does not note a missing free property', () => {
     pipelineWith({ location: {} }), 'location', ['Country']);
   expect(missing).toEqual([]);
   expect(ExampleUtils.getPaidKeyNote(missing, 'CFG', 'LINK')).toBe('');
+});
+
+test('note: names no Pro or Bespoke Resource Key when every property ' +
+  'missing is in every paid one', () => {
+  expect(ExampleUtils.getPaidKeyNote(['Town'], 'CFG', 'LINK', false))
+    .toBe(`${CREATE_NOTE_ANY} CFG\n${CONTACT_NOTE_ANY} LINK`);
+  expect(ExampleUtils.getPaidKeyNoteText(false))
+    .toEqual({ create: CREATE_NOTE_ANY, contact: CONTACT_NOTE_ANY });
+  expect(ExampleUtils.getPaidKeyNoteText())
+    .toEqual({ create: CREATE_NOTE, contact: CONTACT_NOTE });
+});
+
+test('note: names the Pro and Bespoke Resource Keys only when a property ' +
+  'only they have is missing', () => {
+  // Town is in every paid Resource Key. Road, State and County are only in
+  // the Pro and Bespoke ones.
+  expect(ExampleUtils.needsProKey(['Town'])).toBe(false);
+  expect(ExampleUtils.needsProKey(['Town', 'Road'])).toBe(true);
+  expect(ExampleUtils.needsProKey(['county'])).toBe(true);
+  expect(ExampleUtils.needsProKey(['State'])).toBe(true);
+  expect(ExampleUtils.needsProKey([])).toBe(false);
 });
 
 test('note: finds nothing when the list could not be read', () => {
@@ -328,3 +366,20 @@ test('web: says nothing about paid properties when the list is not known',
     const page = await fetchPage(UNKNOWN_LIST);
     expect(page.body).not.toContain(CREATE_NOTE);
   }, TIMEOUT_MS);
+
+test('web: names no Pro or Bespoke Resource Key when only Town is missing',
+  async () => {
+    const page = await fetchPage(TOWN_MISSING_KEY);
+    expect(page.status).toBe(200);
+    expect(page.body).toContain(CREATE_NOTE_ANY);
+    expect(page.body).toContain(CONTACT_NOTE_ANY);
+    expect(page.body).not.toContain(CONTACT_NOTE);
+  }, TIMEOUT_MS);
+
+test('web: still names the Pro and Bespoke Resource Keys when Town is the ' +
+  'only property the key has', async () => {
+  const page = await fetchPage(TOWN_ONLY_KEY);
+  expect(page.status).toBe(200);
+  expect(page.body).toContain(CREATE_NOTE);
+  expect(page.body).toContain(CONTACT_NOTE);
+}, TIMEOUT_MS);
