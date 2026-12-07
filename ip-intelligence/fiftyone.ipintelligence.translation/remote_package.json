@@ -20,11 +20,11 @@
   "dependencies": {
     "fiftyone.pipeline.core": "^4.5.0",
     "fiftyone.pipeline.translation": "^4.5.0",
-    "js-yaml": "^4.1.0"
+    "js-yaml": "^4.3.3"
   },
   "devDependencies": {
     "@types/jest": "^27.5.2",
-    "@types/node": "^20.14.10",
+    "@types/node": "^20.19.43",
     "jest": "^27.5.1"
   },
   "license": "EUPL-1.2",

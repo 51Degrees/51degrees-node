@@ -33,19 +33,19 @@
     "fiftyone.pipeline.engines.fiftyone": "^4.5.0"
   },
   "devDependencies": {
-    "@types/node": "^20.14.10",
+    "@types/node": "^20.19.43",
     "eslint": "8.57.0",
-    "eslint-config-standard": "^17.0.0",
-    "eslint-plugin-import": "^2.26.0",
-    "eslint-plugin-jest": "^23.13.2",
+    "eslint-config-standard": "^17.1.0",
+    "eslint-plugin-import": "^2.32.0",
+    "eslint-plugin-jest": "^23.20.0",
     "eslint-plugin-jsdoc": "^38.1.6",
-    "eslint-plugin-n": "^15.0.0",
+    "eslint-plugin-n": "^15.7.0",
     "eslint-plugin-node": "^11.1.0",
-    "eslint-plugin-promise": "^6.0.0",
+    "eslint-plugin-promise": "^6.6.0",
     "jest": "^27.5.1",
     "jest-expect-message": "^1.1.3",
     "jest-junit": "^9.0.0",
-    "typescript": "^5.4.5"
+    "typescript": "^5.9.3"
   },
   "license": "EUPL-1.2",
   "homepage": "https://51degrees.com/geolocation?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.geolocation&utm_term=homepage",
