@@ -196,7 +196,8 @@ const server = http.createServer((req, res) => {
         allEvidence,
         inputIpAddress,
         paidKeyNote: missing.length > 0
-          ? ExampleUtils.getPaidKeyNoteText()
+          ? ExampleUtils.getPaidKeyNoteText(
+            ExampleUtils.needsProKey(missing))
           : null,
         configureUs: CONFIGURE_US,
         contactUs: CONTACT_US,

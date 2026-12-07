@@ -153,7 +153,8 @@ if (myResourceKey.substring(0, 2) === '!!') {
         // include. The page says so, and how to get them.
         const missing = ExampleUtils.getMissingPaidProperties(
           pipeline, 'location', PAID_PROPERTIES);
-        const note = ExampleUtils.getPaidKeyNoteText();
+        const note = ExampleUtils.getPaidKeyNoteText(
+          ExampleUtils.needsProKey(missing));
         const paidNote = missing.length > 0
           ? `<p>
         ${note.create}

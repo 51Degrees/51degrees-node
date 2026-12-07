@@ -168,7 +168,8 @@ const run = async function (options, output) {
     pipeline, 'ip', PAID_PROPERTIES);
   if (missing.length > 0) {
     output.write(
-      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US) + '\n');
+      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US,
+        ExampleUtils.needsProKey(missing)) + '\n');
   }
 };
 
