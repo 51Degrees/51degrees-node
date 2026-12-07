@@ -42,11 +42,18 @@ const MOBILE = 'Does the User-Agent \'Mozilla/5.0 (iPhone; CPU iPhone OS ' +
   'Mobile/15C114\' represent a mobile device? true';
 const ROAD = expect.stringMatching(
   /^Which road is the location \[51\.458048,-0\.9822207999999999\] on\? ./);
-// The note an example prints when the Resource Key in use does not include
-// Road, which needs a paid Resource Key.
-const roadNote = (file) => 'The Resource Key in use does not include Road, ' +
-  'which needs a paid Resource Key. If yours is paid, add it on the ' +
-  'configuration page. If it is free, contact us about a paid one at ' +
+// The two lines of the note an example prints when the Resource Key in use
+// does not include a paid property such as Road. A Resource Key's properties
+// cannot be changed after it is created, so the note says to create a new
+// Resource Key, not to change the one in use.
+const createLine = (file) => 'Some of these properties are not in your ' +
+  'Resource Key, and a Resource Key\'s properties cannot be changed after ' +
+  'it is created. Create a new Resource Key that includes the ones you need ' +
+  'at https://51degrees.com/configure/?utm_source=code&utm_medium=example' +
+  '&utm_campaign=51degrees-node' +
+  `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-resource-key`;
+const contactLine = (file) => 'Several of them are only in the Pro and ' +
+  'Bespoke Resource Keys, so contact us about one at ' +
   'https://51degrees.com/contact-us?utm_source=code&utm_medium=example' +
   '&utm_campaign=51degrees-node' +
   `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-properties`;
@@ -109,12 +116,17 @@ const expectLines = (file, lines) => {
   const rule = result.lines.lastIndexOf(RULE);
   expect(rule).toBeGreaterThan(-1);
   const printed = result.lines.slice(0, rule);
-  const notes = printed.filter((line) => line.startsWith('The Resource Key'));
-  for (const note of notes) {
-    expect(note).toBe(roadNote(file));
-  }
+  const note = [createLine(file), contactLine(file)];
+  // Any note line that appears is one of the two expected lines, and the
+  // note never tells the reader to change the key in use.
+  expect(printed.filter((line) =>
+    line.startsWith('Some of these properties') ||
+    line.startsWith('Several of them'))
+    .filter((line) => !note.includes(line))).toEqual([]);
+  expect(printed.some((line) => line.includes('If yours is paid')))
+    .toBe(false);
   expect(Object.assign({}, result, {
-    lines: printed.filter((line) => !notes.includes(line))
+    lines: printed.filter((line) => !note.includes(line))
   }))
     .toEqual({
       error: undefined,

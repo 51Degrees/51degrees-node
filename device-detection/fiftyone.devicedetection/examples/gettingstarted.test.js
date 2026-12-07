@@ -38,12 +38,21 @@ const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code' +
   '&utm_medium=example&utm_campaign=51degrees-node' +
   '&utm_content=fiftyone.devicedetection-examples-gettingstarted.js';
 const PAID_RESOURCE_KEY_LINK = `${CONTACT_US}&utm_term=paid-resource-key`;
-// The note the example prints when the Resource Key in use does not
-// include HardwareVendor.
-const PAID_KEY_NOTE = 'The Resource Key in use does not include ' +
-  'HardwareVendor, which needs a paid Resource Key. If yours is paid, add ' +
-  'it on the configuration page. If it is free, contact us about a paid ' +
-  `one at ${CONTACT_US}&utm_term=paid-properties`;
+// The link to the configuration page, where a new Resource Key is created.
+const CONFIGURE_LINK = 'https://51degrees.com/configure/?utm_source=code' +
+  '&utm_medium=example&utm_campaign=51degrees-node' +
+  '&utm_content=fiftyone.devicedetection-examples-gettingstarted.js' +
+  '&utm_term=paid-resource-key';
+// The note the example prints when the Resource Key in use does not include
+// HardwareVendor. A Resource Key's properties cannot be changed after it is
+// created, so the note says to create a new Resource Key, not to change the
+// one in use.
+const PAID_KEY_NOTE = 'Some of these properties need a paid Resource Key. A ' +
+  'Resource Key\'s properties are chosen when it is created and cannot be ' +
+  'changed, so create a new Resource Key that includes them at ' +
+  `${CONFIGURE_LINK}\n` +
+  'A paid Resource Key needs a paid License Key. If you do not have one, ' +
+  `contact us at ${CONTACT_US}&utm_term=paid-properties`;
 
 // The line the example writes after the first line that starts with the
 // text given.
@@ -82,14 +91,14 @@ describe('Examples', () => {
         "Is user agent 'Mozilla/5.0 (Windows NT")).toBe('false');
       // HardwareVendor needs a paid Resource Key. Each User-Agent gets its
       // value or the reason for none, and when the key in use does not
-      // include it the example says so once, with the link to contact us.
+      // include it the example prints the paid key note once, which says to
+      // create a new Resource Key and where to contact us.
       const lines = result.stdout.split('\n').map((line) => line.trim());
       expect(lines.filter((line) => line === 'Hardware vendor:').length)
         .toBe(2);
-      const notes = lines
-        .filter((line) => line.startsWith('The Resource Key in use'));
-      expect(notes.length).toBeLessThanOrEqual(1);
-      expect(notes.filter((line) => line !== PAID_KEY_NOTE)).toEqual([]);
+      expect(result.stdout.split(PAID_KEY_NOTE).length - 1)
+        .toBeLessThanOrEqual(1);
+      expect(result.stdout).not.toContain('If yours is paid');
     } else {
       expect(result.stdout).toContain('You need to create a resource key');
       expect(result.stdout).toContain(PAID_RESOURCE_KEY_LINK);

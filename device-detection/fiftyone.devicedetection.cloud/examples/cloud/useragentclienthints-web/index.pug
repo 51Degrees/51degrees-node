@@ -86,7 +86,11 @@ html
       if paidKeyNote
         .c-eg-message
           p.c-eg-message__text
-            | #{paidKeyNote}
+            | #{paidKeyNote.create}
+            |
+            a(href=configureUs)= configureUs
+          p.c-eg-message__text
+            | #{paidKeyNote.contact}
             |
             a(href=contactUs)= contactUs
 

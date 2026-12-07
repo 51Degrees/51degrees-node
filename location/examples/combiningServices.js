@@ -48,6 +48,10 @@ const PAID_PROPERTIES = ['Road'];
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-combiningservices.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-combiningservices.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -143,7 +147,8 @@ if (localResourceKey.substr(0, 2) === '!!') {
       const missing = ExampleUtils.getMissingPaidProperties(
         pipeline, 'location', PAID_PROPERTIES);
       if (missing.length > 0) {
-        console.log(ExampleUtils.getPaidKeyNote(missing, CONTACT_US));
+        console.log(
+          ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US));
       }
       console.log(FIND_OUT_MORE);
     });
