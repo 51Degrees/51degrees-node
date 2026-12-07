@@ -50,6 +50,18 @@ const exampleConstants = require(path.join(__dirname, '../../../../fiftyone.ipin
 const OptionsExtension = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).optionsExtension;
 const DataExtension = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).dataExtension;
 
+// The properties shown that only a paid Resource Key returns.
+const PAID_PROPERTIES = [
+  'RegisteredName', 'RegisteredOwner', 'RegisteredCountry', 'IpRangeStart',
+  'IpRangeEnd', 'CountryCode', 'Town', 'Latitude', 'Longitude'];
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=paid-properties';
+
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -131,20 +143,7 @@ const analyse = async function (evidence, pipeline, output) {
   // asking for the 'ip' data.
   const ip = data.ip;
 
-  // Track whether any property is left without a value, which is
-  // usually because the resource key does not include the property.
-  let anyValueMissing = false;
-  const getValue = function (propertyName) {
-    try {
-      const property = ip[propertyName];
-      if (!property || property.hasValue !== true) {
-        anyValueMissing = true;
-      }
-    } catch (e) {
-      anyValueMissing = true;
-    }
-    return DataExtension.getValueHelper(ip, propertyName);
-  };
+  const getValue = (name) => DataExtension.getValueHelper(ip, name);
 
   // Display the results of the lookup, which are called
   // IP intelligence properties. See the property dictionary at
@@ -171,7 +170,6 @@ const analyse = async function (evidence, pipeline, output) {
   message += outputWeightings('Registered Country', registeredCountry);
   message += '\n\n';
   output.write(message);
-  return anyValueMissing;
 };
 
 const run = async function (options, output) {
@@ -189,9 +187,10 @@ const run = async function (options, output) {
       'created at https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=resource-key-required with a paid ' +
       'subscription. A free key created at ' +
       'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=resource-key-required populates only the ' +
-      'Country, LocationConfidence, Ip and IpV6 properties. See ' +
-      'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=resource-key-required to get a paid subscription with ' +
-      'more properties. Once complete, populate the config file or ' +
+      'Country, LocationConfidence, Ip, and IpV6 properties. Contact us for a paid ' +
+      'Resource Key at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=paid-resource-key. ' +
+      'Once complete, populate the config file or ' +
       'environment variable mentioned at the start of this message ' +
       'with the key.'
     );
@@ -205,17 +204,18 @@ const run = async function (options, output) {
   pipeline.on('error', console.error);
 
   // carry out some sample lookups
-  let anyValueMissing = false;
   for (const values of exampleConstants.defaultEvidenceValues) {
-    if (await analyse(values, pipeline, output)) {
-      anyValueMissing = true;
-    }
+    await analyse(values, pipeline, output);
   }
 
-  // If any property was left without a value then show the common
-  // pricing message once after the results.
-  if (anyValueMissing) {
-    output.write(ExampleUtils.PRICING_MESSAGE + '\n');
+  // Say once, after the results, which of the paid properties shown the
+  // Resource Key in use does not include, and how to get them.
+  const missing = ExampleUtils.getMissingPaidProperties(
+    pipeline, 'ip', PAID_PROPERTIES);
+  if (missing.length > 0) {
+    output.write(
+      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US,
+        ExampleUtils.needsProKey(missing)) + '\n');
   }
 };
 

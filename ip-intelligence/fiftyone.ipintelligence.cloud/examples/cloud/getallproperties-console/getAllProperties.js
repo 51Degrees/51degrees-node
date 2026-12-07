@@ -70,6 +70,13 @@ const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 const OptionsExtension = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).optionsExtension;
 const DataExtension = require(path.join(__dirname, '../../../../fiftyone.ipintelligence.shared')).dataExtension;
 
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=paid-properties';
+
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -84,6 +91,10 @@ const FIND_OUT_MORE = [
 ].join('\n');
 
 const SOME_IP_ADDRESS = '8.8.8.8';
+
+// Paid properties to check the Resource Key in use for, as the listing
+// shows only what the key returns.
+const PAID_PROPERTIES = ['RegisteredName', 'Town', 'Latitude', 'Longitude'];
 
 // Convert the given value into a human-readable string representation.
 // Long strings are truncated to 200 characters.
@@ -132,9 +143,10 @@ const run = async function (options, output) {
       'created at https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=resource-key-required with a paid ' +
       'subscription. A free key created at ' +
       'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=resource-key-required populates only the ' +
-      'Country, LocationConfidence, Ip and IpV6 properties. See ' +
-      'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=resource-key-required to get a paid subscription with ' +
-      'more properties. Once complete, populate the config file or ' +
+      'Country, LocationConfidence, Ip, and IpV6 properties. Contact us for a paid ' +
+      'Resource Key at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-getallproperties-console-getallproperties.js&utm_term=paid-resource-key. ' +
+      'Once complete, populate the config file or ' +
       'environment variable mentioned at the start of this message ' +
       'with the key.'
     );
@@ -149,6 +161,16 @@ const run = async function (options, output) {
 
   // Output details for the IP address.
   await analyse(SOME_IP_ADDRESS, pipeline, output);
+
+  // Say which of the paid properties the Resource Key in use does not
+  // include, and how to get them.
+  const missing = ExampleUtils.getMissingPaidProperties(
+    pipeline, 'ip', PAID_PROPERTIES);
+  if (missing.length > 0) {
+    output.write(
+      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US,
+        ExampleUtils.needsProKey(missing)) + '\n');
+  }
 };
 
 // Don't run the example if under TEST

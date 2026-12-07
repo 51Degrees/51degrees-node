@@ -104,6 +104,18 @@ const DeviceDetectionCloudPipelineBuilder = require51('fiftyone.devicedetection.
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
+// The properties shown that only a paid Resource Key returns.
+const PAID_PROPERTIES = [
+  'HardwareVendor', 'HardwareName', 'PlatformVendor', 'PlatformName',
+  'PlatformVersion', 'BrowserVendor', 'BrowserName', 'BrowserVersion'];
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=paid-properties';
+
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=paid-resource-key';
+
 // Where to go next, printed when the example ends with no resource key. The
 // page holds the same section when the server runs.
 const FIND_OUT_MORE = [
@@ -174,9 +186,9 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!' &&
         'https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=resource-key-required and set the environment ' +
         'variable _51DEGREES_RESOURCE_KEY to it, or paste it into the ' +
         'code, replacing !!YOUR_RESOURCE_KEY!!. This example displays ' +
-        'paid properties, so a paid subscription is needed to populate ' +
-        'them all. See https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=resource-key-required to get a paid ' +
-        'subscription with more properties.');
+        'paid properties, so a paid Resource Key is needed to populate ' +
+        'them all. Contact us for a paid Resource Key at ' +
+        'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=paid-resource-key.');
   console.log(FIND_OUT_MORE);
 } else {
   const http = require('http');
@@ -237,10 +249,20 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!' &&
         }
       }
 
+      // The paid properties shown that the Resource Key in use does not
+      // include. The page says so, and how to get them.
+      const missing = ExampleUtils.getMissingPaidProperties(
+        pipeline, 'device', PAID_PROPERTIES);
+
       // Compile a response
       res.end(compiledFunction(
         {
           evidenceUsed,
+          paidKeyNote: missing.length > 0
+            ? ExampleUtils.getPaidKeyNoteText()
+            : null,
+          configureUs: CONFIGURE_US,
+          contactUs: CONTACT_US,
           hardwareVendor: getValueHelper(flowData, 'hardwarevendor'),
           hardwareName: getValueHelper(flowData, 'hardwarename'),
           deviceType: getValueHelper(flowData, 'devicetype'),

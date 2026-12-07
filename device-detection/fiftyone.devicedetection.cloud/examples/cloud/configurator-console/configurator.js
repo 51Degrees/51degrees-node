@@ -48,6 +48,13 @@ const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 const DataExtension =
   require(path.join(__dirname, '../../../../fiftyone.devicedetection.shared')).dataExtension;
 
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=paid-properties';
+
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -108,6 +115,17 @@ const run = async function (resourceKey, output) {
   // throwing part way through the example.
   output.write(
     `device.ismobile: ${DataExtension.getValueHelper(device, 'ismobile')}\n`);
+
+  // HardwareVendor needs a paid Resource Key. When the Resource Key in use
+  // does not include it, say so and how to get it.
+  output.write('device.hardwarevendor: ' +
+    `${DataExtension.getValueHelper(device, 'hardwarevendor')}\n`);
+  const missing = ExampleUtils.getMissingPaidProperties(
+    pipeline, 'device', ['HardwareVendor']);
+  if (missing.length > 0) {
+    output.write(
+      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US) + '\n');
+  }
 };
 
 // Don't run the server if under TEST
@@ -124,7 +142,11 @@ if (process.env.JEST_WORKER_ID === undefined) {
       'using a \'ResourceKey\'. For more information see ' +
       'https://51degrees.com/documentation/_services__cloud__resource_keys.html?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=resource-key-required. A free resource key ' +
       'selecting the free properties used by this example can be created at ' +
-      'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=resource-key-required. Once complete, populate the config file or ' +
+      'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=resource-key-required. ' +
+      'The example also shows HardwareVendor, which needs a paid Resource ' +
+      'Key. Contact us for one at ' +
+      'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-configurator-console-configurator.js&utm_term=paid-resource-key. ' +
+      'Once complete, populate the config file or ' +
       'environment variable mentioned at the start of this message with the key.');
     console.log(FIND_OUT_MORE);
   } else {

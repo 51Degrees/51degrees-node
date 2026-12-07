@@ -65,11 +65,18 @@ const OTHER_PRODUCT = 'V4TAC';
 const DATA_FILE = path.join(ROOT, 'cxx', 'data', 'ip-intelligence',
   '51Degrees-EnterpriseIpiV41.ipi');
 
-// Each run of the example copies the data file, which is several GB, three
-// times and loads it three times. A run took 105 to 121 s on hosted Windows
-// runners and about 81 s on Ubuntu, so one run has 300 s, and the test a
-// minute more to stop it and clean up.
-const RUN_LIMIT_MS = 300 * 1000;
+// The test stops each run of the example once it has written the result of
+// its update on start-up, as that holds every request the test checks. By
+// then the example has copied the data file, which is several GB, twice and
+// read it twice, so a run takes as long as the runner's disk does. In the
+// nightly publish tests that part took 25 to 36 s on macOS, 36 to 99 s on
+// Ubuntu, 60 to 79 s on Ubuntu ARM and 76 to 91 s on Windows. One slow
+// Windows runner, slower at every step, took 264 and 289 s. The reload the
+// example goes on to make is left out, because it copies and reads the file
+// once more and the example allows it only three minutes, which that runner
+// would not have met. One run has 600 s, about twice the slowest, and the
+// test a minute more to stop it and clean up.
+const RUN_LIMIT_MS = 600 * 1000;
 const TIMEOUT_MS = RUN_LIMIT_MS + 60 * 1000;
 
 describe('the product the update example asks for', () => {
@@ -150,12 +157,12 @@ describe('the update example against a stand-in for the Distributor', () => {
   ]));
 
   // Runs the example on the data file, with its update URL pointed at the
-  // stand-in. The data file is several gigabytes, so the stand-in answers
-  // a request for a product it lists with 304 rather than serving a copy,
-  // and the data file is never written. The example fails when its update
-  // on start-up fails, so the update has completed when it finishes.
-  // Writes the time of each step of the run, and resolves with the
-  // requests the stand-in received.
+  // stand-in, until it writes the result of its update on start-up. The
+  // data file is several gigabytes, so the stand-in answers a request for a
+  // product it lists with 304 rather than serving a copy, the data file is
+  // never written, and the update finds nothing to do. Writes the time of
+  // each step of the run, and resolves with the requests the stand-in
+  // received.
   const update = async (product, productArgument) => {
     standIn = await DataUpdateStandIn.start([product, OTHER_PRODUCT], null);
 
@@ -165,7 +172,9 @@ describe('the update example against a stand-in for the Distributor', () => {
       product: productArgument,
       dataUpdateUrl: standIn.url
     }, folder, RUN_LIMIT_MS);
-    await running.finished();
+    const result = await running.wrote(/^Update on start-up complete/);
+    await running.stop();
+    expect(result).toBe('Update on start-up complete - status: Update Not Needed');
     process.stdout.write(running.timeline('IP Intelligence update example, ' +
       `product ${productArgument || 'none'}`) + '\n');
     return standIn.requests;

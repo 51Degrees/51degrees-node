@@ -135,9 +135,10 @@ if (process.env.JEST_WORKER_ID === undefined) {
     'created at https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-metadata-console-metadata.js&utm_term=resource-key-required with a paid ' +
     'subscription. A free key created at ' +
     'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-metadata-console-metadata.js&utm_term=resource-key-required populates only the ' +
-    'Country, LocationConfidence, Ip and IpV6 properties. See ' +
-    'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-metadata-console-metadata.js&utm_term=resource-key-required to get a paid subscription with ' +
-    'more properties. You can now populate the environment variable ' +
+    'Country, LocationConfidence, Ip, and IpV6 properties. Contact us for a paid ' +
+    'Resource Key at ' +
+    'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-metadata-console-metadata.js&utm_term=paid-resource-key. ' +
+    'You can now populate the environment variable ' +
     'mentioned at the start of this message with the resource key or ' +
     'pass it as the first argument on the command line.');
     console.log(FIND_OUT_MORE);

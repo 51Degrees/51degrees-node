@@ -40,6 +40,23 @@ const COUNTRY = 'Which country is the location ' +
 const MOBILE = 'Does the User-Agent \'Mozilla/5.0 (iPhone; CPU iPhone OS ' +
   '11_2 like Mac OS X) AppleWebKit/604.4.7 (KHTML, like Gecko) ' +
   'Mobile/15C114\' represent a mobile device? true';
+const ROAD = expect.stringMatching(
+  /^Which road is the location \[51\.458048,-0\.9822207999999999\] on\? ./);
+// The two lines of the note an example prints when the Resource Key in use
+// does not include a paid property such as Road. A Resource Key's properties
+// cannot be changed after it is created, so the note says to create a new
+// Resource Key, not to change the one in use.
+const createLine = (file) => 'Some of these properties are not in your ' +
+  'Resource Key, and a Resource Key\'s properties cannot be changed after ' +
+  'it is created. Create a new Resource Key that includes the ones you need ' +
+  'at https://51degrees.com/configure/?utm_source=code&utm_medium=example' +
+  '&utm_campaign=51degrees-node' +
+  `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-resource-key`;
+const contactLine = (file) => 'Several of them are only in the Pro and ' +
+  'Bespoke Resource Keys, so contact us about one at ' +
+  'https://51degrees.com/contact-us?utm_source=code&utm_medium=example' +
+  '&utm_campaign=51degrees-node' +
+  `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-properties`;
 const NEEDS_KEY = expect.stringMatching(
   /^You need to create a resource key at https:\/\/51degrees\.com\/configure/);
 const NEEDS_ISMOBILE = 'Make sure to include the ismobile property as it ' +
@@ -92,11 +109,25 @@ const runExample = (file) => {
 };
 
 // Checks the example printed the lines, then the Find out more section.
+// The note about Road shows only when the key does not include it, which
+// depends on the key, so it is checked apart from the other lines.
 const expectLines = (file, lines) => {
   const result = runExample(file);
   const rule = result.lines.lastIndexOf(RULE);
   expect(rule).toBeGreaterThan(-1);
-  expect(Object.assign({}, result, { lines: result.lines.slice(0, rule) }))
+  const printed = result.lines.slice(0, rule);
+  const note = [createLine(file), contactLine(file)];
+  // Any note line that appears is one of the two expected lines, and the
+  // note never tells the reader to change the key in use.
+  expect(printed.filter((line) =>
+    line.startsWith('Some of these properties') ||
+    line.startsWith('Several of them'))
+    .filter((line) => !note.includes(line))).toEqual([]);
+  expect(printed.some((line) => line.includes('If yours is paid')))
+    .toBe(false);
+  expect(Object.assign({}, result, {
+    lines: printed.filter((line) => !note.includes(line))
+  }))
     .toEqual({
       error: undefined,
       status: 0,
@@ -107,14 +138,14 @@ const expectLines = (file, lines) => {
 };
 
 test('getting started', () => {
-  expectLines('gettingStarted.js', hasKey ? [COUNTRY] : [NEEDS_KEY]);
+  expectLines('gettingStarted.js', hasKey ? [COUNTRY, ROAD] : [NEEDS_KEY]);
 }, TIMEOUT_MS * 2);
 
 test('combining services', () => {
   expectLines('combiningServices.js',
-    hasKey ? [COUNTRY, MOBILE] : [NEEDS_KEY, NEEDS_ISMOBILE]);
+    hasKey ? [COUNTRY, ROAD, MOBILE] : [NEEDS_KEY, NEEDS_ISMOBILE]);
 }, TIMEOUT_MS * 2);
 
 test('configure from file', () => {
-  expectLines('configureFromFile.js', hasKey ? [COUNTRY] : [NEEDS_KEY]);
+  expectLines('configureFromFile.js', hasKey ? [COUNTRY, ROAD] : [NEEDS_KEY]);
 }, TIMEOUT_MS * 2);
