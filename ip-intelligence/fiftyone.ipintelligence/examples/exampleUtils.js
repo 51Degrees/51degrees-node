@@ -59,14 +59,27 @@ const PAID_KEY_NOTE = {
     'so contact us about one at'
 };
 
+// The two lines of the note when every Property missing is in every paid
+// Resource Key, so no Pro or Bespoke Resource Key is named.
+const PAID_KEY_NOTE_ANY = {
+  create: 'Some of these properties need a paid Resource Key. A Resource ' +
+    'Key\'s properties are chosen when it is created and cannot be changed, ' +
+    'so create a new Resource Key that includes them at',
+  contact: 'A paid Resource Key needs a paid License Key. If you do not ' +
+    'have one, contact us at'
+};
+
 // The whole note, the create line with the link to the configuration page
 // and the contact line with the link to contact us, or an empty string when
-// no paid Property is missing.
-const getPaidKeyNote = function (missing, configureUrl, contactUs) {
+// no paid Property is missing. proOnly is false when every Property missing
+// is in every paid Resource Key, so the note names no Pro or Bespoke one.
+const getPaidKeyNote = function (missing, configureUrl, contactUs,
+  proOnly = true) {
+  const note = proOnly ? PAID_KEY_NOTE : PAID_KEY_NOTE_ANY;
   return missing.length === 0
     ? ''
-    : `${PAID_KEY_NOTE.create} ${configureUrl}\n` +
-      `${PAID_KEY_NOTE.contact} ${contactUs}`;
+    : `${note.create} ${configureUrl}\n` +
+      `${note.contact} ${contactUs}`;
 };
 
 module.exports = {

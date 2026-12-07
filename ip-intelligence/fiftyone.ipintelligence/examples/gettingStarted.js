@@ -159,8 +159,10 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
     const missing = ExampleUtils.getMissingPaidProperties(
       pipeline, 'ip', ['Town']);
     if (missing.length > 0) {
+      // Town is in every paid Resource Key, not only the Pro and Bespoke
+      // ones.
       console.log(
-        ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US));
+        ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US, false));
     }
     console.log(FIND_OUT_MORE);
   });
