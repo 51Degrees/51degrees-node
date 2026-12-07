@@ -22,10 +22,14 @@
 
 // Runs the location examples against a stand-in for the cloud service on
 // this machine. For a key whose list of accessible properties has the free
-// location properties but not Road, each example must name Road, with a
-// link to contact us tagged with the example's own file. For a key with
-// Road, and when the list could not be read, it must say nothing about
-// paid properties. No real key and no network are used.
+// location properties but not the paid ones, each example must print the
+// paid key note: that a Resource Key's properties cannot be changed after it
+// is created, so a new Resource Key must be created, with a link to the
+// configuration page and, because several of the properties are only in the
+// Pro and Bespoke Resource Keys, a link to contact us, both tagged with the
+// example's own file. For a key with the paid properties, and when the list
+// could not be read, it must say nothing about paid properties. No real key
+// and no network are used.
 
 const childProcess = require('child_process');
 const http = require('http');
@@ -58,20 +62,21 @@ const EXAMPLES = path.relative(
 const property = (Name, Type, Category) =>
   ({ Name, Type, Category, DelayExecution: false });
 
-// Location properties a free Resource Key includes, per common-metadata's
-// Cloud V5 Basic product. State, County and Town need a paid key.
+// Location properties a free Resource Key includes, per the property
+// metadata's Cloud V5 Basic product. State, County, Town and Road need a
+// paid key.
 const FREE_LOCATION = ['Country', 'JavaScript'];
 
 // The answers of the cloud service for a key with the location properties
 // given, with the device's IsMobile for the example that detects the
 // device too.
-const answers = (location) => ({
+const answers = (location, tier) => ({
   accessibleProperties: location === undefined
     ? '{"Products":{}}'
     : JSON.stringify({
       Products: {
         location: {
-          DataTier: 'CloudV5Basic',
+          DataTier: tier,
           Properties: location.map((name) =>
             property(name, 'String', 'Location'))
         },
@@ -95,8 +100,9 @@ const answers = (location) => ({
     device: { ismobile: true }
   })
 });
-const FREE_KEY = answers(FREE_LOCATION);
-const PAID_KEY = answers(FREE_LOCATION.concat(['State', 'County', 'Town', 'Road']));
+const FREE_KEY = answers(FREE_LOCATION, 'CloudV5Basic');
+const PAID_KEY = answers(
+  FREE_LOCATION.concat(['State', 'County', 'Town', 'Road']), 'CloudV5Bespoke');
 // A list with no products, which says nothing about the key.
 const UNKNOWN_LIST = answers(undefined);
 
@@ -105,20 +111,27 @@ const contactUs = (file) => 'https://51degrees.com/contact-us' +
   '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
   `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-properties`;
 
-// The text every note starts with.
-const NOTE_START = 'The Resource Key in use does not include ';
+// The link to the configuration page, where a new Resource Key is created,
+// tagged with the example's file.
+const configureUs = (file) => 'https://51degrees.com/configure/' +
+  '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+  `&utm_content=examples-${file.toLowerCase()}&utm_term=paid-resource-key`;
 
-// The note about Road, up to the link, for the console examples that show
-// only Road from a paid key.
-const ROAD_NOTE = 'The Resource Key in use does not include Road, which ' +
-  'needs a paid Resource Key. If yours is paid, add it on the ' +
-  'configuration page. If it is free, contact us about a paid one at';
+// The two lines of the note. The create line says a Resource Key's
+// properties cannot be changed after it is created, so a new one must be
+// created; the contact line says several of the properties are only in the
+// Pro and Bespoke Resource Keys. Each line ends with the link that follows
+// it.
+const CREATE_NOTE = 'Some of these properties are not in your Resource Key, ' +
+  'and a Resource Key\'s properties cannot be changed after it is created. ' +
+  'Create a new Resource Key that includes the ones you need at';
+const CONTACT_NOTE = 'Several of them are only in the Pro and Bespoke ' +
+  'Resource Keys, so contact us about one at';
 
-// The note for the web example, which shows State, County, Town and Road.
-const WEB_PAID_NOTE = 'The Resource Key in use does not include State, ' +
-  'County, Town, and Road, which need a paid Resource Key. If yours is ' +
-  'paid, add them on the configuration page. If it is free, contact us ' +
-  'about a paid one at';
+// The create line the example printed, with its link.
+const createLine = (file) => `${CREATE_NOTE} ${configureUs(file)}`;
+// The contact line the example printed, with its link.
+const contactLine = (file) => `${CONTACT_NOTE} ${contactUs(file)}`;
 
 const CONSOLE_EXAMPLES = [
   'gettingStarted.js',
@@ -139,20 +152,37 @@ const expectEndedNormally = (result) => {
   expect(result.stdout.split(/\r?\n/)).toContain('Find out more:');
 };
 
-// The lines of the note the example printed.
-const noteLines = (result) => result.stdout.split(/\r?\n/)
-  .filter((line) => line.startsWith(NOTE_START));
-
 // A pipeline as the helper reads it, with the list given.
 const pipelineWith = (products) =>
   ({ flowElements: { cloud: { flowElementProperties: products } } });
 
-test('note: names Road when the list leaves it out', () => {
+test('note: gives the create line with the configuration page and the ' +
+  'contact line with contact us', () => {
   const missing = ExampleUtils.getMissingPaidProperties(
     pipelineWith({ location: { country: {}, town: {} } }), 'location',
     ['Road']);
-  expect(ExampleUtils.getPaidKeyNote(missing, 'LINK'))
-    .toBe(`${ROAD_NOTE} LINK`);
+  expect(ExampleUtils.getPaidKeyNote(missing, 'CFG', 'LINK'))
+    .toBe(`${CREATE_NOTE} CFG\n${CONTACT_NOTE} LINK`);
+});
+
+test('note: notes a paid property a shorter fixed list would have left out, ' +
+  'and holds back the free Country', () => {
+  // The key includes nothing for the product, so Country (free) and Road,
+  // which needs a paid key, are both missing. Only the paid Road is noted. A
+  // fixed list that counted Country as paid would have noted it too, so this
+  // guards that mistake.
+  expect(ExampleUtils.getMissingPaidProperties(
+    pipelineWith({ location: {} }), 'location', ['Country', 'Road']))
+    .toEqual(['Road']);
+});
+
+test('note: does not note a missing free property', () => {
+  // Country is free, so a key that leaves it out needs no paid Resource Key
+  // and the note stays empty.
+  const missing = ExampleUtils.getMissingPaidProperties(
+    pipelineWith({ location: {} }), 'location', ['Country']);
+  expect(missing).toEqual([]);
+  expect(ExampleUtils.getPaidKeyNote(missing, 'CFG', 'LINK')).toBe('');
 });
 
 test('note: finds nothing when the list could not be read', () => {
@@ -172,25 +202,30 @@ test('note: describes a value, the reason for none, or a missing property',
     expect(ExampleUtils.describeValue(undefined, 'road')).toBe('Unknown');
   });
 
-test.each(CONSOLE_EXAMPLES)('console: %s names Road for a key without it',
-  async (file) => {
-    const result = await runAgainstStandIn(EXAMPLES, file, FREE_KEY);
-    expectEndedNormally(result);
-    expect(noteLines(result)).toEqual([`${ROAD_NOTE} ${contactUs(file)}`]);
-  }, TIMEOUT_MS + JEST_MARGIN_MS);
-
-test.each(CONSOLE_EXAMPLES)('console: %s says nothing about paid properties for a ' +
-  'key with Road', async (file) => {
-  const result = await runAgainstStandIn(EXAMPLES, file, PAID_KEY);
+test.each(CONSOLE_EXAMPLES)('console: %s prints the paid key note for a key ' +
+  'without the paid properties', async (file) => {
+  const result = await runAgainstStandIn(EXAMPLES, file, FREE_KEY);
   expectEndedNormally(result);
-  expect(noteLines(result)).toEqual([]);
+  const output = result.stdout;
+  expect(output.split(createLine(file)).length - 1).toBe(1);
+  expect(output).toContain(createLine(file));
+  expect(output).toContain(contactLine(file));
+  // The note never tells the reader to add properties to the key in use.
+  expect(output).not.toContain('If yours is paid');
 }, TIMEOUT_MS + JEST_MARGIN_MS);
 
-test.each(CONSOLE_EXAMPLES)('console: %s says nothing about paid properties when ' +
-  'the list is not known', async (file) => {
+test.each(CONSOLE_EXAMPLES)('console: %s says nothing about paid properties ' +
+  'for a key with them', async (file) => {
+  const result = await runAgainstStandIn(EXAMPLES, file, PAID_KEY);
+  expectEndedNormally(result);
+  expect(result.stdout).not.toContain(CREATE_NOTE);
+}, TIMEOUT_MS + JEST_MARGIN_MS);
+
+test.each(CONSOLE_EXAMPLES)('console: %s says nothing about paid properties ' +
+  'when the list is not known', async (file) => {
   const result = await runAgainstStandIn(EXAMPLES, file, UNKNOWN_LIST);
   expect(result.signal).toBeNull();
-  expect(printed(result)).not.toContain(NOTE_START);
+  expect(printed(result)).not.toContain(CREATE_NOTE);
   expect(printed(result)).not.toContain('utm_term=paid-properties');
 }, TIMEOUT_MS + JEST_MARGIN_MS);
 
@@ -269,23 +304,27 @@ const fetchPage = async (keyAnswers) => {
   }
 };
 
-const link = contactUs('webIntegration.js');
-
-test('web: names the paid properties for a key without them', async () => {
-  const page = await fetchPage(FREE_KEY);
-  expect(page.status).toBe(200);
-  expect(page.body).toContain(WEB_PAID_NOTE);
-  expect(page.body).toContain(`<a href="${link}">${link}</a>`);
-}, TIMEOUT_MS);
+test('web: prints the paid key note for a key without the paid properties',
+  async () => {
+    const page = await fetchPage(FREE_KEY);
+    expect(page.status).toBe(200);
+    const configure = configureUs('webIntegration.js');
+    const contact = contactUs('webIntegration.js');
+    expect(page.body).toContain(CREATE_NOTE);
+    expect(page.body).toContain(`<a href="${configure}">${configure}</a>`);
+    expect(page.body).toContain(CONTACT_NOTE);
+    expect(page.body).toContain(`<a href="${contact}">${contact}</a>`);
+    expect(page.body).not.toContain('If yours is paid');
+  }, TIMEOUT_MS);
 
 test('web: says nothing about paid properties for a key with them', async () => {
   const page = await fetchPage(PAID_KEY);
   expect(page.status).toBe(200);
-  expect(page.body).not.toContain(NOTE_START);
+  expect(page.body).not.toContain(CREATE_NOTE);
 }, TIMEOUT_MS);
 
 test('web: says nothing about paid properties when the list is not known',
   async () => {
     const page = await fetchPage(UNKNOWN_LIST);
-    expect(page.body).not.toContain(NOTE_START);
+    expect(page.body).not.toContain(CREATE_NOTE);
   }, TIMEOUT_MS);

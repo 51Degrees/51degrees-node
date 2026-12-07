@@ -60,6 +60,10 @@ const ExampleUtils = require(path.join(__dirname, 'exampleUtils'));
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection-examples-gettingstarted.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -174,7 +178,8 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
     const missing = ExampleUtils.getMissingPaidProperties(
       pipeline, 'device', ['HardwareVendor']);
     if (missing.length > 0) {
-      console.log(ExampleUtils.getPaidKeyNote(missing, CONTACT_US));
+      console.log(
+        ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US));
     }
     console.log(FIND_OUT_MORE);
   });

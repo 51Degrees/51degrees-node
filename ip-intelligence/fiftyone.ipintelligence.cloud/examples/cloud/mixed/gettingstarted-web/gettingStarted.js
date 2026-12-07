@@ -97,6 +97,10 @@ const PAID_IP_PROPERTIES = [
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-web-gettingstarted.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-mixed-gettingstarted-web-gettingstarted.js&utm_term=paid-resource-key';
+
 // Path the client-side script is served from. The web integrations of the
 // other Pipeline APIs serve it at the same path.
 const coreJsPath = '/51Degrees.core.js';
@@ -275,8 +279,9 @@ const server = http.createServer(async (req, res) => {
         allEvidence,
         inputIpAddress,
         paidKeyNote: missing.length > 0
-          ? ExampleUtils.getPaidKeyNoteText(missing)
-          : '',
+          ? ExampleUtils.getPaidKeyNoteText()
+          : null,
+        configureUs: CONFIGURE_US,
         contactUs: CONTACT_US,
         coreJsPath,
         areas: dataExtension.getValueHelper(flowData.ip, 'areas'),

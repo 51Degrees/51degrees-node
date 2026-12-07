@@ -112,6 +112,10 @@ const PAID_PROPERTIES = [
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-useragentclienthints-web-useragentclienthintsweb.js&utm_term=paid-resource-key';
+
 // Where to go next, printed when the example ends with no resource key. The
 // page holds the same section when the server runs.
 const FIND_OUT_MORE = [
@@ -255,8 +259,9 @@ if (myResourceKey === '!!YOUR_RESOURCE_KEY!!' &&
         {
           evidenceUsed,
           paidKeyNote: missing.length > 0
-            ? ExampleUtils.getPaidKeyNoteText(missing)
-            : '',
+            ? ExampleUtils.getPaidKeyNoteText()
+            : null,
+          configureUs: CONFIGURE_US,
           contactUs: CONTACT_US,
           hardwareVendor: getValueHelper(flowData, 'hardwarevendor'),
           hardwareName: getValueHelper(flowData, 'hardwarename'),

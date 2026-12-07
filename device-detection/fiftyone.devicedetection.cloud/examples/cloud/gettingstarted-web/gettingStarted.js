@@ -150,6 +150,10 @@ const PAID_PROPERTIES = [
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-resource-key';
+
 // Where to go next, printed when the example ends with no resource key. The
 // page holds the same section when the server runs.
 const FIND_OUT_MORE = [
@@ -310,8 +314,9 @@ const server = http.createServer(async (req, res) => {
           allEvidence,
           coreJsPath,
           paidKeyNote: missing.length > 0
-            ? ExampleUtils.getPaidKeyNoteText(missing)
-            : '',
+            ? ExampleUtils.getPaidKeyNoteText()
+            : null,
+          configureUs: CONFIGURE_US,
           contactUs: CONTACT_US,
           hardwareVendor: DataExtension.getValueHelper(device, 'hardwarevendor'),
           hardwareName: DataExtension.getValueHelper(device, 'hardwarename'),

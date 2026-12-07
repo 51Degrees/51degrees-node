@@ -23,10 +23,12 @@
 // Runs the cloud examples that show paid properties against a stand-in for
 // the cloud service on this machine. For a free key, whose list of
 // accessible properties has IsMobile alone, each example must end normally
-// and name the paid properties the key does not include, with a link to
-// contact us tagged with the example's own file. For a key with them, and
-// when the list could not be read, it must say nothing about paid
-// properties. No real key and no network are used.
+// and print the paid key note: that a Resource Key's properties cannot be
+// changed after it is created, so a new Resource Key must be created, with a
+// link to the configuration page and a link to contact us about a paid
+// Resource Key, both tagged with the example's own file. For a key with the
+// paid properties, and when the list could not be read, it must say nothing
+// about paid properties. No real key and no network are used.
 
 const path = require('path');
 const request = require('supertest');
@@ -79,12 +81,26 @@ const contactUs = (content) =>
   `&utm_campaign=51degrees-node&utm_content=${content}` +
   '&utm_term=paid-properties';
 
+// The link to the configuration page, where a new Resource Key is created,
+// tagged with the file given, as each example prints it.
+const configureUs = (content) =>
+  'https://51degrees.com/configure/?utm_source=code&utm_medium=example' +
+  `&utm_campaign=51degrees-node&utm_content=${content}` +
+  '&utm_term=paid-resource-key';
+
 // The content slug of a file in this package's cloud examples folder.
 const cloudContent = (file) =>
   `fiftyone.devicedetection.cloud-examples-cloud-${file}`.toLowerCase();
 
-// The text every note starts with.
-const NOTE_START = 'The Resource Key in use does not include ';
+// The two lines of the note. The create line says a Resource Key's
+// properties cannot be changed after it is created, so a new one must be
+// created; the contact line says a paid Resource Key needs a paid License
+// Key. Each line ends with the link that follows it.
+const CREATE_NOTE = 'Some of these properties need a paid Resource Key. A ' +
+  'Resource Key\'s properties are chosen when it is created and cannot be ' +
+  'changed, so create a new Resource Key that includes them at';
+const CONTACT_NOTE = 'A paid Resource Key needs a paid License Key. If you ' +
+  'do not have one, contact us at';
 
 // Checks the example ended normally and logged no error.
 const expectEndedNormally = (result) => {
@@ -99,30 +115,20 @@ const expectEndedNormally = (result) => {
   expect(result.stdout.split(/\r?\n/)).toContain('Find out more:');
 };
 
-// The lines of the note the example printed.
-const noteLines = (result) => result.stdout.split(/\r?\n/)
-  .filter((line) => line.startsWith(NOTE_START));
+// The create line the example printed, with its link.
+const createLine = (content) => `${CREATE_NOTE} ${configureUs(content)}`;
+// The contact line the example printed, with its link.
+const contactLine = (content) => `${CONTACT_NOTE} ${contactUs(content)}`;
 
-// Each console example, the folder relative to the cloud examples, and
-// the note it prints for a free key.
+// Each console example, the folder relative to the cloud examples, and the
+// content slug its links are tagged with.
 const CONSOLE_EXAMPLES = [
   ['gettingstarted-console', 'gettingStarted.js',
-    'The Resource Key in use does not include PlatformName, ' +
-    'PlatformVersion, BrowserName, and BrowserVersion, which need a paid ' +
-    'Resource Key. If yours is paid, add them on the configuration page. ' +
-    'If it is free, contact us about a paid one at ' +
-    contactUs(cloudContent('gettingstarted-console-gettingstarted.js'))],
+    cloudContent('gettingstarted-console-gettingstarted.js')],
   ['configurator-console', 'configurator.js',
-    'The Resource Key in use does not include HardwareVendor, which needs ' +
-    'a paid Resource Key. If yours is paid, add it on the configuration ' +
-    'page. If it is free, contact us about a paid one at ' +
-    contactUs(cloudContent('configurator-console-configurator.js'))],
+    cloudContent('configurator-console-configurator.js')],
   [path.join('..', '..', '..', 'fiftyone.devicedetection', 'examples'),
-    'gettingStarted.js',
-    'The Resource Key in use does not include HardwareVendor, which needs ' +
-    'a paid Resource Key. If yours is paid, add it on the configuration ' +
-    'page. If it is free, contact us about a paid one at ' +
-    contactUs('fiftyone.devicedetection-examples-gettingstarted.js')]
+    'gettingStarted.js', 'fiftyone.devicedetection-examples-gettingstarted.js']
 ];
 
 describe('the paid key note', () => {
@@ -130,26 +136,17 @@ describe('the paid key note', () => {
   const pipelineWith = (products) =>
     ({ flowElements: { cloud: { flowElementProperties: products } } });
 
-  test('names one property as it', () => {
-    expect(ExampleUtils.getPaidKeyNote(['HardwareVendor'], 'LINK')).toBe(
-      'The Resource Key in use does not include HardwareVendor, which ' +
-      'needs a paid Resource Key. If yours is paid, add it on the ' +
-      'configuration page. If it is free, contact us about a paid one at ' +
-      'LINK');
-  });
-
-  test('names two properties as them', () => {
-    expect(ExampleUtils.getPaidKeyNote(['A', 'B'], 'LINK')).toBe(
-      'The Resource Key in use does not include A and B, which need a paid ' +
-      'Resource Key. If yours is paid, add them on the configuration page. ' +
-      'If it is free, contact us about a paid one at LINK');
+  test('gives the create line with the configuration page and the contact ' +
+    'line with contact us', () => {
+    expect(ExampleUtils.getPaidKeyNote(['HardwareVendor'], 'CFG', 'LINK'))
+      .toBe(`${CREATE_NOTE} CFG\n${CONTACT_NOTE} LINK`);
   });
 
   test('is empty when nothing is missing', () => {
-    expect(ExampleUtils.getPaidKeyNote([], 'LINK')).toBe('');
+    expect(ExampleUtils.getPaidKeyNote([], 'CFG', 'LINK')).toBe('');
   });
 
-  test('finds the paid properties the list leaves out', () => {
+  test('finds the paid properties the key leaves out', () => {
     expect(ExampleUtils.getMissingPaidProperties(
       pipelineWith({ device: { ismobile: {}, hardwarename: {} } }),
       'device', ['HardwareVendor', 'HardwareName']))
@@ -163,6 +160,27 @@ describe('the paid key note', () => {
         .toEqual(['HardwareVendor']);
     });
 
+  test('notes a paid property a shorter fixed list would have left out, and ' +
+    'holds back the free DeviceType', () => {
+    // The key includes only IsMobile, so DeviceType (free) and HardwareVendor
+    // (paid) are both missing. Only the paid HardwareVendor is noted. A fixed
+    // list that counted DeviceType as paid would have noted it too, so this
+    // guards that mistake.
+    expect(ExampleUtils.getMissingPaidProperties(
+      pipelineWith({ device: { ismobile: {} } }), 'device',
+      ['IsMobile', 'DeviceType', 'HardwareVendor']))
+      .toEqual(['HardwareVendor']);
+  });
+
+  test('does not note a missing free property', () => {
+    // DeviceType is free, so a key that leaves it out needs no paid Resource
+    // Key and the note stays empty.
+    const missing = ExampleUtils.getMissingPaidProperties(
+      pipelineWith({ device: { ismobile: {} } }), 'device', ['DeviceType']);
+    expect(missing).toEqual([]);
+    expect(ExampleUtils.getPaidKeyNote(missing, 'CFG', 'LINK')).toBe('');
+  });
+
   test('finds nothing when the list could not be read', () => {
     expect(ExampleUtils.getMissingPaidProperties(
       pipelineWith({}), 'device', ['HardwareVendor'])).toEqual([]);
@@ -173,19 +191,24 @@ describe('the paid key note', () => {
 
 describe('cloud console examples', () => {
   test.each(CONSOLE_EXAMPLES)(
-    '%s %s names the paid properties a free key does not include',
-    async (folder, file, note) => {
+    '%s %s prints the paid key note for a free key',
+    async (folder, file, content) => {
       const result = await runAgainstStandIn(folder, file, FREE_KEY);
       expectEndedNormally(result);
-      expect(noteLines(result)).toEqual([note]);
+      const output = result.stdout;
+      expect(output.split(createLine(content)).length - 1).toBe(1);
+      expect(output).toContain(createLine(content));
+      expect(output).toContain(contactLine(content));
+      // The note never tells the reader to add properties to the key in use.
+      expect(output).not.toContain('If yours is paid');
     }, TIMEOUT_MS + JEST_MARGIN_MS);
 
   test.each(CONSOLE_EXAMPLES)(
     '%s %s says nothing about paid properties for a key with them',
-    async (folder, file) => {
+    async (folder, file, content) => {
       const result = await runAgainstStandIn(folder, file, PAID_KEY);
       expectEndedNormally(result);
-      expect(noteLines(result)).toEqual([]);
+      expect(result.stdout).not.toContain(CREATE_NOTE);
     }, TIMEOUT_MS + JEST_MARGIN_MS);
 
   test.each(CONSOLE_EXAMPLES)(
@@ -193,7 +216,7 @@ describe('cloud console examples', () => {
     async (folder, file) => {
       const result = await runAgainstStandIn(folder, file, UNKNOWN_LIST);
       expect(result.signal).toBeNull();
-      expect(printed(result)).not.toContain(NOTE_START);
+      expect(printed(result)).not.toContain(CREATE_NOTE);
       expect(printed(result)).not.toContain('utm_term=paid-properties');
     }, TIMEOUT_MS + JEST_MARGIN_MS);
 });
@@ -223,17 +246,19 @@ describe('cloud web examples', () => {
       (example) => example.setPipeline('stand-in-key')]
   ];
 
-  // The note as pug writes it, up to the link, then the link as a link.
+  // Pug escapes an ampersand to &amp;, and leaves an apostrophe as it is.
+  const escaped = (text) => text.replace(/&/g, '&amp;');
+
+  // The note as pug writes it: each line, then its link as a link.
   const pageNote = (folder, file) => {
-    const link = contactUs(cloudContent(`${folder}-${file}`))
-      .replace(/&/g, '&amp;');
+    const content = cloudContent(`${folder}-${file}`);
+    const configure = escaped(configureUs(content));
+    const contact = escaped(contactUs(content));
     return {
-      text: 'The Resource Key in use does not include HardwareVendor, ' +
-        'HardwareName, PlatformVendor, PlatformName, PlatformVersion, ' +
-        'BrowserVendor, BrowserName, and BrowserVersion, which need a paid ' +
-        'Resource Key. If yours is paid, add them on the configuration ' +
-        'page. If it is free, contact us about a paid one at',
-      link: `<a href="${link}">${link}</a>`
+      create: escaped(CREATE_NOTE),
+      createLink: `<a href="${configure}">${configure}</a>`,
+      contact: escaped(CONTACT_NOTE),
+      contactLink: `<a href="${contact}">${contact}</a>`
     };
   };
 
@@ -261,23 +286,26 @@ describe('cloud web examples', () => {
     }
   };
 
-  test.each(PAGES)('%s names the paid properties a free key does not ' +
-    'include', async (folder, file, setPipeline) => {
-    const page = await fetchPage(folder, file, setPipeline, FREE_KEY);
-    const note = pageNote(folder, file);
-    expect(page).toContain(note.text);
-    expect(page).toContain(note.link);
-  }, TIMEOUT_MS);
+  test.each(PAGES)('%s prints the paid key note for a free key',
+    async (folder, file, setPipeline) => {
+      const page = await fetchPage(folder, file, setPipeline, FREE_KEY);
+      const note = pageNote(folder, file);
+      expect(page).toContain(note.create);
+      expect(page).toContain(note.createLink);
+      expect(page).toContain(note.contact);
+      expect(page).toContain(note.contactLink);
+      expect(page).not.toContain('If yours is paid');
+    }, TIMEOUT_MS);
 
   test.each(PAGES)('%s says nothing about paid properties for a key with ' +
     'them', async (folder, file, setPipeline) => {
     const page = await fetchPage(folder, file, setPipeline, PAID_KEY);
-    expect(page).not.toContain(NOTE_START);
+    expect(page).not.toContain(escaped(CREATE_NOTE));
   }, TIMEOUT_MS);
 
   test.each(PAGES)('%s says nothing about paid properties when the list is ' +
     'not known', async (folder, file, setPipeline) => {
     const page = await fetchPage(folder, file, setPipeline, UNKNOWN_LIST);
-    expect(page).not.toContain(NOTE_START);
+    expect(page).not.toContain(escaped(CREATE_NOTE));
   }, TIMEOUT_MS);
 });

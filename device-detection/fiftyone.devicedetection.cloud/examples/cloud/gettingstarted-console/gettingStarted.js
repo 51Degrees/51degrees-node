@@ -57,6 +57,10 @@ const PAID_PROPERTIES = [
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.devicedetection.cloud-examples-cloud-gettingstarted-console-gettingstarted.js&utm_term=paid-resource-key';
+
 // Where to go next, printed at every end of the example.
 const FIND_OUT_MORE = [
   '',
@@ -168,7 +172,8 @@ const run = async function (options, output) {
   const missing = ExampleUtils.getMissingPaidProperties(
     pipeline, 'device', PAID_PROPERTIES);
   if (missing.length > 0) {
-    output.write(ExampleUtils.getPaidKeyNote(missing, CONTACT_US) + '\n');
+    output.write(
+      ExampleUtils.getPaidKeyNote(missing, CONFIGURE_US, CONTACT_US) + '\n');
   }
 };
 

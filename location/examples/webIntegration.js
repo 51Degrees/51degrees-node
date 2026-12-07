@@ -42,6 +42,10 @@ const PAID_PROPERTIES = ['State', 'County', 'Town', 'Road'];
 // Where to ask for a paid Resource Key, tagged with this example.
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-webintegration.js&utm_term=paid-properties';
 
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=examples-webintegration.js&utm_term=paid-resource-key';
+
 // Where to go next, shown at the end of the page.
 const FIND_OUT_MORE_HTML = `
 <h3>Find out more</h3>
@@ -149,9 +153,14 @@ if (myResourceKey.substring(0, 2) === '!!') {
         // include. The page says so, and how to get them.
         const missing = ExampleUtils.getMissingPaidProperties(
           pipeline, 'location', PAID_PROPERTIES);
+        const note = ExampleUtils.getPaidKeyNoteText();
         const paidNote = missing.length > 0
           ? `<p>
-        ${ExampleUtils.getPaidKeyNoteText(missing)}
+        ${note.create}
+        <a href="${CONFIGURE_US}">${CONFIGURE_US}</a>
+    </p>
+    <p>
+        ${note.contact}
         <a href="${CONTACT_US}">${CONTACT_US}</a>
     </p>
     `
