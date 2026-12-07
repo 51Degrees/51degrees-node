@@ -60,20 +60,52 @@ const PAID_KEY_NOTE = {
     'so contact us about one at'
 };
 
+// The two lines of the note when every Property missing is in every paid
+// Resource Key, so no Pro or Bespoke Resource Key is named.
+const PAID_KEY_NOTE_ANY = {
+  create: 'Some of these properties need a paid Resource Key. A Resource ' +
+    'Key\'s properties are chosen when it is created and cannot be changed, ' +
+    'so create a new Resource Key that includes them at',
+  contact: 'A paid Resource Key needs a paid License Key. If you do not ' +
+    'have one, contact us at'
+};
+
+// The location Properties that are only in the Pro and Bespoke Resource
+// Keys, in lower case. The Essentials Resource Key does not have them, so
+// the note names the Pro and Bespoke keys only when one of these is missing.
+// Any other paid Property, such as Town, is in every paid key.
+const PRO_ONLY_PROPERTIES = [
+  'accuracyradiusmax', 'address', 'areas', 'building', 'connectiontype',
+  'continentcode2', 'continentgeonameid', 'countrycode', 'countrygeonameid',
+  'county', 'countygeonameid', 'currencycode', 'dialcode', 'humanprobability',
+  'isbroadband', 'iscellular', 'ishosted', 'languagecode', 'region', 'road',
+  'state', 'stategeonameid', 'stategeonameidsgeographical', 'streetnumber',
+  'suburb', 'timezoneiana', 'towngeonameid'];
+
+// Whether the note should name the Pro and Bespoke Resource Keys, which is
+// when one of the missing Properties is only in those keys.
+const needsProKey = function (missing) {
+  return missing.some((property) =>
+    PRO_ONLY_PROPERTIES.includes(property.toLowerCase()));
+};
+
 // The two lines of the paid key note, which a web page shows with each
-// link after its line.
-const getPaidKeyNoteText = function () {
-  return PAID_KEY_NOTE;
+// link after its line. proOnly is as for getPaidKeyNote.
+const getPaidKeyNoteText = function (proOnly = true) {
+  return proOnly ? PAID_KEY_NOTE : PAID_KEY_NOTE_ANY;
 };
 
 // The whole note, the create line with the link to the configuration page
 // and the contact line with the link to contact us, or an empty string when
-// no paid Property is missing.
-const getPaidKeyNote = function (missing, configureUrl, contactUs) {
+// no paid Property is missing. proOnly is false when every Property missing
+// is in every paid Resource Key, so the note names no Pro or Bespoke one.
+const getPaidKeyNote = function (missing, configureUrl, contactUs,
+  proOnly = true) {
+  const note = getPaidKeyNoteText(proOnly);
   return missing.length === 0
     ? ''
-    : `${PAID_KEY_NOTE.create} ${configureUrl}\n` +
-      `${PAID_KEY_NOTE.contact} ${contactUs}`;
+    : `${note.create} ${configureUrl}\n` +
+      `${note.contact} ${contactUs}`;
 };
 
 // The property's value, or why there is none. A Resource Key without the
@@ -95,5 +127,6 @@ module.exports = {
   describeValue,
   getMissingPaidProperties,
   getPaidKeyNote,
-  getPaidKeyNoteText
+  getPaidKeyNoteText,
+  needsProKey
 };
