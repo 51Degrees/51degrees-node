@@ -23,11 +23,10 @@
 // Runs the examples as a fresh clone runs them, with no data file or
 // licence key settings, on the free data files. Each example must finish,
 // show what needs the Enterprise data file, and give the link to ask for a
-// copy. The examples default to the Lite data file, and CI puts the
-// Enterprise data file under that name, so CI also links the free Lite
-// data file under its asset name, which these tests use first and name to
-// the examples. The performance and update examples default to the ASN data
-// file, which they find themselves.
+// copy. The examples default to the Lite data file, which CI links in
+// under that name and under its asset name. These tests use the asset name
+// first and name it to the examples. The performance and update examples
+// default to the ASN data file, which they find themselves.
 
 const childProcess = require('child_process');
 const fs = require('fs');

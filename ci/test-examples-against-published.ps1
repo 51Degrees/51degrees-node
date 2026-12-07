@@ -180,9 +180,18 @@ $files = [ordered]@{
     '51Degrees-IPIV4AsnIpiV41.ipi' = @(
         'ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi')
     'TAC-HashV41.hash' = @(
-        'device-detection/Enterprise-HashV41.hash')
+        'device-detection/TAC-HashV41.hash')
     '51Degrees-EnterpriseIpiV41.ipi' = @(
         'ip-intelligence/51Degrees-EnterpriseIpiV41.ipi')
+}
+# A released example test that reads the TAC file as Enterprise-HashV41.hash
+# gets that name too, so the examples of that release still run. It is never
+# a Lite name.
+$readsOldTacName = Get-ChildItem -Recurse -File -Filter *.test.js `
+        "$Destination/device-detection" -ErrorAction SilentlyContinue |
+    Select-String -SimpleMatch "'Enterprise-HashV41.hash'" -Quiet
+if ($readsOldTacName) {
+    $files['TAC-HashV41.hash'] += 'device-detection/Enterprise-HashV41.hash'
 }
 $missing = @($files.Keys | Where-Object { -not (Test-Path -PathType Leaf (Join-Path $Assets $_)) })
 if ($missing) {

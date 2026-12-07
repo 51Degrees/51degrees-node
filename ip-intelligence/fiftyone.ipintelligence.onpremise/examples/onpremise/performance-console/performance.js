@@ -35,6 +35,7 @@
  * Expected output:
  *
  * ```
+ * Using a [...] data file created [...] from location [...]
  * Processing [...] evidence records from [...]/evidence.yml
  * Processing
  * Average [...] lookups per second.
@@ -195,6 +196,12 @@ const pipeline = new IpIntelligenceOnPremisePipelineBuilder({
 // To monitor the pipeline we can put in listeners for various log events.
 // Valid types are info, debug, warn, error
 pipeline.on('error', console.error);
+
+// Say which data file is measured, with its tier and full path, read from
+// the engine that loaded it, so the results show the file they came from. A
+// link is followed, so the path is that of the file itself.
+ExampleUtils.checkDataFile(pipeline,
+  fs.realpathSync(pipeline.getElement('ip').engine.getDataFilePath()));
 
 // The Lite and Enterprise data files have RegisteredName, and the ASN data
 // file has AsnName in its place.
