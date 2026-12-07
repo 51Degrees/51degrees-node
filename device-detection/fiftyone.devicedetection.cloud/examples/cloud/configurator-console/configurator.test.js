@@ -29,6 +29,18 @@ const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
+// The create line of the note the example prints when the Resource Key in
+// use does not include HardwareVendor. A Resource Key's properties cannot be
+// changed after it is created, so the note says to create a new Resource
+// Key, not to change the one in use, and ends with the configuration page.
+const CREATE_LINE = 'Some of these properties need a paid Resource Key. A ' +
+  'Resource Key\'s properties are chosen when it is created and cannot be ' +
+  'changed, so create a new Resource Key that includes them at ' +
+  'https://51degrees.com/configure/' +
+  '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+  '&utm_content=fiftyone.devicedetection.cloud-examples-cloud-' +
+  'configurator-console-configurator.js&utm_term=paid-resource-key';
+
 describe('Examples', () => {
   test('cloud configurator', async () => {
     const resourceKey = keyUtils.getResourceKey(
@@ -50,5 +62,16 @@ describe('Examples', () => {
     expect(output.text()).toContain('device.ismobile: ');
     expect(output.faults()).toEqual([]);
     expect(output.text().trim()).not.toBe('device.ismobile:');
+
+    // HardwareVendor needs a paid Resource Key. A bespoke key includes it,
+    // so there is no paid key note; a key without it prints the note once,
+    // which says to create a new Resource Key, never to change the one in
+    // use.
+    expect(output.lines()
+      .find((line) => line.startsWith('device.hardwarevendor: ')))
+      .toBeDefined();
+    expect(output.text().split(CREATE_LINE).length - 1)
+      .toBeLessThanOrEqual(1);
+    expect(output.text()).not.toContain('If yours is paid');
   });
 });

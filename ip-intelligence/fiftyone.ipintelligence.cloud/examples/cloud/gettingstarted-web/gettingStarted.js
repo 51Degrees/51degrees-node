@@ -66,6 +66,18 @@ const dataExtension =
 
 const ExampleUtils = require(path.join(__dirname, '/../exampleUtils'));
 
+// The properties shown that only a paid Resource Key returns.
+const PAID_IP_PROPERTIES = [
+  'RegisteredName', 'RegisteredOwner', 'RegisteredCountry', 'IpRangeStart',
+  'IpRangeEnd', 'CountryCode', 'Town', 'Latitude', 'Longitude'];
+
+// Where to ask for a paid Resource Key, tagged with this example.
+const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-properties';
+
+// Where to create a new Resource Key that includes the paid properties,
+// because a Resource Key's properties cannot be changed after it is created.
+const CONFIGURE_US = 'https://51degrees.com/configure/?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-resource-key';
+
 // Where to go next, printed when the example ends with no resource key. The
 // page holds the same section when the server runs.
 const FIND_OUT_MORE = [
@@ -96,9 +108,10 @@ const NO_RESOURCE_KEY_MESSAGE =
   'created at https://51degrees.com/configure/hYzn3TV3?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required with a paid ' +
   'subscription. A free key created at ' +
   'https://51degrees.com/configure/Wkqxf3Bs?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required populates only the ' +
-  'Country, LocationConfidence, Ip and IpV6 properties. See ' +
-  'https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=resource-key-required to get a paid subscription with ' +
-  'more properties. Once complete, populate the config file or ' +
+  'Country, LocationConfidence, Ip, and IpV6 properties. Contact us for a paid ' +
+  'Resource Key at ' +
+  'https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-gettingstarted-web-gettingstarted.js&utm_term=paid-resource-key. ' +
+  'Once complete, populate the config file or ' +
   'environment variable mentioned at the start of this message ' +
   'with the key.';
 
@@ -171,12 +184,22 @@ const server = http.createServer((req, res) => {
       (allEvidence['query.client-ip'] ||
         allEvidence['header.x-forwarded-for'] || '');
 
+    // The paid properties shown that the Resource Key in use does not
+    // include. The page says so, and how to get them.
+    const missing = ExampleUtils.getMissingPaidProperties(
+      pipeline, 'ip', PAID_IP_PROPERTIES);
+
     // Compile a response
     res.end(compiledFunction(
       {
         evidenceUsed: evidences,
         allEvidence,
         inputIpAddress,
+        paidKeyNote: missing.length > 0
+          ? ExampleUtils.getPaidKeyNoteText()
+          : null,
+        configureUs: CONFIGURE_US,
+        contactUs: CONTACT_US,
         areas: dataExtension.getValueHelper(flowData.ip, 'areas'),
         registeredName: dataExtension.getValueHelper(flowData.ip, 'registeredname'),
         registeredOwner: dataExtension.getValueHelper(flowData.ip, 'registeredowner'),

@@ -33,11 +33,59 @@ const getResourceKeyFromEnv = function () {
   return process.env[RESOURCE_KEY_VARIABLE] || undefined;
 };
 
-// The common message shown when a resource key leaves one or more of
-// the properties used by an example without values.
-const PRICING_MESSAGE = 'Some properties used by this example are not ' +
-  'available with a free resource key. See https://51degrees.com/pricing?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.ipintelligence.cloud-examples-cloud-exampleutils.js&utm_term=pricing ' +
-  'to get a paid subscription with more properties.';
+// The Properties a free Resource Key includes. A missing one of these does
+// not mean a paid Resource Key is needed, so the note never counts it.
+const FREE_PROPERTIES = ['Country'];
+
+// The Properties, of those the example shows, that the Resource Key in use
+// leaves out and that need a paid Resource Key. The free Properties are
+// never counted, because a free Resource Key includes them. The product's
+// property list comes from the cloud service when the pipeline starts. When
+// it could not be read, nothing is known about the key, so none is given.
+const getMissingPaidProperties = function (pipeline, product, shown) {
+  const cloud = pipeline.flowElements.cloud;
+  const products = cloud ? cloud.flowElementProperties : undefined;
+  if (!products || Object.keys(products).length === 0) {
+    return [];
+  }
+  const name = Object.keys(products)
+    .find((key) => key.toLowerCase() === product.toLowerCase());
+  const properties = name === undefined ? {} : products[name];
+  const free = FREE_PROPERTIES.map((property) => property.toLowerCase());
+  return shown.filter((property) =>
+    !free.includes(property.toLowerCase()) &&
+    !(property.toLowerCase() in properties));
+};
+
+// The two lines of the note the examples show when the Resource Key in use
+// leaves out a Property that needs a paid Resource Key. A Resource Key's
+// Properties cannot be changed after it is created, so the note says to
+// create a new Resource Key, not to change the one in use. The create line
+// ends with the link to the configuration page and the contact line with
+// the link to contact us, each of which a web page shows as a link.
+const PAID_KEY_NOTE = {
+  create: 'Some of these properties are not in your Resource Key, and a ' +
+    'Resource Key\'s properties cannot be changed after it is created. ' +
+    'Create a new Resource Key that includes the ones you need at',
+  contact: 'Several of them are only in the Pro and Bespoke Resource Keys, ' +
+    'so contact us about one at'
+};
+
+// The two lines of the paid key note, which a web page shows with each
+// link after its line.
+const getPaidKeyNoteText = function () {
+  return PAID_KEY_NOTE;
+};
+
+// The whole note, the create line with the link to the configuration page
+// and the contact line with the link to contact us, or an empty string when
+// no paid Property is missing.
+const getPaidKeyNote = function (missing, configureUrl, contactUs) {
+  return missing.length === 0
+    ? ''
+    : `${PAID_KEY_NOTE.create} ${configureUrl}\n` +
+      `${PAID_KEY_NOTE.contact} ${contactUs}`;
+};
 
 // Content types for the small set of static assets served by the web
 // examples. The shared pattern-library CSS and JS live under each
@@ -91,7 +139,9 @@ const serveStaticAsset = (req, res, publicDir) => {
 
 module.exports = {
   RESOURCE_KEY_VARIABLE,
-  PRICING_MESSAGE,
+  getMissingPaidProperties,
+  getPaidKeyNote,
+  getPaidKeyNoteText,
   getResourceKeyFromEnv,
   serveStaticAsset
 };
