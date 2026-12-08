@@ -137,6 +137,36 @@ const jsonValue = function (value) {
 // the JavaScript does not call back to the server without end.
 const MaxJavaScriptSequence = 10;
 
+// The HumanConfidence levels, in lower case.
+const humanConfidenceLevels = ['high', 'medium', 'low'];
+
+/**
+ * Whether a Property is left out of the JSON the page receives. The page
+ * only ever holds a sealed Human Confidence result, which its server
+ * redeems, so derived.humanconfidence is written only where it is a sealed
+ * result, being text that is not blank and not a level once trimmed. A
+ * level, or a HumanConfidenceSource with a value, comes from the server
+ * route, and the visitor could read or change it in the page.
+ * HumanConfidenceSource with no value keeps its reason.
+ *
+ * @param {string} flowElement the element's data key
+ * @param {string} property the Property's name
+ * @param {*} value the value
+ * @returns {boolean} true where the Property is left out
+ */
+const leftOutOfPage = function (flowElement, property, value) {
+  if (flowElement.toLowerCase() !== 'derived') {
+    return false;
+  }
+  const name = property.toLowerCase();
+  if (name === 'humanconfidence') {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text === '' || humanConfidenceLevels.includes(text.toLowerCase());
+  }
+  return name === 'humanconfidencesource' &&
+    value !== null && value !== undefined;
+};
+
 const elementBlacklist = [
   'jsonbundler', 'javascriptbuilder', 'set-headers', 'cloud', 'shareUsage'
 ];
@@ -332,7 +362,7 @@ class JSONBundlerElement extends FlowElement {
           output[flowElement.toLowerCase()][property.toLowerCase() + 'evidenceproperties'] = propertyCache.evidenceProperties[property];
         }
 
-        if (!found) {
+        if (!found || leftOutOfPage(flowElement, property, value)) {
           continue;
         }
 
