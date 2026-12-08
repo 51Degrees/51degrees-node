@@ -209,10 +209,15 @@ test('a read that finds its key as given never looks at letter case', () => {
   expect(caseLookups).toBe(1);
 });
 
-// Finds nothing for a key not found as given, as the dictionary did before
-// letter case was ignored, so the read before and after can be timed in the
-// same job.
+// Reads a key only as given, as the dictionary did before letter case was
+// ignored, so the read before and after can be timed in the same job. It
+// keeps its own copy of that read rather than inheriting getInternal, so a
+// read made slower in AspectDataDictionary slows only the side it is on.
 class ReadByKeyOnly extends AspectDataDictionary {
+  getInternal (key) {
+    return this._contents[key];
+  }
+
   getInternalIgnoringCase (key) {
     return undefined;
   }
@@ -232,10 +237,12 @@ test('a dictionary read is no slower than it was', () => {
   const roundsPerPair = 20;
   // The most the read may cost over the read it replaced, as a ratio.
   // Folding case on every read, which is what this catches, measures about
-  // twice a plain read, so the bound has room either side. The read of One
-  // in the log below is a different path, being a miss and then the second
+  // 1.5 to 2.0 on Linux and Windows. An unchanged read measures up to about
+  // 1.1, in part because coverage counts lines in the package's read and not
+  // in the copy above. The bound sits between the two. The read of One in
+  // the log below is a different path, being a miss and then the second
   // look, so it is dearer again and is not what this bound is set from.
-  const allowedRatio = 1.05;
+  const allowedRatio = 1.25;
   const timeOf = (data, key) => {
     for (let i = 0; i < timedReads; i++) {
       data.get(key);
