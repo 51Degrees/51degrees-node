@@ -2,7 +2,8 @@
 # Tests that ci/test-examples-against-published.ps1 stops when the run would
 # not prove the published packages work. That is a package that is not from
 # the npm registry or not the latest, a data file or release tag that is
-# missing, and a run where no test passed.
+# missing, and a run where no test passed. Also that the TAC file gets the
+# name Enterprise-HashV41.hash only when a test reads that name.
 #
 # The script runs from a copy in a temporary folder, with npm and node
 # replaced by functions that give what each test needs.
@@ -101,6 +102,7 @@ Describe 'ci/test-examples-against-published.ps1' {
         Remove-Item -Recurse -Force $script:Work
         Remove-Item Function:\npm, Function:\node
         Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem
+        Remove-Variable -Scope Global -Name TacLinks -ErrorAction SilentlyContinue
     }
 
     It 'passes when the latest package from npm passes the tests' {
@@ -130,6 +132,68 @@ Describe 'ci/test-examples-against-published.ps1' {
         Add-Assets $script:Work
         $global:Passed = 0
         { Invoke-Script $script:Work } | Should -Throw '*No test passed*'
+    }
+
+    BeforeAll {
+        # Puts device detection example tests in the checkout, in a folder the
+        # script copies whole, each holding the text given.
+        function Add-DeviceDetectionTests ([string[]]$Contents) {
+            $repo = "$script:Work/repo"
+            $shared = 'device-detection/fiftyone.devicedetection.shared'
+            New-Item -ItemType Directory -Path "$repo/$shared/examples" | Out-Null
+            for ($i = 0; $i -lt $Contents.Count; $i++) {
+                Set-Content "$repo/$shared/examples/example$i.test.js" $Contents[$i]
+            }
+            ConvertTo-Json -Depth 5 @(
+                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+                @{ Name = 'fiftyone.devicedetection.shared'; Path = $shared; Publish = $false }
+            ) | Set-Content "$repo/ci/packages.json"
+        }
+
+        # How many times the TAC file was linked under the name given.
+        function Get-TacLinks ([string]$Name) {
+            $count = 0
+            foreach ($call in @($global:TacLinks)) {
+                if ($call.Path -like "*/cxx/data/device-detection/$Name") { $count++ }
+            }
+            return $count
+        }
+    }
+
+    It 'links the TAC file as Enterprise-HashV41.hash too when a test reads that name' {
+        Add-Assets $script:Work
+        Add-DeviceDetectionTests "const a = 'TAC-HashV41.hash';",
+            "const b = path.join(DATA, 'Enterprise-HashV41.hash');", "const c = 1;"
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 1
+    }
+
+    It 'links the TAC file under its own name only when no test reads Enterprise-HashV41.hash' {
+        Add-Assets $script:Work
+        Add-DeviceDetectionTests "const a = 'TAC-HashV41.hash';", "const b = 2;", "const c = 1;"
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 0
+    }
+
+    It 'links the TAC file under its own name only when there are no device detection tests' {
+        Add-Assets $script:Work
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 0
     }
 
     It 'copies the examples'' shared helpers from the release tag beside them' {

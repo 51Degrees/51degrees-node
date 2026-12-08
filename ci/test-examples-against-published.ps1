@@ -171,6 +171,8 @@ Remove-Item -Force "$Destination/$data/get-data-files.*", "$Destination/$data/.g
 $files = [ordered]@{
     '51Degrees-LiteV4.1.hash' = @(
         'device-detection/51Degrees-LiteV4.1.hash'
+        # The 4.6.2 tests' helper reads this name. Remove it with the next
+        # release.
         'device-detection/51Degrees.hash')
     '20000 Evidence Records.yml' = @(
         'device-detection/20000 Evidence Records.yml')
@@ -184,12 +186,12 @@ $files = [ordered]@{
     '51Degrees-EnterpriseIpiV41.ipi' = @(
         'ip-intelligence/51Degrees-EnterpriseIpiV41.ipi')
 }
-# A released example test that reads the TAC file as Enterprise-HashV41.hash
-# gets that name too, so the examples of that release still run. It is never
-# a Lite name.
-$readsOldTacName = Get-ChildItem -Recurse -File -Filter *.test.js `
+# The example tests of release 4.6.2 read the TAC file as
+# Enterprise-HashV41.hash, so a release whose tests read that name gets it
+# too. Remove this with the next release.
+$readsOldTacName = @(Get-ChildItem -Recurse -File -Filter *.test.js `
         "$Destination/device-detection" -ErrorAction SilentlyContinue |
-    Select-String -SimpleMatch "'Enterprise-HashV41.hash'" -Quiet
+    Select-String -SimpleMatch "'Enterprise-HashV41.hash'" -List).Count -gt 0
 if ($readsOldTacName) {
     $files['TAC-HashV41.hash'] += 'device-detection/Enterprise-HashV41.hash'
 }
