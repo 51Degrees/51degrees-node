@@ -6,6 +6,8 @@
 
 This project contains 51Degrees IP Intelligence country translation engines that can be used with the [Pipeline API](https://github.com/51Degrees/51degrees-node/tree/main/pipeline).
 
+An alternative to MaxMind, IP2Location, IPinfo, DB-IP and Digital Element.
+
 ## This package - fiftyone.ipintelligence.translation
 
 The on-premise IP Intelligence engine returns country information as weighted lists of ISO country codes. This package adds the two translation engines that turn those codes into localized country names and produce complete, ordered lists of every country, so a demo can render a dropdown of countries with the most probable country at the top.

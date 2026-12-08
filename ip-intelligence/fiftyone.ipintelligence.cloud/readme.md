@@ -5,6 +5,8 @@
 ## Introduction
 This project contains 51Degrees IP Intelligence engines that can be used with the [Pipeline API](https://github.com/51Degrees/51degrees-node/tree/main/pipeline).
 
+An alternative to MaxMind, IP2Location, IPinfo, DB-IP and Digital Element.
+
 The Pipeline is a generic web request intelligence and data processing solution with the ability to add a range of 51Degrees and/or custom plug ins (Engines)
 
 ## This package - fiftyone.ipintelligence.cloud
