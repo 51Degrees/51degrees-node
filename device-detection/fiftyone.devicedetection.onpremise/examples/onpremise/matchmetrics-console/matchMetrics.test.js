@@ -57,7 +57,7 @@ describe('Examples', () => {
   test('onpremise match metrics Enterprise data file', async () => {
     const filePath = getDataFilePath(enterpriseDataFileName);
     if (filePath === undefined) {
-      throw new Error(`No Lite data file '${enterpriseDataFileName}' found at 
+      throw new Error(`No TAC data file '${enterpriseDataFileName}' found at 
         '${dataFileDirectories}'!`);
     }
     await example.run(filePath, process.stdout, exampleConstants.defaultEvidenceValues.slice(2, 3));

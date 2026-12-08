@@ -16,13 +16,15 @@ $data = "$PSScriptRoot/../cxx/data"
 $deviceDetectionData = "$data/device-detection"
 $ipIntelligenceData = "$data/ip-intelligence"
 
-# Earlier versions of this script linked the TAC file under these names. A
-# developer's machine may still have the links, so they are removed, and no
-# test reads the TAC file under a name that is not its own.
+# Removes symbolic links that put a data file under a name that is not its
+# own, which a developer's machine may still have, so that no test reads one
+# data file under another file's name. Only symbolic links are removed, never
+# a file.
 foreach ($oldLink in "$deviceDetectionData/Enterprise-HashV41.hash",
+    "$deviceDetectionData/51Degrees.hash",
     "$PSScriptRoot/../device-detection/fiftyone.devicedetection.onpremise/tests/51Degrees-LiteV4.1.hash") {
     $item = Get-Item -LiteralPath $oldLink -Force -ErrorAction SilentlyContinue
-    if ($item -and $item.LinkType) {
+    if ($item -and $item.LinkType -eq 'SymbolicLink') {
         # Deletes the link itself. Remove-Item can try to change a read-only
         # file the link points at.
         [System.IO.File]::Delete($oldLink)
@@ -39,7 +41,6 @@ $assets = '51Degrees-LiteV4.1.hash', '20000 Evidence Records.yml',
 foreach ($asset in $assets) {
     switch -Exact -CaseSensitive ($asset) {
         '51Degrees.csv' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$PSScriptRoot/../device-detection/fiftyone.devicedetection.cloud/tests/$_"}
-        '51Degrees-LiteV4.1.hash' {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/$_", "$deviceDetectionData/51Degrees.hash"}
         default {New-Item -ItemType SymbolicLink -Force -Target "$PWD/assets/$_" -Path "$deviceDetectionData/$_"}
     }
 }
