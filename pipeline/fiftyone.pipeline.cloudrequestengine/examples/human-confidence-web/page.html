@@ -4,7 +4,8 @@
      Resource Key and the cloud address. The Cloud Request Engine in the
      server's Pipeline holds the License Key and redeems the sealed
      result, and the server only reads
-     two Properties. Styling is the 51Degrees example design system, vendored beside
+     two Properties and writes them to its log. The page never gets the
+     level. Styling is the 51Degrees example design system, vendored beside
      this page as the 51Did demo vendors it. -->
 <html lang="en">
 <head>
@@ -20,7 +21,8 @@
   person is looking at it. The server reads a passive level through its
   Pipeline first. Then your browser runs the 51Degrees browser tests and
   always sends the sealed result to the server, whose Cloud Request Engine
-  redeems it.
+  redeems it. The server writes what it read to its log. This page never
+  gets the level, so any decision is the server's.
   The License Key stays on the server.</p>
 
   <div id="unavailable" class="c-eg-alert" style="display: none">
@@ -89,7 +91,6 @@
 
   var PASS = "c-eg-status c-eg-status--pass";
   var FAIL = "c-eg-status c-eg-status--fail";
-  var PART = "c-eg-status c-eg-status--part";
   var NONE = "c-eg-status c-eg-status--none";
 
   function show(id, text, cls) {
@@ -98,61 +99,52 @@
     element.className = cls;
   }
 
-  function levelClass(level) {
-    return level === "High" ? PASS : level === "Low" ? FAIL
-      : level === "Medium" ? PART : NONE;
-  }
-
   var started = Date.now();
   function seconds() {
     return ((Date.now() - started) / 1000).toFixed(1) + " s";
   }
 
-  // Shows the two Properties a route read, each value or, where it has
-  // none, the reason, as for any other Property with no value.
-  function showRead(sourceId, levelId, answer) {
-    if (answer.error) {
+  // The server answers with no body. What it read is in its log, as the
+  // page never holds the level.
+  function showRead(sourceId, levelId, response) {
+    if (!response.ok) {
       show(sourceId, "failed", FAIL);
-      show(levelId, answer.error, NONE);
+      show(levelId, "HTTP " + response.status, NONE);
       return;
     }
-    show(sourceId, answer.source
-      || answer.humanConfidenceSourceNullReason || "not returned", NONE);
-    show(levelId, answer.humanConfidence
-      || answer.humanConfidenceNullReason || "not returned",
-      levelClass(answer.humanConfidence));
+    show(sourceId, "read on the server", PASS);
+    show(levelId, "in the server log", NONE);
   }
 
   // Step 1. The server reads the passive level through its Pipeline.
   function passive() {
-    fetch("passive").then(function (r) { return r.json(); })
-      .then(function (answer) {
-        showRead("passive-source", "passive-level", answer);
+    fetch("passive")
+      .then(function (response) {
+        showRead("passive-source", "passive-level", response);
       })
       .catch(function (error) { show("passive-level", String(error), FAIL); });
   }
 
   // Step 3. The page always sends the sealed result and its page id to the
   // server, whose Cloud Request Engine redeems it, and the server reads the two
-  // Properties. These are the lines of page code a consumer writes.
+  // Properties and acts on them. These are the lines of page code a
+  // consumer writes.
   function send(value) {
     var body = new URLSearchParams();
     body.set("humanconfidence", value || "");
     body.set("humanconfidencepage", PAGE);
-    return fetch("humanconfidence", { method: "POST", body: body })
-      .then(function (r) { return r.json(); });
+    return fetch("humanconfidence", { method: "POST", body: body });
   }
 
   // A sealed result redeems once, so sending it again gives Medium and no
-  // source, with the reason.
+  // source, with the reason, which the server log shows.
   function offerAgain(value) {
     var again = document.getElementById("again");
     again.style.display = "";
     again.onclick = function () {
       send(value).then(function (second) {
         document.getElementById("again-result").textContent = " Sent again: "
-          + (second.humanConfidence || second.error) + ", "
-          + (second.source || second.humanConfidenceSourceNullReason);
+          + (second.ok ? "in the server log" : "HTTP " + second.status);
       });
     };
   }
@@ -167,8 +159,8 @@
       + " after " + seconds(), NONE);
     show("active-value", "sealed result, " + String(value || "").length
       + " characters, unreadable here", NONE);
-    send(value).then(function (answer) {
-      showRead("server-source", "server-level", answer);
+    send(value).then(function (response) {
+      showRead("server-source", "server-level", response);
       offerAgain(value);
     }).catch(function (error) {
       show("server-source", String(error), FAIL);

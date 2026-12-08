@@ -49,6 +49,11 @@
  *    reads the two Properties. A sealed result redeems once, within ten
  *    seconds, so sending it again gives Medium and no source, with the
  *    reason. The License Key stays on this server.
+ * 4. Act on the server. This server writes what it read to its log, and
+ *    answers the page with no body. The page never holds High, Medium, or
+ *    Low, so no level in the browser can be changed for the server to act
+ *    on. Make any decision, and send any value to analytics, from the
+ *    server.
  *
  * The page code a consumer writes, once the client script completes:
  *   var body = new URLSearchParams();
@@ -104,10 +109,17 @@ const FIND_OUT_MORE = [
   '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-web-server.js&utm_term=find-out-more-contact'
 ].join('\n');
 
-// What the page is told when the Properties can't be read. The details go
+// What is read when the Properties can't be read. The details go
 // to this server's log instead, because an error's text can name a
 // credential, and no page may receive any part of the License Key.
 const READ_FAILED = 'The Properties could not be read. See the log on the server.';
+
+// The values this server supplies for its visitor, never taken from the
+// visitor's own request headers.
+const SERVER_SUPPLIED = ['ja4', 'h2', 'client-ip'];
+
+// Starts the line this server writes to its log with what it read.
+const LOG_PREFIX = 'Read on the server: ';
 
 // The HumanConfidence levels. Any other text is a sealed result, which only
 // a redemption can read, so it is never shown as a level.
@@ -144,7 +156,7 @@ function messageOf (error) {
 
 /**
  * Logs an error on this server, with the License Key left out, and gives
- * what the page is told in its place.
+ * what is read in its place.
  *
  * @param {any} error whatever was thrown
  * @param {string} license the License Key, or an empty string
@@ -167,6 +179,22 @@ function failed (error, license) {
 function sendJson (response, status, body) {
   response.writeHead(status, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify(body));
+}
+
+/**
+ * Writes what a route read to this server's log, and answers the page
+ * with no body. What is read stays on the server, where a deployment acts
+ * on it, as a page that held the level could be made to act on any level.
+ *
+ * @param {import('http').ServerResponse} response the response to write
+ * @param {function(string): void} log writes a line to the log
+ * @param {string} step the route
+ * @param {object} read what the route read
+ */
+function readOnServer (response, log, step, read) {
+  log(LOG_PREFIX + JSON.stringify(Object.assign({ step }, read)));
+  response.writeHead(204);
+  response.end();
 }
 
 /**
@@ -198,7 +226,7 @@ function propertyOf (derived, name, license) {
 }
 
 /**
- * What the page is told for the two Properties.
+ * What is read for the two Properties.
  *
  * @param {{value: (string|null), reason: (string|null)}} source
  * HumanConfidenceSource
@@ -226,10 +254,14 @@ function answerOf (source, level) {
  * @param {string} settings.api the API base, ending in one slash
  * @param {object} [settings.requestClient] the Cloud Request Engine's HTTP
  * client. Tests give one.
+ * @param {function(string): void} [settings.log] writes a line to the
+ * server's log, console.log unless given. Tests give one.
  * @returns {{page: Function, check: Function, passive: Function,
  * humanConfidence: Function}} the routes
  */
-function demoRoutes ({ resource, license, api, requestClient }) {
+function demoRoutes ({
+  resource, license, api, requestClient, log = (line) => console.log(line)
+}) {
   const engine = new CloudRequestEngine({
     resourceKey: resource,
     licenseKey: license,
@@ -255,10 +287,16 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     await engine.ready();
     const flowData = pipeline.createFlowData();
     // Only the headers the cloud reads are passed on, so headers such as
-    // Authorization stay here.
+    // Authorization stay here. The visitor's JA4, HTTP/2 settings, and
+    // address are values only this server can supply, so headers of those
+    // names, which the visitor's browser can set to anything, are never
+    // passed on. A server that measures the JA4 and HTTP/2 settings adds
+    // them itself as server.ja4 and server.h2, as it adds server.client-ip
+    // below.
     for (const [name, value] of Object.entries(request.headers)) {
       const key = 'header.' + name.toLowerCase();
-      if (engine.evidenceKeyFilter.filterEvidenceKey(key)) {
+      if (!SERVER_SUPPLIED.includes(name.toLowerCase()) &&
+        engine.evidenceKeyFilter.filterEvidenceKey(key)) {
         flowData.evidence.add(key, String(value));
       }
     }
@@ -332,13 +370,13 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     async passive (request, response) {
       if (!license) {
         const none = { value: null, reason: PASSIVE_NEEDS_LICENSE };
-        sendJson(response, 200, answerOf(none, none));
+        readOnServer(response, log, 'passive', answerOf(none, none));
         return;
       }
       try {
-        sendJson(response, 200, await read(request, {}));
+        readOnServer(response, log, 'passive', await read(request, {}));
       } catch (error) {
-        sendJson(response, 200, failed(error, license));
+        readOnServer(response, log, 'passive', failed(error, license));
       }
     },
 
@@ -357,12 +395,13 @@ function demoRoutes ({ resource, license, api, requestClient }) {
      */
     async humanConfidence (request, sealed, page, response) {
       try {
-        sendJson(response, 200, await read(request, {
+        readOnServer(response, log, 'humanconfidence', await read(request, {
           'query.humanconfidence': sealed,
           'query.humanconfidencepage': page
         }));
       } catch (error) {
-        sendJson(response, 200, failed(error, license));
+        readOnServer(response, log, 'humanconfidence',
+          failed(error, license));
       }
     }
   };
@@ -471,7 +510,9 @@ function main () {
       `Human Confidence demo on http://localhost:${port}/, using ${api}`));
 }
 
-module.exports = { demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE };
+module.exports = {
+  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, LOG_PREFIX
+};
 
 if (require.main === module) {
   main();

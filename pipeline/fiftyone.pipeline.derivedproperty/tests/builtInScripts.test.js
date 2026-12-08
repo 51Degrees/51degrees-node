@@ -151,8 +151,9 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     expect(flowData.errors).toEqual({});
   });
 
-  // The page reads the two Properties from the JSON, so the source and its
-  // reason are there as well as the Medium.
+  // The JSON for the page holds the source's reason where it has no value,
+  // and never a level or a source with a value, as the page only ever
+  // holds a sealed result and never acts on the source.
   const JSON_SETTINGS = {
     addJavaScriptBuilder: true,
     addJavaScriptBuilderElement: false
@@ -162,18 +163,19 @@ describe('HumanConfidence on a request that carries a sealed result', () => {
     const flowData = await run({ 'query.humanconfidence': 'aSealedResult' },
       [], JSON_SETTINGS);
     const json = flowData.get('jsonbundler').get('json');
+    expect(json.derived).not.toHaveProperty('humanconfidence');
     expect(json.derived).toEqual(expect.objectContaining({
-      humanconfidence: 'Medium',
       humanconfidencesource: null,
       humanconfidencesourcenullreason: NOTHING_REDEEMS
     }));
     expect(flowData.errors).toEqual({});
   });
 
-  test('gives the JSON as before with no sealed result', async () => {
+  test('gives no level in the JSON with no sealed result', async () => {
     const flowData = await run({}, [], JSON_SETTINGS);
+    expect(flowData.derived.humanconfidence.value).toBe('Low');
     const json = flowData.get('jsonbundler').get('json');
-    expect(json.derived.humanconfidence).toBe('Low');
+    expect(json.derived).not.toHaveProperty('humanconfidence');
     expect(json.derived).not.toHaveProperty('humanconfidencesource');
     expect(json.derived)
       .not.toHaveProperty('humanconfidencesourcenullreason');

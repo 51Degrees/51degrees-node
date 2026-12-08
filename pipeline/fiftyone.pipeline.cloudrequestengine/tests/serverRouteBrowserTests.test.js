@@ -267,15 +267,18 @@ describe('server route browser tests', () => {
   // The cloud lists the product as FODid and answers it as fodid, so the
   // page is given the 51Did only where the engine finds the product in any
   // case.
-  test('gives the page the 51Did and the Value source from the iteration ' +
-    'that carries the answers', async () => {
+  // The page gets the sealed result, and never the source, which only the
+  // server acts on.
+  test('gives the page the 51Did and the sealed result from the ' +
+    'iteration that carries the answers', async () => {
     const client = new IterationsClient([handsOutTests, carriesAnswers]);
     const pipeline = await build(client);
     const first = await iteration(pipeline, {});
     const second = await iteration(pipeline, pageCallback(first, answers));
     const json = second.jsonbundler.json;
     expect(json.fodid.idprobglobal).toBe('AQID');
-    expect(json.derived.humanconfidencesource).toBe('Active');
+    expect(json.derived.humanconfidence).toBe('sealed');
+    expect(json.derived).not.toHaveProperty('humanconfidencesource');
     expect(json.javascriptProperties).toEqual([]);
   });
 
