@@ -5,7 +5,10 @@ param (
     [string]$Name
 )
 
-# The first of the data files that is there is used. Both examples write
+# The published graphs are measured with the licensed data files only, the
+# TAC file for device detection and the Enterprise file for IP Intelligence.
+# The run fails when one is missing, or when the tier the example prints for
+# the file it loaded is not a licensed one. Both examples write
 # DetectionsPerSecond and AvgMillisecsPerDetection. Their figures go in the
 # one results file of this configuration, results_<Name>.json, because the
 # shared performance comparison reads no other, and each figure's name names
@@ -13,7 +16,8 @@ param (
 # detections, as the Go, Rust and C graphs do.
 $tests = @(
     @{
-        DataFiles = 'cxx/data/device-detection/Enterprise-HashV41.hash', 'cxx/data/device-detection/51Degrees-LiteV4.1.hash'
+        DataFile = 'cxx/data/device-detection/TAC-HashV41.hash'
+        Tier = 'Using a (TAC|Enterprise) data file'
         Evidence = 'cxx/data/device-detection/20000 Evidence Records.yml'
         Script = 'device-detection/fiftyone.devicedetection.onpremise/examples/onpremise/performance-console/performance.js'
         Output = 'summary-device-detection.json'
@@ -23,7 +27,8 @@ $tests = @(
         }
     }
     @{
-        DataFiles = 'cxx/data/ip-intelligence/51Degrees-EnterpriseIpiV41.ipi', 'cxx/data/ip-intelligence/51Degrees-LiteV41.ipi'
+        DataFile = 'cxx/data/ip-intelligence/51Degrees-EnterpriseIpiV41.ipi'
+        Tier = 'Using a IPIV4Enterprise data file'
         Evidence = 'cxx/data/ip-intelligence/evidence.yml'
         Script = 'ip-intelligence/fiftyone.ipintelligence.onpremise/examples/onpremise/performance-console/performance.js'
         Output = 'summary-ip-intelligence.json'
@@ -46,17 +51,30 @@ try
     $perfSummary = New-Item -ItemType directory -Path test-results/performance-summary -Force
 
     foreach ($test in $tests) {
-        # Pass the files explicitly, so the graph is measured with the full
-        # data file rather than whichever file of that name the example's
-        # folder search finds first. Without a license key the TAC file isn't
-        # downloaded, so the Lite file is used.
-        $fileArgs = @('--evidence', $test.Evidence)
-        $dataFile = $test.DataFiles | Where-Object { Test-Path $_ } | Select-Object -First 1
-        if ($dataFile) {
-            $fileArgs += '--datafile', $dataFile
+        # Pass the files explicitly, so the graph is measured with the
+        # licensed data file rather than whichever file the example's folder
+        # search finds first. The example prints the tier and path of the
+        # file it loaded.
+        if (-not (Test-Path $test.DataFile)) {
+            throw ("$($test.DataFile) is missing. The performance tests " +
+                "run only on the licensed data files.")
         }
+        $fileArgs = '--evidence', $test.Evidence, '--datafile', $test.DataFile
         Remove-Item -Path $test.Output -ErrorAction SilentlyContinue
-        node $test.Script @fileArgs --jsonoutput $test.Output || $($testsFailed = $true)
+        node $test.Script @fileArgs --jsonoutput $test.Output | Tee-Object -Variable lines
+        if ($LASTEXITCODE -ne 0) {
+            $testsFailed = $true
+        }
+        # The tier is read from the data set the engine loaded, so a free
+        # file put under a licensed name is found here, before any figure is
+        # taken.
+        if (-not ($lines -match $test.Tier)) {
+            if ($LASTEXITCODE -ne 0) {
+                throw "$($test.Script) failed with exit code $LASTEXITCODE."
+            }
+            throw ("$($test.Script) did not load a licensed data file. " +
+                "Expected a line matching '$($test.Tier)'.")
+        }
         if (-not (Test-Path $test.Output)) {
             throw "$($test.Script) wrote no summary"
         }

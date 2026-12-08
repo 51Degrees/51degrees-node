@@ -40,15 +40,13 @@ const DataFile = path.resolve(__dirname, '../../../cxx/data/ip-intelligence/51De
 
 // A small but valid data file for tests that exercise engine
 // construction rather than data content. The updateOnStart test copies
-// its data file to a temporary location, and in CI the file behind the
-// Lite name is a multi gigabyte enterprise file that does not fit in
-// the disk space left on hosted runners.
+// its data file to a temporary location, so a small file keeps the copy
+// quick and within the disk space left on hosted runners.
 const SmallDataFile = path.resolve(__dirname, '../../../cxx/data/ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi');
 
 // A single pipeline shared by the tests that only read engine state.
-// Each engine holds a large amount of native memory for the data file,
-// so building one per test can exhaust memory where the enterprise
-// file is used.
+// Each engine holds native memory for the data file, so one is shared
+// rather than built per test.
 let sharedPipeline;
 
 beforeAll(() => {
@@ -70,9 +68,7 @@ describe('ipIntelligenceOnPremise', () => {
   // download from the Distributor. When one of them is on with no key it
   // is turned off with a warning naming it, and the engine still builds.
   // The file system watcher needs no key. These tests check only the options an engine is
-  // built with, so they build from the small data file: each engine built
-  // from the CI's enterprise file holds gigabytes of native memory, and
-  // building several stops the hosted Ubuntu runners.
+  // built with, so they build from the small ASN data file.
   const registered = (engine) => {
     let config;
     engine.registrationCallbacks[0]({

@@ -63,7 +63,7 @@ const OTHER_PRODUCT = 'IPIV4Enterprise';
 // The data file CI fetches for the run. The example refuses the free Lite
 // data file, so the test needs a file the Distributor serves.
 const DATA_FILE = path.join(ROOT, 'cxx', 'data', 'device-detection',
-  'Enterprise-HashV41.hash');
+  'TAC-HashV41.hash');
 
 // The two runs of the example took 25 s together on a hosted Windows
 // runner, 14 s on Ubuntu and 11 s on macOS, so one run has 120 s, and the

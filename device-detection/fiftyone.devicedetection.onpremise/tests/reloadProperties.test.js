@@ -24,7 +24,7 @@
 // with when its data file reloads, and reads each of those Properties from
 // the reloaded file, as the C library's NothingNamed_SmallThenLarge reload
 // tests pin. The data file here starts as the free Lite data file and is
-// replaced with the Enterprise data file CI fetches, which has many more
+// replaced with the TAC data file CI fetches, which has many more
 // Properties at other positions.
 
 const fs = require('fs');
@@ -45,7 +45,7 @@ const Engine = require51('fiftyone.devicedetection.onpremise')
 const DATA = path.join(__dirname, '..', '..', '..', 'cxx', 'data',
   'device-detection');
 const LITE = path.join(DATA, '51Degrees-LiteV4.1.hash');
-const ENTERPRISE = path.join(DATA, 'Enterprise-HashV41.hash');
+const TAC = path.join(DATA, 'TAC-HashV41.hash');
 const USER_AGENT = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) ' +
   'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 ' +
   'Safari/604.1';
@@ -64,18 +64,18 @@ const productOf = (file) => new Engine({
 }).engine.getProduct();
 
 // Why the test cannot run here, if it cannot. It needs the free Lite data
-// file and a data file that is not Lite at ENTERPRISE, which CI links in
+// file and a data file that is not Lite at TAC, which CI links in
 // only when it has a Device Detection licence, so with the free data files
 // alone it is skipped rather than failed.
 const skipReason = (() => {
   if (!fs.existsSync(LITE)) {
     return `there is no free Lite data file at '${LITE}'`;
   }
-  if (!fs.existsSync(ENTERPRISE)) {
-    return `there is no Enterprise data file at '${ENTERPRISE}'`;
+  if (!fs.existsSync(TAC)) {
+    return `there is no TAC data file at '${TAC}'`;
   }
-  if (productOf(ENTERPRISE) === 'Lite') {
-    return `the data file at '${ENTERPRISE}' is the free Lite data file`;
+  if (productOf(TAC) === 'Lite') {
+    return `the data file at '${TAC}' is the free Lite data file`;
   }
   return undefined;
 })();
@@ -83,7 +83,7 @@ if (skipReason) {
   console.warn('The reload test of an engine built with no Property names ' +
     `is skipped because ${skipReason}.`);
 }
-const testWithEnterprise = skipReason ? test.skip : test;
+const testWithTac = skipReason ? test.skip : test;
 
 // The values of READ the pipeline gives for USER_AGENT.
 const values = async (pipeline) => {
@@ -104,7 +104,7 @@ describe('an engine built with no Property names', () => {
     fs.rmSync(folder, { recursive: true, force: true });
   });
 
-  testWithEnterprise(
+  testWithTac(
     'keeps its Property list and reads it from the reloaded data file',
     async () => {
       const file = path.join(folder, path.basename(LITE));
@@ -134,7 +134,7 @@ describe('an engine built with no Property names', () => {
       const valuesBefore = await values(pipeline);
       expect(valuesBefore[0]).toBe(true);
 
-      fs.copyFileSync(ENTERPRISE, file);
+      fs.copyFileSync(TAC, file);
       dataFile.refresh();
 
       expect(engine.engine.getProduct()).not.toBe('Lite');

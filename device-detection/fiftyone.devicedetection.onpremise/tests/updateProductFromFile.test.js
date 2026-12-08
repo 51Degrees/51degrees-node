@@ -47,9 +47,9 @@ const DeviceDetectionDataFile = require(path.join(__dirname, '..',
 const DATA = path.join(ROOT, 'cxx', 'data', 'device-detection');
 
 // The data files the build fetches, and the product each one's header
-// names. The TAC data file is linked in under this name.
+// names.
 const DATA_FILES = [
-  ['TAC', path.join(DATA, 'Enterprise-HashV41.hash'), 'V4TAC'],
+  ['TAC', path.join(DATA, 'TAC-HashV41.hash'), 'V4TAC'],
   ['Lite', path.join(DATA, '51Degrees-LiteV4.1.hash'), 'V4Lite']
 ];
 

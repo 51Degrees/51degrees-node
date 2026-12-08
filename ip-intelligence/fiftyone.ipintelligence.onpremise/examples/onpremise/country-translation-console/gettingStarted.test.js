@@ -22,7 +22,7 @@
 
 const path = require('path');
 const {
-  liteDataFileName, getDataFilePath
+  enterpriseDataFileName, getDataFilePath
 } = require(path.join(__dirname, '/../../../tests/testHelper'));
 
 const example = require(path.join(__dirname, '/gettingStarted.js'));
@@ -46,9 +46,7 @@ const readWeighted = (data, key) => {
 
 /**
  * Assert that one dimension's "All" lists are produced with the most probable
- * country first. The check is data independent: with the Lite data file there
- * may be no weighted codes, in which case the weighted prefix is empty and the
- * remaining structural assertions still hold.
+ * country first.
  *
  * @param {object} flowData the processed flow data
  * @param {Array<string>} codes the ordered "All" codes list
@@ -64,6 +62,9 @@ const assertOrdered = (flowData, codes, names, codesProperty) => {
   const weighted = readWeighted(flowData.get('ip'), codesProperty);
   const codeSet = new Set(codes);
   const validWeighted = weighted.filter((item) => codeSet.has(item.value));
+  // The Enterprise data file gives weighted countries for the address, so
+  // there is an order to check.
+  expect(validWeighted.length).toBeGreaterThan(0);
   const prefix = codes.slice(0, validWeighted.length);
   expect(new Set(prefix)).toEqual(new Set(validWeighted.map((w) => w.value)));
 
@@ -75,18 +76,27 @@ const assertOrdered = (flowData, codes, names, codesProperty) => {
   }
 };
 
-describe('Examples', () => {
-  test('onpremise country translation console - most probable first',
-    async () => {
-      const result = await example.run(
-        getDataFilePath(liteDataFileName), { write: () => {} });
+// Ordering the countries needs the country codes, which only the Enterprise
+// data file has, so the test reads that file by its own name. Where it cannot
+// be found the test is skipped, and says so. The tests of the examples
+// without settings check what the example writes with a free data file.
+let enterpriseDataFile;
+try {
+  enterpriseDataFile = getDataFilePath(enterpriseDataFileName);
+} catch (e) {
+  console.log(`Skipping the country translation test, as no ${
+    enterpriseDataFileName} was found.`);
+}
 
-      // A free data file has no country codes, so the example says so and
-      // stops without ordering anything. The tests of the examples without
-      // settings check what it writes.
-      if (result === undefined) {
-        return;
-      }
+describe('Examples', () => {
+  const testFunc = enterpriseDataFile ? test : test.skip;
+  testFunc('onpremise country translation console - most probable first',
+    async () => {
+      const result = await example.run(enterpriseDataFile, { write: () => {} });
+
+      // The Enterprise data file has the country codes, so the example must
+      // order the countries rather than stop.
+      expect(result).toBeDefined();
 
       assertOrdered(result.flowData, result.geographicalCodes,
         result.geographicalNames, 'countrycodesgeographical');
