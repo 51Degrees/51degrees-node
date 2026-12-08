@@ -267,11 +267,32 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
       // Created as a page creates it. Non-marketing, so every key with the
       // FODid product is entitled to it and the pass without a license key
       // runs too. The call names the 51Did alone.
-      const created = await browserGet('json', {
+      const page = {
         resource: resourceKey,
         'id.usage': 'non-marketing',
         values: 'FODiD.IdProbGlobal'
-      }, CHROME);
+      };
+      // A browser's first call with a key that lists HumanConfidence is
+      // given the browser tests and no 51Did. The page's next call carries
+      // their answer, the sealed HumanConfidence, as 51D_BTDone.
+      const tested = await browserGet('json', page, CHROME);
+      expect({ status: tested.status, body: tested.body })
+        .toEqual({ status: 200, body: tested.body });
+      const held = JSON.parse(tested.body);
+      const sealedHc = held.derived && held.derived.humanconfidence;
+      if (typeof sealedHc !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(sealedHc)) {
+        throw new Error(keys.missingMessage(
+          'a sealed derived.humanconfidence on the first call',
+          undefined, 'HumanConfidence'));
+      }
+      expect(held.fodid).toBeDefined();
+      expect(held.fodid.idprobglobal).toBeNull();
+      expect(held.fodid.idprobglobalnullreason).toMatch(new RegExp(
+        '^Can not form IdProbGlobal\\. The browser test answers have not ' +
+        'come back yet'));
+      const created = await browserGet('json', Object.assign({
+        '51D_BTDone': sealedHc
+      }, page), CHROME);
       expect({ status: created.status, body: created.body })
         .toEqual({ status: 200, body: created.body });
       const fodid = JSON.parse(created.body).fodid;
@@ -280,6 +301,7 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
           'a 51Did for id.usage=non-marketing',
           fodid && fodid.idprobglobalnullreason, 'FODid'));
       }
+      expect(fodid.idprobglobalnullreason).toBeUndefined();
 
       // The call a page makes, here from another browser.
       const sealed = await browserGet(
