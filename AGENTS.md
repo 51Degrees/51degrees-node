@@ -256,9 +256,7 @@ reads its key from `_51DEGREES_RESOURCE_KEY` instead.
   so the lookup above never runs there. `ci/fetch-assets.ps1` links each paid
   data file in under its own name, `TAC-HashV41.hash` and
   `51Degrees-EnterpriseIpiV41.ipi`, and each Lite name holds the free Lite
-  file. A test that needs a paid file reads it by its own name. Device
-  detection's `tests/testHelper.js` is the exception, as its
-  `enterpriseDataFileName` is `51Degrees.hash`, which holds the Lite file.
+  file. A test that needs a paid file reads it by its own name.
 
 ## Environment variable names
 
