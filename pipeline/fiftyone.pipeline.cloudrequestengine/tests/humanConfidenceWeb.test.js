@@ -39,7 +39,7 @@ const humanConfidence = require('../humanConfidence');
 const FOLDER = path.join(__dirname, '..', 'examples', 'human-confidence-web');
 const SERVER = path.join(FOLDER, 'server.js');
 const {
-  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE
+  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, NOTHING_TO_REDEEM
 } = require('../examples/human-confidence-web/server');
 
 /**
@@ -96,14 +96,15 @@ const KEYS = [
 function cloudAnswering ({
   json = () => ({}),
   properties = accessible('HumanConfidence', 'HumanConfidenceSource'),
-  failure
+  failure,
+  keys = KEYS
 } = {}) {
   const client = {
     calls: [],
     get (url) {
       if (failure !== undefined) return Promise.reject(failure);
       return Promise.resolve(JSON.stringify(
-        url.includes('evidencekeys') ? KEYS : properties));
+        url.includes('evidencekeys') ? keys : properties));
     },
     post (url, content) {
       if (failure !== undefined) return Promise.reject(failure);
@@ -145,9 +146,16 @@ function fakeResponse () {
 const routesWith = (requestClient, license = LICENSE) =>
   demoRoutes({ resource: RESOURCE, license, api: API, requestClient });
 
+// What the server decides to do for each level.
+const ACTIONS = {
+  High: 'serve the page',
+  Medium: 'send to a challenge',
+  Low: 'send to a page about licensing the data'
+};
+
 /**
  * What a route answers for the two Properties: each value, and the reason
- * where there is none.
+ * where there is none, and what the server decides to do for the level.
  *
  * @param {string|null} source HumanConfidenceSource
  * @param {string|null} level HumanConfidence
@@ -160,7 +168,8 @@ const answerOf = (source, level, reasons = {}) => ({
   source,
   humanConfidence: level,
   humanConfidenceNullReason: reasons.humanConfidence || null,
-  humanConfidenceSourceNullReason: reasons.source || null
+  humanConfidenceSourceNullReason: reasons.source || null,
+  action: ACTIONS[level] || null
 });
 
 // The package's own messages for a sealed result that was not redeemed.
@@ -238,6 +247,34 @@ describe('Human Confidence example /passive route', () => {
     expect(content.humanconfidence).toBeUndefined();
   });
 
+  // The cloud lists headers that only the server may supply. A visitor's
+  // request never supplies them, and the address is the connection's.
+  test('the server alone supplies the headers the cloud lists for it', async () => {
+    const serverOnly = ['ja4', 'h2', 'client-ip', 'protocol', 'signature',
+      'signature-input', 'signature-agent', 'id.usage', 'id.email', 'id.salt'];
+    const cloud = cloudAnswering({
+      json: () => ({ derived: {} }),
+      keys: KEYS.concat(serverOnly.map((name) => 'header.' + name),
+        ['header.x-forwarded-for'])
+    });
+    const request = visitor();
+    for (const name of serverOnly.concat(['x-forwarded-for'])) {
+      request.headers[name] = 'from-the-visitor';
+    }
+    request.headers['client-ip'] = '198.51.100.1';
+    await routesWith(cloud).passive(request, fakeResponse());
+    await routesWith(cloud).humanConfidence(request, SEALED, 'aPage',
+      fakeResponse());
+    expect(cloud.calls).toHaveLength(2);
+    for (const call of cloud.calls) {
+      for (const name of serverOnly.filter((name) => name !== 'client-ip')) {
+        expect([name, call.content[name]]).toEqual([name, undefined]);
+      }
+      expect(call.content['client-ip']).toBe('203.0.113.7');
+      expect(call.content['user-agent']).toBe('Mozilla/5.0 (test)');
+    }
+  });
+
   test('sends an IPv4 address mapped to IPv6 as IPv4', async () => {
     const cloud = cloudAnswering({ json: () => ({ derived: {} }) });
     await routesWith(cloud)
@@ -255,7 +292,8 @@ describe('Human Confidence example /passive route', () => {
         humanConfidence: null,
         humanConfidenceNullReason: expect.stringMatching(/'humanconfidence'/i),
         humanConfidenceSourceNullReason:
-          expect.stringMatching(/'humanconfidencesource'/i)
+          expect.stringMatching(/'humanconfidencesource'/i),
+        action: null
       });
     });
 
@@ -332,7 +370,9 @@ describe('Human Confidence example /passive route', () => {
           ? routes.passive(visitor(), response)
           : routes.humanConfidence(visitor(), SEALED, 'aPage', response));
 
-      expect(JSON.parse(response.body)).toEqual({ error: READ_FAILED });
+      expect(JSON.parse(response.body)).toEqual(route === 'humanconfidence'
+        ? { error: READ_FAILED, humanConfidence: 'Medium', action: ACTIONS.Medium }
+        : { error: READ_FAILED });
       expect(logged.length).toBeGreaterThan(0);
       const text = response.body + '\n' + logged.join('\n');
       expect(parts.filter((part) => text.includes(part))).toEqual([]);
@@ -416,19 +456,48 @@ describe('Human Confidence example /humanconfidence route', () => {
     expect(cloud.calls[0].content.humanconfidencepage).toBeUndefined();
   });
 
-  test('a sealed result sent again for the same page is Medium with no ' +
-    'source, and is not sent to the cloud again', async () => {
-    const page = {};
-    const cloud = cloudAnswering({ json: redeeming(() => page.transaction) });
-    const routes = routesWith(cloud);
-    Object.assign(page, newPage(routes));
-    await routes.humanConfidence(visitor(), SEALED, page.page, fakeResponse());
-    const second = fakeResponse();
-    await routes.humanConfidence(visitor(), SEALED, page.page, second);
-    expect(JSON.parse(second.body))
-      .toEqual(notRedeemed(REASONS.noTransaction));
-    expect(cloud.calls).toHaveLength(2);
-    expect(cloud.calls[1].content.humanconfidence).toBeUndefined();
+  test.each([
+    ['an empty sealed result', '', true],
+    ['a sealed result of white space', ' \t', true],
+    ['no page id', SEALED, false]
+  ])('%s is Medium with no source, and nothing is sent to the cloud',
+    async (name, sealed, withPage) => {
+      const cloud = cloudAnswering({
+        json: () => ({
+          derived: { humanconfidence: 'High', humanconfidencesource: 'Passive' }
+        })
+      });
+      const routes = routesWith(cloud);
+      const response = fakeResponse();
+      await routes.humanConfidence(visitor(), sealed,
+        withPage ? newPage(routes).page : '', response);
+      expect(JSON.parse(response.body)).toEqual(notRedeemed(NOTHING_TO_REDEEM));
+      expect(cloud.calls).toHaveLength(0);
+    });
+
+  test('decides and logs what it would do for each level before it ' +
+    'answers', async () => {
+    for (const level of ['High', 'Medium', 'Low']) {
+      const cloud = cloudAnswering({
+        json: () => ({
+          derived: { humanconfidence: level, humanconfidencesource: 'Active' }
+        })
+      });
+      const routes = routesWith(cloud);
+      const response = fakeResponse();
+      const logged = [];
+      const spy = jest.spyOn(console, 'log')
+        .mockImplementation((...items) => logged.push(items.join(' ')));
+      try {
+        await routes.humanConfidence(visitor(), SEALED, newPage(routes).page,
+          response);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(JSON.parse(response.body).action).toBe(ACTIONS[level]);
+      expect(logged.join('\n')).toContain(level + ', so the server would ' +
+        ACTIONS[level] + '.');
+    }
   });
 
   test('a sealed result the cloud does not redeem is Medium with no source',
@@ -472,11 +541,10 @@ describe('Human Confidence example /humanconfidence route', () => {
     expect(cloud.calls[0].content.license).toBeUndefined();
   });
 
-  // With no sealed result to send and the Resource Key alone, the cloud
-  // seals HumanConfidence. That is not a level, so the page is told why
-  // there is none.
-  test('a sealed result the cloud gives on a call with nothing to redeem ' +
-    'is never shown as a level', async () => {
+  // An answer that gives a sealed result in place of a level is never
+  // shown as a level, and counts as Medium.
+  test('a sealed result in the answer is never shown as a level, and ' +
+    'counts as Medium', async () => {
     const cloud = cloudAnswering({
       json: () => ({
         derived: {
@@ -485,13 +553,13 @@ describe('Human Confidence example /humanconfidence route', () => {
         }
       })
     });
-    const routes = routesWith(cloud, '');
+    const routes = routesWith(cloud);
     const response = fakeResponse();
-    await routes.humanConfidence(visitor(), '', '', response);
-    expect(JSON.parse(response.body)).toEqual(answerOf('Passive', null, {
-      humanConfidence: 'No value: the cloud gave a sealed result, which ' +
-        'only a redemption can read.'
-    }));
+    await routes.humanConfidence(visitor(), SEALED, 'notAPage', response);
+    const answer = JSON.parse(response.body);
+    expect(answer.humanConfidence).toBe('Medium');
+    expect(answer.action).toBe(ACTIONS.Medium);
+    expect(JSON.stringify(answer)).not.toContain('ALF85FX');
   });
 
   test('a cloud that fails gives Medium with no source', async () => {
@@ -621,8 +689,10 @@ describe('Human Confidence example page', () => {
     expect(redeeming[0].content).toMatchObject({ license: LICENSE });
     expect(shown['server-source']).toBe('Active');
     expect(shown['server-level']).toBe('High');
+    expect(shown['server-action']).toBe(ACTIONS.High);
     expect(shown['passive-source']).toBe('Passive');
     expect(shown['passive-level']).toBe('Low');
+    expect(shown['passive-action']).toBe(ACTIONS.Low);
   });
 
   test('sends an empty humanconfidence and its page id when the client ' +

@@ -46,9 +46,17 @@
  *    humanconfidencepage, and never looks at HumanConfidenceSource to
  *    decide. The Pipeline's Cloud Request Engine redeems it with the
  *    License Key and the transaction it kept for the page, and the server
- *    reads the two Properties. A sealed result redeems once, within ten
- *    seconds, so sending it again gives Medium and no source, with the
- *    reason. The License Key stays on this server.
+ *    reads the two Properties. A sealed result that is empty, comes with no
+ *    page id or is not redeemed counts as Medium. The License Key stays on
+ *    this server.
+ * 4. Act. Before it answers the page, the server decides what it would do
+ *    for the level and logs it: serve the page for High, send Medium to a
+ *    challenge, and send Low to a page about licensing the data. The page
+ *    then shows the level and the decision.
+ *
+ * Human Confidence uses only the HTTP/2 settings, JA4 and IP address the
+ * server measured itself. This server runs over plain HTTP/1.1, so it gives
+ * the IP address of the connection and has no HTTP/2 settings or JA4 to give.
  *
  * The page code a consumer writes, once the client script completes:
  *   var body = new URLSearchParams();
@@ -71,6 +79,7 @@
  * is responsible for any locking.
  */
 
+const { createHash } = require('crypto');
 const { createServer } = require('http');
 const { readFileSync } = require('fs');
 const { join, resolve } = require('path');
@@ -108,6 +117,36 @@ const FIND_OUT_MORE = [
 // to this server's log instead, because an error's text can name a
 // credential, and no page may receive any part of the License Key.
 const READ_FAILED = 'The Properties could not be read. See the log on the server.';
+
+// The request headers the cloud lists that only the server may supply, as
+// it measures or sets them itself.
+const SERVER_ONLY_HEADERS = [
+  'header.ja4', 'header.h2', 'header.client-ip', 'header.protocol',
+  'header.signature', 'header.signature-input', 'header.signature-agent',
+  'header.id.usage', 'header.id.email', 'header.id.salt'
+];
+
+// What the server does for each level, decided before the page is answered.
+const ACTIONS = {
+  High: 'serve the page',
+  Medium: 'send to a challenge',
+  Low: 'send to a page about licensing the data'
+};
+
+// The level for any sealed result that is not redeemed.
+const NOT_REDEEMED = 'Medium';
+
+// Why there is no source where the page sent no sealed result or no page id.
+const NOTHING_TO_REDEEM = 'No value: the page sent no sealed result or no ' +
+  'page id, so nothing was redeemed.';
+
+// Why there is no source for a sealed result whose hash this server holds.
+const ALREADY_SENT = 'No value: this sealed result was not redeemed.';
+
+// How long the hash of a sealed result sent to the cloud is kept, and how
+// many are kept at most.
+const SENT_LIFETIME_MS = 10 * 60 * 1000;
+const SENT_LIMIT = 10000;
 
 // The HumanConfidence levels. Any other text is a sealed result, which only
 // a redemption can read, so it is never shown as a level.
@@ -216,6 +255,61 @@ function answerOf (source, level) {
 }
 
 /**
+ * Decides what the server does for the level in an answer, logs the
+ * decision, and adds it to the answer as action, before the page is
+ * answered. An answer with no level gets no action, and an error with no
+ * level stays as it is.
+ *
+ * @param {object} answer the answer for the page
+ * @param {string} step the step, for the log
+ * @returns {object} the answer, with its action
+ */
+function act (answer, step) {
+  if (answer.error && !answer.humanConfidence) {
+    return answer;
+  }
+  answer.action = ACTIONS[answer.humanConfidence] || null;
+  if (answer.action) {
+    console.log(`Human Confidence demo, ${step}: ${answer.humanConfidence}, ` +
+      `so the server would ${answer.action}.`);
+  }
+  return answer;
+}
+
+/**
+ * The hashes of the sealed results this server has sent to the cloud, each
+ * kept for a limited time, and at most a limited number.
+ */
+class SentResults {
+  constructor () {
+    this.sent = new Map();
+  }
+
+  /**
+   * Adds the hash of a sealed result to the ones kept.
+   *
+   * @param {string} sealed the sealed result
+   * @returns {boolean} true where it was added, false where it was kept
+   * already
+   */
+  add (sealed) {
+    const now = Date.now();
+    for (const [hash, expires] of this.sent) {
+      if (expires > now && this.sent.size < SENT_LIMIT) {
+        break;
+      }
+      this.sent.delete(hash);
+    }
+    const hash = createHash('sha256').update(sealed).digest('base64');
+    if (this.sent.has(hash)) {
+      return false;
+    }
+    this.sent.set(hash, now + SENT_LIFETIME_MS);
+    return true;
+  }
+}
+
+/**
  * Builds the routes. The License Key is held by the Pipeline here and only
  * here, so the browser never sees it.
  *
@@ -258,7 +352,8 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     // Authorization stay here.
     for (const [name, value] of Object.entries(request.headers)) {
       const key = 'header.' + name.toLowerCase();
-      if (engine.evidenceKeyFilter.filterEvidenceKey(key)) {
+      if (engine.evidenceKeyFilter.filterEvidenceKey(key) &&
+        !SERVER_ONLY_HEADERS.includes(key)) {
         flowData.evidence.add(key, String(value));
       }
     }
@@ -286,6 +381,8 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     return answerOf(propertyOf(derived, 'humanconfidencesource', license),
       level);
   };
+
+  const sent = new SentResults();
 
   return {
     /**
@@ -332,11 +429,11 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     async passive (request, response) {
       if (!license) {
         const none = { value: null, reason: PASSIVE_NEEDS_LICENSE };
-        sendJson(response, 200, answerOf(none, none));
+        sendJson(response, 200, act(answerOf(none, none), 'passive'));
         return;
       }
       try {
-        sendJson(response, 200, await read(request, {}));
+        sendJson(response, 200, act(await read(request, {}), 'passive'));
       } catch (error) {
         sendJson(response, 200, failed(error, license));
       }
@@ -346,7 +443,9 @@ function demoRoutes ({ resource, license, api, requestClient }) {
      * Read on the server: the page sends the sealed result and its page
      * id, whatever the source, the Pipeline processes them as the Evidence
      * query.humanconfidence and query.humanconfidencepage, and this server
-     * reads the two Properties.
+     * reads the two Properties. Any answer that is not a level counts as
+     * Medium. An empty sealed result, a missing page id and a sealed result
+     * whose hash this server holds are Medium with no call.
      *
      * @param {import('http').IncomingMessage} request the visitor's
      * request
@@ -356,14 +455,31 @@ function demoRoutes ({ resource, license, api, requestClient }) {
      * write
      */
     async humanConfidence (request, sealed, page, response) {
-      try {
-        sendJson(response, 200, await read(request, {
-          'query.humanconfidence': sealed,
-          'query.humanconfidencepage': page
-        }));
-      } catch (error) {
-        sendJson(response, 200, failed(error, license));
+      const notRedeemed = (reason) => answerOf({ value: null, reason },
+        { value: NOT_REDEEMED, reason: null });
+      let answer;
+      sealed = sealed.trim();
+      if (sealed === '' || page === '') {
+        answer = notRedeemed(NOTHING_TO_REDEEM);
+      } else if (!sent.add(sealed)) {
+        answer = notRedeemed(ALREADY_SENT);
+      } else {
+        try {
+          answer = await read(request, {
+            'query.humanconfidence': sealed,
+            'query.humanconfidencepage': page
+          });
+        } catch (error) {
+          answer = failed(error, license);
+        }
+        if (!LEVELS.includes(answer.humanConfidence)) {
+          answer.humanConfidence = NOT_REDEEMED;
+          if (answer.humanConfidenceNullReason) {
+            answer.humanConfidenceNullReason = null;
+          }
+        }
       }
+      sendJson(response, 200, act(answer, 'redeemed'));
     }
   };
 }
@@ -471,7 +587,10 @@ function main () {
       `Human Confidence demo on http://localhost:${port}/, using ${api}`));
 }
 
-module.exports = { demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE };
+module.exports = {
+  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, NOTHING_TO_REDEEM,
+  ALREADY_SENT, ACTIONS
+};
 
 if (require.main === module) {
   main();
