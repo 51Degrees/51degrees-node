@@ -93,15 +93,16 @@ describe('creator context demo page', () => {
     expect(runPage().errors).toEqual([]);
   });
 
-  // The page asks the cloud for the client script, with the usage and
-  // the email address on its address, and takes the identifier from what
-  // the script reports.
+  // The page asks the cloud for the client script, with the usage, the
+  // email address and the page's transaction on its address, and takes
+  // the identifier from what the script reports.
   test('the identifier comes from the client script', () => {
     const record = runPage();
     expect(record.scripts).toHaveLength(1);
     expect(record.scripts[0]).toContain('TEST-RESOURCE-KEY.js');
     expect(record.scripts[0]).toContain('id.usage=non-marketing');
     expect(record.scripts[0]).toContain('id.email=');
+    expect(record.scripts[0]).toContain('transaction=test-challenge');
     expect(record.rows['s-create']).toBe('created for this browser');
   });
 
@@ -126,9 +127,9 @@ describe('creator context demo page', () => {
     expect(verify[0]).toContain('51D_ScreenPixelsHeight=1080');
     expect(verify[0]).toContain('51D_ProfileIds=1-2-3');
     expect(verify[0]).not.toContain('unrelated=ignored');
-    // The transaction goes under its current name and its obsolete one.
-    expect(verify[0]).toContain('transaction=test-challenge');
-    expect(verify[0]).toContain('challenge=test-challenge');
+    // The transaction goes under its current name only.
+    expect(verify[0]).toContain('?transaction=test-challenge');
+    expect(verify[0]).not.toContain('challenge=');
   });
 
   // The licence key lives on the server, so the sealed result goes there
@@ -139,7 +140,10 @@ describe('creator context demo page', () => {
       .filter((address) => address.startsWith('/redeem?'));
     expect(redeem).toHaveLength(1);
     expect(redeem[0]).toContain('sealedResult=sealed-result');
-    expect(redeem[0]).toContain('transaction=test-challenge');
+    // The server redeems with the transaction it kept, so the page sends
+    // none.
+    expect(redeem[0]).not.toContain('transaction=');
+    expect(redeem[0]).not.toContain('challenge=');
     expect(record.rows['s-signature']).toBe('verified');
     expect(record.rows['s-context']).toBe('verified');
   });

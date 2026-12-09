@@ -22,8 +22,9 @@
 
 // The creator context example's /redeem route, driven with a stand-in
 // client so no network is touched. The route must answer in the cloud's
-// own shape with serverSignature added, and keep the error paths the page
-// relies on.
+// own shape with serverSignature and trusted added, redeem with the
+// transaction the server kept, and keep the error paths the page relies
+// on.
 //
 // The example's endpoint is tested last. Those tests start the example as
 // its own process and ask it for its page over the loopback address, and
@@ -67,12 +68,11 @@ function fakeResponse () {
  *
  * @param {string} fiftyOneDid the 51Did query value
  * @param {string} [result] the sealed result query value
- * @param {string} [challenge] the challenge query value
  * @returns {URL} the request URL
  */
-function request (fiftyOneDid, result = 'sealed', challenge = 'chal') {
+function request (fiftyOneDid, result = 'sealed') {
   return new URL('http://localhost/redeem?51did=' + fiftyOneDid +
-    '&result=' + encodeURIComponent(result) + '&challenge=' + challenge);
+    '&sealedResult=' + encodeURIComponent(result));
 }
 
 /**
@@ -99,7 +99,7 @@ function clientAnswering ({ signature = true, redeem }) {
 }
 
 describe('creator context example /redeem route', () => {
-  test('answers in the cloud shape with serverSignature added', async () => {
+  test('answers in the cloud shape with serverSignature and trusted added', async () => {
     const cloudBody = {
       signature: 'verified',
       context: 'mismatch',
@@ -111,24 +111,23 @@ describe('creator context example /redeem route', () => {
       redeem: () => RedeemResult.fromResponse(200, JSON.stringify(cloudBody))
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
 
     expect(response.status).toBe(200);
     expect(response.headers['Content-Type']).toBe('application/json');
-    expect(JSON.parse(response.body)).toEqual(
-      Object.assign({ serverSignature: 'verified' }, cloudBody));
+    expect(JSON.parse(response.body)).toEqual(Object.assign(
+      { serverSignature: 'verified', trusted: false }, cloudBody));
 
-    // Parsed from the URL-safe form, verified, then redeemed with what the
-    // page sent.
+    // Parsed from the URL-safe form, verified, then redeemed with the
+    // sealed result the page sent and the transaction the server kept.
     expect(client.calls[0][0]).toBe('verifySignature');
     expect(client.calls[0][1]).toBeInstanceOf(FodId);
     expect(client.calls[0][1].asBase64()).toBe(fod.asBase64());
-    expect(client.calls[1]).toEqual(['redeem', client.calls[0][1], 'sealed', 'chal']);
+    expect(client.calls[1]).toEqual(['redeem', client.calls[0][1], 'sealed', 'kept']);
   });
 
-  test('reports an invalid offline signature as serverSignature invalid', async () => {
+  test('trusts the 51Did only when signature and context are verified', async () => {
     const client = clientAnswering({
-      signature: false,
       redeem: () => RedeemResult.fromResponse(200, JSON.stringify({
         signature: 'verified',
         context: 'verified',
@@ -137,10 +136,47 @@ describe('creator context example /redeem route', () => {
       }))
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
+    expect(JSON.parse(response.body).trusted).toBe(true);
+  });
+
+  test('does not trust a 51Did whose signature this server finds invalid', async () => {
+    const client = clientAnswering({
+      signature: false,
+      redeem: () => RedeemResult.fromResponse(200, JSON.stringify({
+        signature: 'verified',
+        context: 'verified'
+      }))
+    });
+    const response = fakeResponse();
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     const body = JSON.parse(response.body);
     expect(body.serverSignature).toBe('invalid');
-    expect(body.signature).toBe('verified');
+    expect(body.trusted).toBe(false);
+  });
+
+  test('an empty encrypted result is not trusted and makes no call', async () => {
+    const client = clientAnswering({
+      redeem: () => RedeemResult.fromResponse(200, '{"context":"verified"}')
+    });
+    const url = request(fod.asBase64Url());
+    url.searchParams.set('sealedResult', '');
+    const response = fakeResponse();
+    await redeemRoute(client)(url, response, 'kept');
+    expect(JSON.parse(response.body)).toEqual(
+      { context: 'unreadable', trusted: false });
+    expect(client.calls).toHaveLength(0);
+  });
+
+  test('redeems with the kept transaction whatever the page sends', async () => {
+    const client = clientAnswering({
+      redeem: () => RedeemResult.fromResponse(200, '{"context":"unreadable"}')
+    });
+    const url = request(fod.asBase64Url());
+    url.searchParams.set('transaction', 'from-the-page');
+    url.searchParams.set('challenge', 'from-the-page');
+    await redeemRoute(client)(url, fakeResponse(), 'kept');
+    expect(client.calls[1][3]).toBe('kept');
   });
 
   test('relays a 503 unconfirmed result with its status', async () => {
@@ -148,17 +184,17 @@ describe('creator context example /redeem route', () => {
       redeem: () => RedeemResult.fromResponse(503, '{"context":"unconfirmed"}')
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(503);
     expect(JSON.parse(response.body)).toEqual({
-      context: 'unconfirmed', serverSignature: 'verified'
+      context: 'unconfirmed', serverSignature: 'verified', trusted: false
     });
   });
 
   test('a 51did that does not parse answers 400 with errors', async () => {
     const client = clientAnswering({ redeem: () => { throw new Error('unreached'); } });
     const response = fakeResponse();
-    await redeemRoute(client)(request('not-a-51did'), response);
+    await redeemRoute(client)(request('not-a-51did'), response, 'kept');
     expect(response.status).toBe(400);
     expect(response.headers['Content-Type']).toBe('application/json');
     expect(JSON.parse(response.body).errors).toHaveLength(1);
@@ -170,7 +206,7 @@ describe('creator context example /redeem route', () => {
       redeem: () => { throw new DidNotSupportedError('no', 404, 'Not found'); }
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(404);
     expect(response.headers['Content-Type']).toBe('text/plain');
     expect(response.body).toBe('Not found');
@@ -182,7 +218,7 @@ describe('creator context example /redeem route', () => {
       redeem: () => { throw new DidArgumentError('bad', 400, body); }
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(400);
     expect(response.headers['Content-Type']).toBe('application/json');
     expect(response.body).toBe(body);
@@ -193,7 +229,7 @@ describe('creator context example /redeem route', () => {
       redeem: () => { throw new DidClientError('boom', 500, 'Server Error'); }
     });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(500);
     expect(response.headers['Content-Type']).toBe('text/plain');
     expect(response.body).toBe('Server Error');
@@ -204,7 +240,7 @@ describe('creator context example /redeem route', () => {
     failure.cause = new Error('ECONNREFUSED');
     const client = clientAnswering({ redeem: () => { throw failure; } });
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(502);
     expect(JSON.parse(response.body)).toEqual({ error: 'ECONNREFUSED' });
   });
@@ -215,7 +251,7 @@ describe('creator context example /redeem route', () => {
       async redeem () { throw new Error('unreached'); }
     };
     const response = fakeResponse();
-    await redeemRoute(client)(request(fod.asBase64Url()), response);
+    await redeemRoute(client)(request(fod.asBase64Url()), response, 'kept');
     expect(response.status).toBe(502);
     expect(JSON.parse(response.body)).toEqual({ error: 'keys unavailable' });
   });
@@ -244,17 +280,17 @@ describe('creator context example endpoint', () => {
   });
 
   /**
-   * The body of one GET request.
+   * The headers and body of one GET request.
    *
    * @param {string} url the URL to get
-   * @returns {Promise<string>} the body
+   * @returns {Promise<{headers: object, body: string}>} the answer
    */
   const get = (url) => new Promise((resolve, reject) => {
     http.get(url, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => { body += chunk; });
-      response.on('end', () => resolve(body));
+      response.on('end', () => resolve({ headers: response.headers, body }));
     }).once('error', reject);
   });
 
@@ -263,7 +299,7 @@ describe('creator context example endpoint', () => {
    * and returns the page it serves.
    *
    * @param {object} endpointVariables the endpoint variables to set
-   * @returns {Promise<string>} the page
+   * @returns {Promise<{headers: object, body: string}>} the page
    */
   const pageServedWith = async (endpointVariables) => {
     const environment = Object.assign({}, process.env);
@@ -302,11 +338,20 @@ describe('creator context example endpoint', () => {
     const page = await pageServedWith({
       _51DEGREES_CLOUD_ENDPOINT: 'https://new.example/api/v4'
     });
-    expect(page).toContain(apiLine('https://new.example/api/v4/'));
+    expect(page.body).toContain(apiLine('https://new.example/api/v4/'));
   }, 30000);
 
   test('the variable not set gives the public cloud', async () => {
     const page = await pageServedWith({});
-    expect(page).toContain(apiLine('https://cloud.51degrees.com/api/v4/'));
+    expect(page.body).toContain(apiLine('https://cloud.51degrees.com/api/v4/'));
+  }, 30000);
+
+  // Every load has its own transaction, kept by the server against the
+  // page's cookie, so the page is never cached.
+  test('the page is served with no-store and its own cookie', async () => {
+    const page = await pageServedWith({});
+    expect(page.headers['cache-control']).toBe('no-store');
+    expect(page.headers['set-cookie'][0])
+      .toMatch(/^page=[0-9a-f]{32}; Path=\/; HttpOnly; SameSite=Lax$/);
   }, 30000);
 });
