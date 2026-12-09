@@ -32,7 +32,9 @@
 // alone, and fails rather than skips when either is not set. The key is
 // never printed.
 
-const { demoRoutes } = require('../examples/human-confidence-web/server');
+const {
+  demoRoutes, LOG_PREFIX
+} = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
 
@@ -53,11 +55,20 @@ describe('Human Confidence example on the staging cloud service with a ' +
     }
     const cloud = live.keepingAnswers();
     const response = live.fakeResponse();
+    const logged = [];
     await demoRoutes({
-      resource, license: '', api, requestClient: cloud.requestClient
+      resource,
+      license: '',
+      api,
+      requestClient: cloud.requestClient,
+      log: (line) => logged.push(line)
     }).humanConfidence(live.visitor, '', '', response);
 
-    const answer = JSON.parse(response.body);
+    // The page gets no body, and what the server read is in its log.
+    expect(response.status).toBe(204);
+    expect(response.body).toBe('');
+    expect(logged).toHaveLength(1);
+    const answer = JSON.parse(logged[0].slice(LOG_PREFIX.length));
     expect(answer.error).toBeUndefined();
     expect(answer.source).toBeNull();
 
