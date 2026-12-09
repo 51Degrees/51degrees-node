@@ -55,7 +55,8 @@ describe('Human Confidence example on the staging cloud service with a ' +
     const response = live.fakeResponse();
     await demoRoutes({
       resource, license: '', api, requestClient: cloud.requestClient
-    }).humanConfidence(live.visitor, '', '', response);
+    }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
+      response);
 
     const answer = JSON.parse(response.body);
     expect(answer.error).toBeUndefined();

@@ -56,11 +56,13 @@ describe('Human Confidence example against the staging cloud service', () => {
       const response = live.fakeResponse();
       await demoRoutes({
         resource, license: '', api, requestClient: cloud.requestClient
-      }).humanConfidence(live.visitor, '', '', response);
+      }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
+        response);
 
       const answer = JSON.parse(response.body);
       expect(answer.error).toBeUndefined();
-      expect(answer.humanConfidence).toBeNull();
+      // Nothing was redeemed, so the server counts it as Medium.
+      expect(answer.humanConfidence).toBe('Medium');
 
       expect(cloud.bodies).toHaveLength(1);
       const sealed = JSON.parse(cloud.bodies[0]).derived.humanconfidence;

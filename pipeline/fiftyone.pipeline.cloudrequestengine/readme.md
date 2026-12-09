@@ -175,7 +175,13 @@ source stays `Passive`. The
 [Human Confidence web example](examples/human-confidence-web/server.js)
 shows the whole flow. Its server reads a passive level through the same
 Pipeline, and only with a License Key, as a call with the Resource Key
-alone gets a sealed result.
+alone gets a sealed result. Before it answers the page, the server decides
+what it would do for the level and logs it. It would serve the page for
+`High`, send `Medium` to a challenge, and send `Low` to a page about
+licensing the data. An empty sealed result, a missing page id and any
+answer that is not a level count as `Medium`. The server gives the cloud
+the IP address of the connection, and supplies the JA4 and HTTP/2
+settings itself where it measures them.
 
 ## Installation
 
