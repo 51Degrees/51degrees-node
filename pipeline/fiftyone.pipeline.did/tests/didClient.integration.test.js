@@ -223,15 +223,12 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     console.log(`Usage is indirect read on ${proven} identifier(s).`);
   });
 
-  // A browser as the service judges one, and a second whose browser and
-  // platform differ, so the verdict names every factor.
-  const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
-    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+  // The browser the page's call comes from.
   const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ' +
     'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 
-  // What the 51Degrees client script collects and sends. The service
-  // creates no 51Did for a browser until all of these have reported.
+  // What the 51Degrees client script collects and sends with the page's
+  // call.
   const SNIPPETS = {
     '51D_ScreenPixelsHeight': '1080',
     '51D_ScreenPixelsWidth': '1920',
@@ -264,14 +261,15 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
 
   test('redeem of a sealed result reads the verdict with a license key',
     async () => {
-      // Created as a page creates it. Non-marketing, so every key with the
-      // FODid product is entitled to it and the pass without a license key
-      // runs too. The call names the 51Did alone.
+      // Non-marketing, so every key with the FODid product is entitled to
+      // it and the pass without a license key runs too. The call names the
+      // 51Did alone. A browser gets its 51Did on a later call from the
+      // page, so this call is not made as a browser.
       const created = await browserGet('json', {
         resource: resourceKey,
         'id.usage': 'non-marketing',
         values: 'FODiD.IdProbGlobal'
-      }, CHROME);
+      }, 'fiftyone.pipeline.did tests');
       expect({ status: created.status, body: created.body })
         .toEqual({ status: 200, body: created.body });
       const fodid = JSON.parse(created.body).fodid;
