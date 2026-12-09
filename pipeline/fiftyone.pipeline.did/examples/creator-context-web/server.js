@@ -23,10 +23,11 @@
 /**
  * 51Did creator context demo server.
  *
- * Serves page.html with a fresh challenge per load, and redeems the
- * encrypted result server side with the DidClient from this package,
- * adding the licence key the browser never sees. The page runs the 51Did
- * flow the way production does.
+ * Serves page.html with a fresh transaction per load, keeps that
+ * transaction on this server, and redeems the encrypted result server
+ * side with the DidClient from this package, adding the License Key the
+ * browser never sees and the transaction this server kept. The page runs
+ * the 51Did flow the way production does.
  *
  * 1. Create. The browser loads the 51Degrees client script, which runs
  *    the snippets the service asks for, sends what they collected, and
@@ -47,12 +48,16 @@
  *    51Did, the encrypted result and the account's licence key as the
  *    second step, and receives the signature outcome, the true creator
  *    context verdict, when the verification happened (verifiedAt) and
- *    how long ago that was (secondsSinceVerified).
+ *    how long ago that was (secondsSinceVerified). It then decides what
+ *    to do, trusting the 51Did only when both the signature and the
+ *    creator context are verified, and logs that decision before it
+ *    answers the page.
  *
- * A fresh challenge is issued per page load and bound through both steps
- * by the cloud. A production server would also remember the value it
- * issued and reject a redemption carrying any other, which this demo
- * keeps out of scope.
+ * A fresh transaction is made per page load and kept by this server
+ * against a cookie, and the page is served with Cache-Control no-store
+ * so every load has its own. The page uses the transaction for its
+ * verification call. The redemption always uses the transaction this
+ * server kept.
  *
  * What a run costs: every call to the cloud is one use against the
  * subscription behind the resource key. A browser check of a 51Did makes
@@ -80,7 +85,7 @@
 
 const { createServer } = require('http');
 const { readFileSync } = require('fs');
-const { randomBytes } = require('crypto');
+const { createHash, randomBytes } = require('crypto');
 const { join } = require('path');
 const {
   FodId, DidClient, DidClientError, DidNotSupportedError
@@ -153,6 +158,49 @@ function sendJson (response, status, body) {
   response.end(JSON.stringify(body));
 }
 
+// How long a kept value is held and how many are held at most, so the
+// two stores below stay small whatever a visitor sends.
+const KEEP_MS = 10 * 60 * 1000;
+const KEEP_MAX = 10000;
+
+/**
+ * Keeps a value under a key, first dropping entries older than KEEP_MS
+ * and then the oldest ones while the store is full. A Map iterates in
+ * insertion order, so the oldest entry is always first.
+ *
+ * @param {Map<string, {value: any, at: number}>} store the store
+ * @param {string} key the key
+ * @param {any} value the value to keep
+ */
+function keep (store, key, value) {
+  const now = Date.now();
+  for (const [oldKey, entry] of store) {
+    if (now - entry.at < KEEP_MS && store.size < KEEP_MAX) {
+      break;
+    }
+    store.delete(oldKey);
+  }
+  store.set(key, { value, at: now });
+}
+
+/**
+ * Takes the value kept under a key. The entry is removed whether or not
+ * it is still in date.
+ *
+ * @param {Map<string, {value: any, at: number}>} store the store
+ * @param {string} key the key
+ * @returns {any} the value, or undefined when none is kept or it is out
+ * of date
+ */
+function take (store, key) {
+  const entry = key ? store.get(key) : undefined;
+  if (!entry) {
+    return undefined;
+  }
+  store.delete(key);
+  return Date.now() - entry.at < KEEP_MS ? entry.value : undefined;
+}
+
 /**
  * Builds the /redeem route, the server-side step, for one client. The
  * licence key is inside the client and is added here and only here, so
@@ -162,16 +210,21 @@ function sendJson (response, status, body) {
  * cloud's own shape (signature, context, factors when present, verifiedAt,
  * secondsSinceVerified) built from the typed result, plus serverSignature,
  * which is this server's own offline check of the identifier's signature
- * against the published public keys. The page ignores fields it does not
- * know, so page.html is the same for every language.
+ * against the published public keys, and trusted, the decision this
+ * server acted on. The page ignores fields it does not know, so
+ * page.html is the same for every language.
  *
  * @param {DidClient} client the client holding the resource key, the
  * licence key and the endpoint
- * @returns {function(URL, import('http').ServerResponse): Promise<void>}
- * the route, taking the request URL carrying 51did, result and challenge
+ * @returns {function(URL, import('http').ServerResponse, string):
+ * Promise<void>} the route, taking the request URL carrying 51did and
+ * sealedResult, the response, and the transaction this server kept for
+ * the page
  */
 function redeemRoute (client) {
-  return async function redeem (url, response) {
+  // Hashes of the encrypted results this server has sent to the cloud.
+  const sent = new Map();
+  return async function redeem (url, response, transaction) {
     // The identifier arrives in the URL-safe alphabet from the page, which
     // tryParse accepts alongside the standard one. A value that is not a
     // 51Did is an ordinary outcome on a public route rather than an error,
@@ -186,19 +239,31 @@ function redeemRoute (client) {
       return;
     }
     const fodId = read.value;
+    const sealed = url.searchParams.get('sealedResult') || '';
+    const hash = createHash('sha256').update(sealed).digest('hex');
+    if (sealed === '' || sent.has(hash)) {
+      console.log('51Did not trusted, signature unavailable, ' +
+        'creator context unreadable');
+      sendJson(response, 200, { context: 'unreadable', trusted: false });
+      return;
+    }
+    keep(sent, hash, true);
     try {
       // The signature checked here, offline, before the cloud is asked to
       // redeem anything, so a forged envelope is named by this server
       // rather than only by the cloud.
       const signatureValid = await client.verifySignature(fodId);
-      const redeemed = await client.redeem(
-        fodId,
-        url.searchParams.get('sealedResult') ||
-          url.searchParams.get('result') || '',
-        url.searchParams.get('transaction') ||
-          url.searchParams.get('challenge') || '');
+      const redeemed = await client.redeem(fodId, sealed, transaction);
       const body = redeemed.toJSON();
       body.serverSignature = signatureValid ? 'verified' : 'invalid';
+      // The server acts first. A real site would let the visitor through
+      // with a trusted 51Did and ask for more otherwise. The demo logs the
+      // decision and adds it to the answer the page receives.
+      body.trusted = signatureValid &&
+        body.signature === 'verified' && body.context === 'verified';
+      console.log('51Did ' + (body.trusted ? 'trusted' : 'not trusted') +
+        ', signature ' + (body.signature || 'unavailable') +
+        ', creator context ' + (body.context || 'unavailable'));
       sendJson(response, redeemed.statusCode, body);
     } catch (error) {
       if (error instanceof DidNotSupportedError) {
@@ -275,14 +340,26 @@ function main () {
   // the demo works unchanged.
   const base = client.endpoint;
   const redeem = redeemRoute(client);
+  // The transaction made for each page load, kept against the page's
+  // cookie.
+  const pages = new Map();
 
   createServer(async (request, response) => {
     const url = new URL(request.url, `http://${request.headers.host}`);
+    const cookie = /(?:^|;\s*)page=([0-9a-f]{32})(?:;|$)/
+      .exec(request.headers.cookie || '');
     if (url.pathname === '/') {
-      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      const page = randomBytes(16).toString('hex');
+      const transaction = randomBytes(16).toString('hex');
+      keep(pages, page, transaction);
+      response.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Cache-Control': 'no-store',
+        'Set-Cookie': `page=${page}; Path=/; HttpOnly; SameSite=Lax`
+      });
       response.end(readPage()
         .replaceAll('__RESOURCE__', resource)
-        .replaceAll('__CHALLENGE__', randomBytes(16).toString('hex'))
+        .replaceAll('__CHALLENGE__', transaction)
         .replaceAll('__API__', base));
       return;
     }
@@ -292,7 +369,16 @@ function main () {
       return;
     }
     if (url.pathname === '/redeem') {
-      await redeem(url, response);
+      const transaction = take(pages, cookie && cookie[1]);
+      if (!transaction) {
+        // No page load is waiting for this redemption, so there is
+        // nothing to redeem with and the cloud is not called.
+        sendJson(response, 400, {
+          errors: ['No page is waiting for this result. Load the page again.']
+        });
+        return;
+      }
+      await redeem(url, response, transaction);
       return;
     }
     response.writeHead(404);

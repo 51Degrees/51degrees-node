@@ -834,19 +834,23 @@ serving `page.html`, that runs the full 51Did flow the way production does.
    snippets collected with the call so that this browser can be compared
    with the creator. Both the signature
    outcome and the creator context verdict return only as an encrypted
-   `result` that the browser cannot read or forge. (A deployment holding no
-   context secret answers in the open instead.) The page then hands the
-   encrypted result to its own server.
+   `sealedResult` that the browser cannot read or forge. (A deployment
+   holding no context secret answers in the open instead.) The page then
+   hands the encrypted result to its own server.
 3. **Redeem.** The server parses the 51Did, checks its signature offline
    against the published public keys, then calls `redeem` with the 51Did, the
    encrypted result and the account's licence key as the second step, and
    receives the signature outcome, the true creator context verdict, when the
    verification happened (`verifiedAt`) and how long ago that was
-   (`secondsSinceVerified`).
+   (`secondsSinceVerified`). It then decides what to do, trusting the 51Did
+   only when both the signature and the creator context are `verified`, and
+   logs that decision before it answers the page.
 
-A fresh `challenge` is issued per page load and bound through both steps by
-the cloud. A production server would also remember the value it issued and
-reject a redemption carrying any other, which this demo keeps out of scope.
+The server makes a fresh `transaction` per page load and keeps it against a
+cookie, and serves the page with `Cache-Control: no-store` so every load has
+its own. The page uses the transaction on the client script's address and on
+its `verify-full` call. The redemption always uses the transaction the server
+kept.
 
 The page carries the licensed probabilistic identifier (`idproblic`) through
 verification where the cloud returned it, otherwise the global one
@@ -876,7 +880,8 @@ const { FodId, DidClient } = require('fiftyone.pipeline.did');
 // Once, at start-up.
 const client = new DidClient({ resourceKey, licenseKey });
 
-// In the /redeem route, with 51did, result and challenge from the page.
+// In the /redeem route, with 51did and sealedResult from the page and the
+// transaction this server kept for the page.
 const read = FodId.tryParse(fiftyOneDid);
 if (!read.ok) {
   response.writeHead(400, { 'Content-Type': 'application/json' });
@@ -887,9 +892,12 @@ if (!read.ok) {
 }
 const fodId = read.value;
 const signatureValid = await client.verifySignature(fodId);
-const redeemed = await client.redeem(fodId, result, challenge);
+const redeemed = await client.redeem(fodId, sealedResult, transaction);
 const body = redeemed.toJSON();
 body.serverSignature = signatureValid ? 'verified' : 'invalid';
+// Act on the verdict before the page sees it.
+body.trusted = signatureValid &&
+  body.signature === 'verified' && body.context === 'verified';
 response.writeHead(redeemed.statusCode, { 'Content-Type': 'application/json' });
 response.end(JSON.stringify(body));
 ```
@@ -897,7 +905,8 @@ response.end(JSON.stringify(body));
 The route answers with the cloud's status and a body in the cloud's own shape
 (`signature`, `context`, `factors` when present, `verifiedAt`,
 `secondsSinceVerified`) built from the typed result, plus `serverSignature`,
-the server's own offline check of the identifier's signature. The page ignores
+the server's own offline check of the identifier's signature, and `trusted`,
+the decision the server acted on. The page ignores
 fields it does not know, so `page.html` is the same for every language. A
 host without the creator context answers 404 with a text body, which the page
 reports as not supported by this host, and an unreachable cloud answers 502
