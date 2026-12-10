@@ -145,7 +145,9 @@ async function humanCheck (req) {
       // The License Key goes in the body, never the URL.
       evidence.set('license', LICENSE);
       evidence.set('values', VALUES);
-      evidence.set('client-ip', ip); // set last, so no header can replace it
+      // The connection's address, never one the visitor sends, set last.
+      evidence.delete('client-ip');
+      evidence.set('client-ip', ip);
       // Larger than any browser sends. Never forwarded, treated as Medium.
       const json = evidence.toString().length <= MAX_BODY
         ? await cloud('json', { method: 'POST', body: evidence })
