@@ -31,6 +31,11 @@
 //   _51DEGREES_LICENSE_KEY         stays on the server, and redeems
 //   _51DEGREES_CLOUD_ENDPOINT      the API base, ending /api/v4/
 //   _51DEGREES_EXAMPLE_HTTP_PORTS  the port, 5151 unless set
+//   _51DEGREES_GA4_MEASUREMENT_ID  your GA4 measurement ID, G-..., to send
+//                                  Human Confidence to Google Analytics
+//   _51DEGREES_GA4_API_SECRET      a Measurement Protocol API secret for
+//                                  that stream, which stays on the server
+//   _51DEGREES_GA4_ENDPOINT        GA4's collect address, unless set
 const { randomBytes } = require('crypto');
 const { createServer } = require('http');
 
@@ -43,6 +48,12 @@ const PORT = Number(
 const KEEP_MS = 30 * 60 * 1000; // check again after 30 minutes
 const TIMEOUT_MS = 2000; // a slow cloud can't hold up the website longer
 const MAX_SEALED = 16384; // larger than any sealed value, never sent
+const GA4_ID = process.env._51DEGREES_GA4_MEASUREMENT_ID || '';
+const GA4_SECRET = process.env._51DEGREES_GA4_API_SECRET || ''; // server only
+// Google's validation server, /debug/mp/collect, answers with what is wrong
+// with an event and collects nothing.
+const GA4_ENDPOINT = process.env._51DEGREES_GA4_ENDPOINT ||
+  'https://www.google-analytics.com/mp/collect';
 
 /**
  * Redeems a sealed value with the cloud, for the session's transaction.
@@ -88,28 +99,98 @@ async function redeem (sealed, transaction) {
 }
 
 /**
+ * Sends the level to GA4 as the page's own event, fod, through the
+ * Measurement Protocol, so it joins the visitor's visit. It sends only when
+ * both GA4 settings are set and the page sent its GA4 client ID.
+ *
+ * @param {string} answer High, Medium or Low
+ * @param {string|null} clientId the page's GA4 client ID
+ * @param {string|null} sessionId the page's GA4 session ID
+ */
+async function sendToGa4 (answer, clientId, sessionId) {
+  if (!GA4_ID || !GA4_SECRET || !/^[\w.-]{1,100}$/.test(clientId || '')) {
+    return;
+  }
+  const params = { derived_humanconfidence: answer };
+  // The session ID joins the event to the visit the page's tag started.
+  if (/^\d{1,15}$/.test(sessionId || '')) params.session_id = Number(sessionId);
+  try {
+    const response = await fetch(GA4_ENDPOINT +
+      '?measurement_id=' + encodeURIComponent(GA4_ID) +
+      '&api_secret=' + encodeURIComponent(GA4_SECRET), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id: clientId,
+        events: [{ name: 'fod', params }]
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+    // GA4 answers with no body. Its validation server answers with what is
+    // wrong with the event, if anything.
+    const text = await response.text();
+    if (!response.ok || text) console.log('GA4:', response.status, text);
+  } catch (error) {
+    console.error('GA4:', error.message);
+  }
+}
+
+/**
  * The page an unchecked session gets. It loads the 51Degrees script with
  * the Resource Key and the session's transaction value, posts the sealed
- * value to /human-check, and reloads.
+ * value to /human-check, with the page's GA4 client ID and session ID when
+ * GA4 is set up, and reloads.
  *
  * @param {string} transaction the session's transaction value
  * @returns {string} the page
  */
 function holdingPage (transaction) {
+  // Your Google tag, with no page view for this holding page.
+  const tag = GA4_ID
+    ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA4_ID)}"></script>
+<script>
+window.dataLayer = window.dataLayer || [];
+function gtag() { dataLayer.push(arguments); }
+gtag('js', new Date());
+gtag('config', ${JSON.stringify(GA4_ID)}, { send_page_view: false });
+</script>
+`
+    : '';
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>One moment</title></head>
 <body><p>One moment, please.</p>
-<script src="${CLOUD}${encodeURIComponent(RESOURCE)}.js?transaction=${encodeURIComponent(transaction)}"></script>
+${tag}<script src="${CLOUD}${encodeURIComponent(RESOURCE)}.js?transaction=${encodeURIComponent(transaction)}"></script>
 <script>
+var GA4 = ${JSON.stringify(GA4_ID)};
 var sent = false;
 function send(value) {
   if (sent) return;
   sent = true;
-  fetch('/human-check', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: 'humanconfidence=' + encodeURIComponent(value || '')
-  }).finally(function () { location.reload(); });
+  var body = 'humanconfidence=' + encodeURIComponent(value || '');
+  var posted = false;
+  function post() {
+    if (posted) return;
+    posted = true;
+    fetch('/human-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: body
+    }).finally(function () { location.reload(); });
+  }
+  if (!GA4 || typeof gtag === 'undefined') return post();
+  // The GA4 client ID and session ID go with the sealed value, so the
+  // server's event joins this visit. A blocked tag never answers, so the
+  // page posts without them after a second.
+  var asked = 0;
+  function got(name) {
+    return function (id) {
+      if (id) body += '&' + name + '=' + encodeURIComponent(id);
+      if (++asked === 2) post();
+    };
+  }
+  gtag('get', GA4, 'client_id', got('ga_client_id'));
+  gtag('get', GA4, 'session_id', got('ga_session_id'));
+  setTimeout(post, 1000);
 }
 // If the script hasn't completed after 10 seconds, carry on without it.
 setTimeout(function () { send(''); }, 10000);
@@ -214,7 +295,8 @@ const server = createServer(async (req, res) => {
 
   // The holding page posts the sealed value here.
   if (req.method === 'POST' && path === '/human-check') {
-    const sealed = (await formOf(req)).get('humanconfidence') || '';
+    const form = await formOf(req);
+    const sealed = form.get('humanconfidence') || '';
     // Take the transaction value out of the session, so it's used once.
     const transaction = session.transaction;
     delete session.transaction;
@@ -223,6 +305,7 @@ const server = createServer(async (req, res) => {
       console.log('Low:', ipOf(req), req.headers['user-agent']);
     }
     session.human = { answer, until: Date.now() + KEEP_MS, ip: ipOf(req) };
+    await sendToGa4(answer, form.get('ga_client_id'), form.get('ga_session_id'));
     return send(res, 204, '');
   }
 

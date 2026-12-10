@@ -54,6 +54,7 @@ async function standIn (answer) {
         method: req.method,
         path: req.url,
         headers: req.headers,
+        body,
         form: new URLSearchParams(body)
       };
       calls.push(call);
@@ -187,11 +188,20 @@ afterEach(async () => {
 async function setUp (file, answer, env) {
   const cloud = await standIn(answer);
   running.push(cloud.close);
+  if (env === GA4_ENV) {
+    env = {
+      _51DEGREES_GA4_MEASUREMENT_ID: 'G-TEST123',
+      _51DEGREES_GA4_API_SECRET: GA4_SECRET,
+      _51DEGREES_GA4_ENDPOINT: cloud.base.replace('/api/v4/', '/mp/collect')
+    };
+  }
   const example = await start(file, cloud.base, env);
   running.push(example.stop);
   return { cloud, example };
 }
 
+const GA4_SECRET = 'NotARealGa4ApiSecret';
+const GA4_ENV = { useTheStandInForGa4: true };
 const redeemed = (status, humanConfidence) => () =>
   ({ body: { status, humanConfidence } });
 
@@ -267,6 +277,59 @@ describe('the step 1 gate', () => {
     await post(visit, sealed);
     expect(cloud.calls.length).toBe(0);
     expect((await visit('/products/1')).headers.get('location')).toBe('/challenge');
+  });
+
+  test.each([
+    ['High', redeemed('success', 'High')],
+    ['Medium when the cloud does not answer', () => undefined]
+  ])('sends %s to GA4 as the page event with its client and session IDs', async (name, answer) => {
+    const level = name.split(' ')[0];
+    const { cloud, example } = await setUp(STEP1, (call) =>
+      call.path.startsWith('/mp/collect') ? { status: 204, body: '' } : answer(call), GA4_ENV);
+    const visit = browser(example.url);
+    const html = await (await visit('/products/1')).text();
+    expect(html).toContain('googletagmanager.com/gtag/js?id=G-TEST123');
+    expect(html).toContain('send_page_view: false');
+    expect(html).not.toContain(GA4_SECRET);
+    await visit('/human-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'humanconfidence=' + SEALED +
+        '&ga_client_id=1234567890.1765380000&ga_session_id=1765380000'
+    });
+    const sent = cloud.calls.filter((c) => c.path.startsWith('/mp/collect'));
+    expect(sent.length).toBe(1);
+    const url = new URL(sent[0].path, 'http://localhost');
+    expect(url.searchParams.get('measurement_id')).toBe('G-TEST123');
+    expect(url.searchParams.get('api_secret')).toBe(GA4_SECRET);
+    expect(sent[0].headers['content-type']).toBe('application/json');
+    expect(JSON.parse(sent[0].body)).toEqual({
+      client_id: '1234567890.1765380000',
+      events: [{
+        name: 'fod',
+        params: { derived_humanconfidence: level, session_id: 1765380000 }
+      }]
+    });
+  }, 10000);
+
+  test.each([
+    ['without the GA4 settings', {}, '&ga_client_id=1.2'],
+    ['without a client ID', null, ''],
+    ['with a client ID that is not one', null, '&ga_client_id=' + encodeURIComponent('x"><script>')]
+  ])('sends nothing to GA4 %s', async (name, env, extra) => {
+    const { cloud, example } = await setUp(STEP1, (call) =>
+      call.path.startsWith('/mp/collect') ? { status: 204, body: '' } : redeemed('success', 'High')(call),
+    env || GA4_ENV);
+    const visit = browser(example.url);
+    const html = await (await visit('/products/1')).text();
+    if (env) expect(html).not.toContain('googletagmanager');
+    await visit('/human-check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: 'humanconfidence=' + SEALED + extra
+    });
+    expect(cloud.calls.filter((c) => c.path.startsWith('/mp/collect')).length).toBe(0);
+    expect((await visit('/products/1')).status).toBe(200);
   });
 
   test('never sends a value from a session with no transaction', async () => {

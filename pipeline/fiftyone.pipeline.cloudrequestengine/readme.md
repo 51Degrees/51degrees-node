@@ -192,6 +192,10 @@ the server code on the Human Confidence cloud guide.
   with a random transaction kept in the session. Its server redeems the
   sealed result at `hc/redeem` with the License Key, and keeps the level
   for 30 minutes. A cloud that can't be reached in 2 seconds gives Medium.
+  With `_51DEGREES_GA4_MEASUREMENT_ID` and `_51DEGREES_GA4_API_SECRET` set,
+  the holding page sends its GA4 client ID and session ID with the sealed
+  value, and the server sends the level to GA4 as `derived_humanconfidence`
+  on the page's `fod` event, through the Measurement Protocol.
 - The [Human Confidence JA4 gate](examples/human-confidence-ja4-gate/server.js)
   is for a host whose TLS terminator reports the visitor's JA4 and HTTP/2
   settings. It has no holding page, and sends those with the visitor's
