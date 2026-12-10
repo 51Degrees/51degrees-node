@@ -97,15 +97,18 @@ async function start (file, base, env = {}) {
       probe.close(() => resolve(port));
     });
   });
+  // The test's own environment, as the other example tests pass it, with
+  // the gate's settings set here and no header names left from it.
+  const environment = Object.assign({}, process.env);
+  delete environment._51DEGREES_JA4_HEADER;
+  delete environment._51DEGREES_H2_HEADER;
   const child = spawn(process.execPath, [file], {
-    env: {
-      PATH: process.env.PATH,
+    env: Object.assign(environment, {
       _51DEGREES_CLOUD_ENDPOINT: base,
       _51DEGREES_LICENSE_KEY: LICENSE,
       _51DEGREES_RESOURCE_KEY: RESOURCE,
-      _51DEGREES_EXAMPLE_HTTP_PORTS: String(port),
-      ...env
-    }
+      _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+    }, env)
   });
   const printed = { out: '', err: '' };
   child.stdout.on('data', (chunk) => { printed.out += chunk; });
