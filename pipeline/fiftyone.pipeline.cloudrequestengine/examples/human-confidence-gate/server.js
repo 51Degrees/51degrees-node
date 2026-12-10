@@ -1,0 +1,275 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+// A Human Confidence gate in front of a retailer's product pages and price
+// API, using only Node.js. Run it, then open
+// http://localhost:5151/products/1
+//
+//   _51DEGREES_RESOURCE_KEY=... _51DEGREES_LICENSE_KEY=... node server.js
+//
+// Environment variables:
+//   _51DEGREES_RESOURCE_KEY        goes in the holding page
+//   _51DEGREES_LICENSE_KEY         stays on the server, and redeems
+//   _51DEGREES_CLOUD_ENDPOINT      the API base, ending /api/v4/
+//   _51DEGREES_EXAMPLE_HTTP_PORTS  the port, 5151 unless set
+const { randomBytes } = require('crypto');
+const { createServer } = require('http');
+
+const CLOUD = (process.env._51DEGREES_CLOUD_ENDPOINT ||
+  'https://cloud.51degrees.com/api/v4/').replace(/\/*$/, '/');
+const LICENSE = process.env._51DEGREES_LICENSE_KEY; // stays on the server
+const RESOURCE = process.env._51DEGREES_RESOURCE_KEY || ''; // goes in the page
+const PORT = Number(
+  (process.env._51DEGREES_EXAMPLE_HTTP_PORTS || '5151').split(',')[0]);
+const KEEP_MS = 30 * 60 * 1000; // check again after 30 minutes
+const TIMEOUT_MS = 2000; // a slow cloud can't hold up the website longer
+const MAX_SEALED = 16384; // larger than any sealed value, never sent
+
+/**
+ * Redeems a sealed value with the cloud, for the session's transaction.
+ *
+ * @param {string} sealed the sealed value the page sent
+ * @param {string|undefined} transaction the session's transaction value
+ * @returns {Promise<string|undefined>} High, Medium or Low, or undefined
+ * when the cloud can't be reached or doesn't answer in 2 seconds
+ */
+async function redeem (sealed, transaction) {
+  // An empty or oversized value is never sent, and counts as Medium. So is
+  // a value from a session with no transaction, which can't be tied to it.
+  if (!sealed || Buffer.byteLength(sealed) > MAX_SEALED || !transaction) {
+    return 'Medium';
+  }
+  let response;
+  try {
+    response = await fetch(CLOUD + 'hc/redeem', {
+      method: 'POST',
+      // The License Key goes in a header, never the URL or the page.
+      headers: { 'X-51D-License-Key': LICENSE },
+      // The cloud redeems the value only for the transaction it was made for.
+      body: new URLSearchParams({ sealedResult: sealed, transaction }),
+      signal: AbortSignal.timeout(TIMEOUT_MS)
+    });
+  } catch {
+    return undefined;
+  }
+  // An error status counts as Medium.
+  if (!response.ok) return 'Medium';
+  try {
+    const json = await response.json();
+    // Any status other than success counts as Medium.
+    return json.status === 'success' &&
+      ['High', 'Medium', 'Low'].includes(json.humanConfidence)
+      ? json.humanConfidence
+      : 'Medium';
+  } catch {
+    // An answer that isn't JSON counts as Medium.
+    return 'Medium';
+  }
+}
+
+/**
+ * The page an unchecked session gets. It loads the 51Degrees script with
+ * the Resource Key and the session's transaction value, posts the sealed
+ * value to /human-check, and reloads.
+ *
+ * @param {string} transaction the session's transaction value
+ * @returns {string} the page
+ */
+function holdingPage (transaction) {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>One moment</title></head>
+<body><p>One moment, please.</p>
+<script src="${CLOUD}${encodeURIComponent(RESOURCE)}.js?transaction=${encodeURIComponent(transaction)}"></script>
+<script>
+var sent = false;
+function send(value) {
+  if (sent) return;
+  sent = true;
+  fetch('/human-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'humanconfidence=' + encodeURIComponent(value || '')
+  }).finally(function () { location.reload(); });
+}
+// If the script hasn't completed after 10 seconds, carry on without it.
+setTimeout(function () { send(''); }, 10000);
+if (typeof fod !== 'undefined') {
+  fod.complete(function (data) {
+    send(data.derived && data.derived.humanconfidence);
+  });
+}
+</script></body></html>`;
+}
+
+// Each session is kept on the server, under a random id in its cookie.
+const sessions = new Map();
+
+/**
+ * The request's session, or a new one with a cookie set on the response.
+ *
+ * @param {import('http').IncomingMessage} req the request
+ * @param {import('http').ServerResponse} res the response
+ * @returns {object} the session
+ */
+function sessionOf (req, res) {
+  const id = /(?:^|;\s*)sid=([0-9a-f]{64})/.exec(req.headers.cookie || '');
+  if (id && sessions.has(id[1])) return sessions.get(id[1]);
+  const fresh = randomBytes(32).toString('hex');
+  const session = {};
+  sessions.set(fresh, session);
+  res.setHeader('Set-Cookie',
+    `sid=${fresh}; Path=/; HttpOnly; SameSite=Lax`);
+  return session;
+}
+
+/**
+ * The visitor's IP address. Behind a load balancer or CDN, take it from the
+ * header yours sets instead.
+ *
+ * @param {import('http').IncomingMessage} req the request
+ * @returns {string} the address
+ */
+function ipOf (req) {
+  return req.socket.remoteAddress;
+}
+
+/**
+ * The session's answer, if it's still fresh and was given for this IP
+ * address. Otherwise undefined, and the session counts as unchecked.
+ *
+ * @param {object} session the session
+ * @param {import('http').IncomingMessage} req the request
+ * @returns {object|undefined} the answer
+ */
+function checked (session, req) {
+  const human = session.human;
+  return human && human.until > Date.now() && human.ip === ipOf(req)
+    ? human
+    : undefined;
+}
+
+/**
+ * Sends an answer.
+ *
+ * @param {import('http').ServerResponse} res the response
+ * @param {number} status the status code
+ * @param {string} body the body
+ * @param {object} [headers] more headers
+ */
+function send (res, status, body, headers = {}) {
+  res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8', ...headers });
+  res.end(body);
+}
+
+/**
+ * Reads a form body of up to 64 KB.
+ *
+ * @param {import('http').IncomingMessage} req the request
+ * @returns {Promise<URLSearchParams>} the form
+ */
+function formOf (req) {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 65536) req.destroy();
+    });
+    req.on('end', () => resolve(new URLSearchParams(body)));
+    req.on('error', reject);
+  });
+}
+
+// Printed when the server starts, with links to follow up.
+const FIND_OUT_MORE = [
+  'Find out more:',
+  '\tThe Pipeline API: https://github.com/51Degrees/51degrees-node/tree/main/pipeline',
+  '\tThis gate, explained: https://51degrees.com/documentation/_services__cloud__human_confidence.html?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-gate-server.js&utm_term=find-out-more-guide',
+  '\tHuman Confidence quick start: https://51degrees.com/documentation/_human_confidence__quickstart.html?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-gate-server.js&utm_term=find-out-more-quickstart',
+  '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-gate-server.js&utm_term=find-out-more-contact'
+].join('\n');
+
+const server = createServer(async (req, res) => {
+  const session = sessionOf(req, res);
+  const path = new URL(req.url, 'http://localhost').pathname;
+
+  // The holding page posts the sealed value here.
+  if (req.method === 'POST' && path === '/human-check') {
+    const sealed = (await formOf(req)).get('humanconfidence') || '';
+    // Take the transaction value out of the session, so it's used once.
+    const transaction = session.transaction;
+    delete session.transaction;
+    const answer = await redeem(sealed, transaction);
+    if (answer === undefined) {
+      // The cloud could not answer. Let the visitor through for the next
+      // page, and check again after that.
+      console.error('51Degrees: the cloud could not be reached.');
+      session.pass = true;
+    } else {
+      if (answer === 'Low') {
+        console.log('Low:', ipOf(req), req.headers['user-agent']);
+      }
+      session.human = { answer, until: Date.now() + KEEP_MS, ip: ipOf(req) };
+    }
+    return send(res, 204, '');
+  }
+
+  // Pages for people. Unchecked sessions get the holding page first.
+  if (req.method === 'GET' && /^\/products\/[^/]+$/.test(path)) {
+    if (session.pass) {
+      delete session.pass;
+      return send(res, 200, 'Product page with prices');
+    }
+    const human = checked(session, req);
+    if (!human) {
+      // A random value ties the sealed value the page gets to this session.
+      session.transaction ??= randomBytes(32).toString('hex');
+      return send(res, 200, holdingPage(session.transaction),
+        { 'Cache-Control': 'no-store' });
+    }
+    if (human.answer === 'High') {
+      return send(res, 200, 'Product page with prices');
+    }
+    return send(res, 302, '', {
+      Location: human.answer === 'Low' ? '/automated-access' : '/challenge'
+    });
+  }
+
+  // APIs answer only sessions the gate has let in.
+  if (req.method === 'GET' && /^\/api\/prices\/[^/]+$/.test(path)) {
+    if (checked(session, req)?.answer !== 'High') return send(res, 403, '');
+    return send(res, 200, JSON.stringify({ price: 19.99 }),
+      { 'Content-Type': 'application/json' });
+  }
+  if (req.method === 'GET' && path === '/challenge') {
+    return send(res, 200, 'Your CAPTCHA, sign-in, or notice goes here.');
+  }
+  if (req.method === 'GET' && path === '/automated-access') {
+    return send(res, 200, 'This page is for people. To use our prices in ' +
+      'software, ask us about a data license.');
+  }
+  send(res, 404, 'Not found');
+});
+
+server.listen(PORT, () => {
+  console.log(`Open http://localhost:${PORT}/products/1`);
+  console.log(FIND_OUT_MORE);
+});

@@ -1,0 +1,349 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+// The two Human Confidence gate examples, each started as its own process,
+// as a person starts it, with _51DEGREES_CLOUD_ENDPOINT naming a stand-in
+// for the cloud on this machine. No real cloud service is called.
+
+const { spawn } = require('child_process');
+const http = require('http');
+const path = require('path');
+
+const EXAMPLES = path.join(__dirname, '..', 'examples');
+const STEP1 = path.join(EXAMPLES, 'human-confidence-gate', 'server.js');
+const JA4 = path.join(EXAMPLES, 'human-confidence-ja4-gate', 'server.js');
+const LICENSE = 'AQTestLicenseKey';
+const RESOURCE = 'AQTestResourceKey';
+const SEALED = 'sealedResultNotReal_0123456789';
+
+/**
+ * Starts a stand-in for the cloud that records each call and answers it.
+ *
+ * @param {function(object): object|undefined} answer given the call,
+ * returns {status, body} to send, or undefined to send nothing at all
+ * @returns {Promise<object>} the stand-in, with its base address, the
+ * calls made, and close
+ */
+async function standIn (answer) {
+  const calls = [];
+  const sockets = new Set();
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      const call = {
+        method: req.method,
+        path: req.url,
+        headers: req.headers,
+        form: new URLSearchParams(body)
+      };
+      calls.push(call);
+      const reply = answer(call);
+      if (!reply) return; // no answer, so the caller's limit runs out
+      res.writeHead(reply.status || 200,
+        { 'Content-Type': 'application/json' });
+      res.end(typeof reply.body === 'string'
+        ? reply.body
+        : JSON.stringify(reply.body));
+    });
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    base: `http://127.0.0.1:${server.address().port}/api/v4/`,
+    calls,
+    close: () => {
+      for (const socket of sockets) socket.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    }
+  };
+}
+
+/**
+ * Starts an example with the stand-in as its cloud, on a free port.
+ *
+ * @param {string} file the example's server file
+ * @param {string} base the stand-in's API base
+ * @param {object} [env] more environment variables
+ * @returns {Promise<object>} the running example, with its address, what
+ * it printed, and stop
+ */
+async function start (file, base, env = {}) {
+  const port = await new Promise((resolve) => {
+    const probe = http.createServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+  const child = spawn(process.execPath, [file], {
+    env: {
+      PATH: process.env.PATH,
+      _51DEGREES_CLOUD_ENDPOINT: base,
+      _51DEGREES_LICENSE_KEY: LICENSE,
+      _51DEGREES_RESOURCE_KEY: RESOURCE,
+      _51DEGREES_EXAMPLE_HTTP_PORTS: String(port),
+      ...env
+    }
+  });
+  const printed = { out: '', err: '' };
+  child.stdout.on('data', (chunk) => { printed.out += chunk; });
+  child.stderr.on('data', (chunk) => { printed.err += chunk; });
+  await new Promise((resolve, reject) => {
+    const wait = setInterval(() => {
+      if (printed.out.includes('Open http://localhost:')) {
+        clearInterval(wait);
+        resolve();
+      }
+    }, 20);
+    child.on('exit', () => {
+      clearInterval(wait);
+      reject(new Error(printed.err));
+    });
+  });
+  return {
+    url: `http://127.0.0.1:${port}`,
+    printed,
+    stop: () => new Promise((resolve) => {
+      child.on('exit', resolve);
+      child.kill();
+    })
+  };
+}
+
+/**
+ * A browser stand-in that keeps the session cookie between requests.
+ *
+ * @param {string} base the example's address
+ * @param {object} [headers] headers sent with every request
+ * @returns {function(string, object): Promise<Response>} makes a request
+ */
+function browser (base, headers = {}) {
+  let cookie = '';
+  return async (route, options = {}) => {
+    const response = await fetch(base + route, {
+      redirect: 'manual',
+      ...options,
+      headers: { ...headers, ...(options.headers || {}), cookie }
+    });
+    const set = response.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    return response;
+  };
+}
+
+/**
+ * Posts a sealed value to /human-check, as the holding page does.
+ *
+ * @param {Function} visit the browser stand-in
+ * @param {string} sealed the value
+ * @returns {Promise<Response>} the answer
+ */
+function post (visit, sealed) {
+  return visit('/human-check', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: 'humanconfidence=' + encodeURIComponent(sealed)
+  });
+}
+
+const running = [];
+afterEach(async () => {
+  while (running.length) await running.pop()();
+});
+
+/**
+ * Starts a stand-in and an example using it, both stopped after the test.
+ *
+ * @param {string} file the example's server file
+ * @param {Function} answer the stand-in's answer function
+ * @param {object} [env] more environment variables
+ * @returns {Promise<object>} the stand-in and the example
+ */
+async function setUp (file, answer, env) {
+  const cloud = await standIn(answer);
+  running.push(cloud.close);
+  const example = await start(file, cloud.base, env);
+  running.push(example.stop);
+  return { cloud, example };
+}
+
+const redeemed = (status, humanConfidence) => () =>
+  ({ body: { status, humanConfidence } });
+
+describe('the step 1 gate', () => {
+  test('sends an unchecked session the holding page with its transaction', async () => {
+    const { example } = await setUp(STEP1, redeemed('success', 'High'));
+    const visit = browser(example.url);
+    const page = await visit('/products/1');
+    expect(page.headers.get('cache-control')).toBe('no-store');
+    const html = await page.text();
+    const transaction = /\.js\?transaction=([0-9a-f]{64})"/.exec(html);
+    expect(transaction).not.toBeNull();
+    expect(html).toContain(`/api/v4/${RESOURCE}.js`);
+    expect(html).toContain('10000');
+    // A reload keeps the same transaction until it is used.
+    expect(await (await visit('/products/1')).text()).toContain(transaction[1]);
+  });
+
+  test('redeems with the License Key in a header and the transaction once', async () => {
+    const { cloud, example } = await setUp(STEP1, redeemed('success', 'High'));
+    const visit = browser(example.url);
+    const html = await (await visit('/products/1')).text();
+    const transaction = /transaction=([0-9a-f]{64})/.exec(html)[1];
+    expect((await post(visit, SEALED)).status).toBe(204);
+    const call = cloud.calls[0];
+    expect(call.path).toBe('/api/v4/hc/redeem');
+    expect(call.headers['x-51d-license-key']).toBe(LICENSE);
+    expect(call.form.get('sealedResult')).toBe(SEALED);
+    expect(call.form.get('transaction')).toBe(transaction);
+    expect(call.path).not.toContain(LICENSE);
+    expect((await visit('/products/1')).status).toBe(200);
+    expect(await (await visit('/api/prices/1')).json()).toEqual({ price: 19.99 });
+    // The transaction was used, so a second value has none and is not sent.
+    await post(visit, SEALED);
+    expect(cloud.calls.length).toBe(1);
+  });
+
+  test.each([
+    ['Low', '/automated-access', redeemed('success', 'Low')],
+    ['Medium', '/challenge', redeemed('success', 'Medium')],
+    ['a status other than success', '/challenge', redeemed('replayed', 'High')],
+    ['an error status', '/challenge', () => ({ status: 500, body: { status: 'success', humanConfidence: 'High' } })],
+    ['an answer that is not JSON', '/challenge', () => ({ body: 'not json' })]
+  ])('sends %s to %s', async (name, location, answer) => {
+    const { example } = await setUp(STEP1, answer);
+    const visit = browser(example.url);
+    await visit('/products/1');
+    await post(visit, SEALED);
+    const page = await visit('/products/1');
+    expect(page.status).toBe(302);
+    expect(page.headers.get('location')).toBe(location);
+    expect((await visit('/api/prices/1')).status).toBe(403);
+  });
+
+  test('lets the visitor through once when the cloud does not answer in time', async () => {
+    const { example } = await setUp(STEP1, () => undefined);
+    const visit = browser(example.url);
+    await visit('/products/1');
+    const started = Date.now();
+    await post(visit, SEALED);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(await (await visit('/products/1')).text()).toBe('Product page with prices');
+    expect(await (await visit('/products/1')).text()).toContain('One moment');
+  }, 10000);
+
+  test.each([
+    ['an empty value', ''],
+    ['an oversized value', 'x'.repeat(16385)]
+  ])('never sends %s, and counts it as Medium', async (name, sealed) => {
+    const { cloud, example } = await setUp(STEP1, redeemed('success', 'High'));
+    const visit = browser(example.url);
+    await visit('/products/1');
+    await post(visit, sealed);
+    expect(cloud.calls.length).toBe(0);
+    expect((await visit('/products/1')).headers.get('location')).toBe('/challenge');
+  });
+
+  test('never sends a value from a session with no transaction', async () => {
+    const { cloud, example } = await setUp(STEP1, redeemed('success', 'High'));
+    const visit = browser(example.url);
+    await post(visit, SEALED);
+    expect(cloud.calls.length).toBe(0);
+  });
+});
+
+const KEYS = ['header.user-agent', 'header.accept-language', 'header.protocol',
+  'header.signature', 'header.ja4', 'header.h2', 'query.user-agent'];
+const ja4Answer = (humanconfidence) => (call) => call.path.endsWith('evidencekeys')
+  ? { body: KEYS }
+  : { body: { derived: { humanconfidence } } };
+const MEASURED = {
+  'x-ja4': 't13d1516h2_8daaf6152771_02713d6af862',
+  'x-h2': '1:65536;2:0;4:6291456;6:262144|15663105|0|m,a,s,p'
+};
+const JA4_ENV = { _51DEGREES_JA4_HEADER: 'x-ja4', _51DEGREES_H2_HEADER: 'x-h2' };
+
+describe('the JA4 gate', () => {
+  test('sends only the listed headers, the measured values and client-ip last', async () => {
+    const { cloud, example } = await setUp(JA4, ja4Answer('High'), JA4_ENV);
+    const visit = browser(example.url, {
+      ...MEASURED,
+      'user-agent': 'A browser',
+      'accept-language': 'en-GB',
+      protocol: 'forged',
+      signature: 'forged',
+      ja4: 'forged',
+      authorization: 'secret'
+    });
+    expect((await visit('/products/1')).status).toBe(200);
+    const call = cloud.calls.find((c) => c.path.endsWith('/json'));
+    const keys = [...call.form.keys()];
+    expect(call.form.get('user-agent')).toBe('A browser');
+    expect(call.form.get('accept-language')).toBe('en-GB');
+    expect(call.form.get('ja4')).toBe(MEASURED['x-ja4']);
+    expect(call.form.get('h2')).toBe(MEASURED['x-h2']);
+    expect(call.form.get('license')).toBe(LICENSE);
+    expect(call.form.get('values'))
+      .toBe('derived.humanconfidence,derived.humanconfidencesource');
+    for (const name of ['protocol', 'signature', 'authorization']) {
+      expect(call.form.has(name)).toBe(false);
+    }
+    expect(keys[keys.length - 1]).toBe('client-ip');
+    expect(call.path).not.toContain(LICENSE);
+  });
+
+  test('keeps the answer for the same visitor and asks again for another', async () => {
+    const { cloud, example } = await setUp(JA4, ja4Answer('High'), JA4_ENV);
+    const visit = browser(example.url, MEASURED);
+    await visit('/products/1');
+    await visit('/products/1');
+    expect((await visit('/api/prices/1')).status).toBe(200);
+    const asked = () => cloud.calls.filter((c) => c.path.endsWith('/json')).length;
+    expect(asked()).toBe(1);
+    await visit('/products/1', { headers: { 'x-ja4': 'another' } });
+    expect(asked()).toBe(2);
+  });
+
+  test.each([
+    ['Low', '/automated-access', ja4Answer('Low')],
+    ['no value', '/challenge', ja4Answer(null)],
+    ['an error status', '/challenge', (call) => call.path.endsWith('evidencekeys')
+      ? { body: KEYS }
+      : { status: 500, body: {} }]
+  ])('sends %s to %s', async (name, location, answer) => {
+    const { example } = await setUp(JA4, answer, JA4_ENV);
+    const visit = browser(example.url, MEASURED);
+    const page = await visit('/products/1');
+    expect(page.headers.get('location')).toBe(location);
+    expect((await visit('/api/prices/1')).status).toBe(403);
+  });
+
+  test('lets the visitor through when the cloud does not answer in time', async () => {
+    const { example } = await setUp(JA4, () => undefined, JA4_ENV);
+    const visit = browser(example.url, MEASURED);
+    expect(await (await visit('/products/1')).text()).toBe('Product page with prices');
+    expect((await visit('/api/prices/1')).status).toBe(403);
+  }, 10000);
+});
