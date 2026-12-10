@@ -275,7 +275,8 @@ describe('the step 1 gate', () => {
 });
 
 const KEYS = ['header.user-agent', 'header.accept-language', 'header.protocol',
-  'header.signature', 'header.ja4', 'header.h2', 'query.user-agent'];
+  'header.signature', 'header.ja4', 'header.h2', 'header.client-ip',
+  'query.user-agent'];
 const ja4Answer = (humanconfidence) => (call) => call.path.endsWith('evidencekeys')
   ? { body: KEYS }
   : { body: { derived: { humanconfidence } } };
@@ -295,7 +296,8 @@ describe('the JA4 gate', () => {
       protocol: 'forged',
       signature: 'forged',
       ja4: 'forged',
-      authorization: 'secret'
+      authorization: 'secret',
+      'client-ip': '203.0.113.9'
     });
     expect((await visit('/products/1')).status).toBe(200);
     const call = cloud.calls.find((c) => c.path.endsWith('/json'));
@@ -310,7 +312,9 @@ describe('the JA4 gate', () => {
     for (const name of ['protocol', 'signature', 'authorization']) {
       expect(call.form.has(name)).toBe(false);
     }
+    // Sent once, last, as the connection's address, never the visitor's.
     expect(keys[keys.length - 1]).toBe('client-ip');
+    expect(call.form.getAll('client-ip')).toEqual(['127.0.0.1']);
     expect(call.path).not.toContain(LICENSE);
   });
 
