@@ -122,8 +122,8 @@ function visitor (req) {
  * Asks the cloud for the visitor's Human Confidence.
  *
  * @param {import('http').IncomingMessage} req the request
- * @returns {Promise<object|undefined>} the answer to keep in the session,
- * or undefined when the cloud can't be reached or doesn't answer in time
+ * @returns {Promise<object>} the answer to keep in the session. Medium
+ * when the cloud can't be reached or doesn't answer in time
  */
 async function humanCheck (req) {
   const { ip, ja4, h2 } = visitor(req);
@@ -153,8 +153,9 @@ async function humanCheck (req) {
       answer = json?.derived?.humanconfidence ?? 'Medium';
     }
   } catch (error) {
+    // The cloud couldn't be reached in time, so the value is Medium.
     console.error('51Degrees:', error.message);
-    return undefined;
+    answer = 'Medium';
   }
   if (answer === 'Low') console.log('Low:', ip, req.headers['user-agent']);
   return { answer, until: Date.now() + KEEP_MS, ip, ja4, h2 };
@@ -230,9 +231,6 @@ const server = createServer(async (req, res) => {
     let human = checked(session, req);
     if (!human) {
       human = await humanCheck(req);
-      // The cloud could not answer. Let the visitor through for this page,
-      // and ask again on the next request.
-      if (!human) return send(res, 200, 'Product page with prices');
       session.human = human;
     }
     if (human.answer === 'High') {

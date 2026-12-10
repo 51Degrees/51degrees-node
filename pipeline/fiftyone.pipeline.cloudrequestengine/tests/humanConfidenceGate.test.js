@@ -243,15 +243,15 @@ describe('the step 1 gate', () => {
     expect((await visit('/api/prices/1')).status).toBe(403);
   });
 
-  test('lets the visitor through once when the cloud does not answer in time', async () => {
+  test('counts a cloud that does not answer in time as Medium', async () => {
     const { example } = await setUp(STEP1, () => undefined);
     const visit = browser(example.url);
     await visit('/products/1');
     const started = Date.now();
     await post(visit, SEALED);
     expect(Date.now() - started).toBeLessThan(4000);
-    expect(await (await visit('/products/1')).text()).toBe('Product page with prices');
-    expect(await (await visit('/products/1')).text()).toContain('One moment');
+    expect((await visit('/products/1')).headers.get('location')).toBe('/challenge');
+    expect((await visit('/api/prices/1')).status).toBe(403);
   }, 10000);
 
   test.each([
@@ -340,10 +340,10 @@ describe('the JA4 gate', () => {
     expect((await visit('/api/prices/1')).status).toBe(403);
   });
 
-  test('lets the visitor through when the cloud does not answer in time', async () => {
+  test('counts a cloud that does not answer in time as Medium', async () => {
     const { example } = await setUp(JA4, () => undefined, JA4_ENV);
     const visit = browser(example.url, MEASURED);
-    expect(await (await visit('/products/1')).text()).toBe('Product page with prices');
+    expect((await visit('/products/1')).headers.get('location')).toBe('/challenge');
     expect((await visit('/api/prices/1')).status).toBe(403);
   }, 10000);
 });

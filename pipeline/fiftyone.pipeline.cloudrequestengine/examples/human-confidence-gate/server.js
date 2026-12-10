@@ -49,8 +49,8 @@ const MAX_SEALED = 16384; // larger than any sealed value, never sent
  *
  * @param {string} sealed the sealed value the page sent
  * @param {string|undefined} transaction the session's transaction value
- * @returns {Promise<string|undefined>} High, Medium or Low, or undefined
- * when the cloud can't be reached or doesn't answer in 2 seconds
+ * @returns {Promise<string>} High, Medium or Low. Medium when the cloud
+ * can't be reached or doesn't answer in 2 seconds
  */
 async function redeem (sealed, transaction) {
   // An empty or oversized value is never sent, and counts as Medium. So is
@@ -69,7 +69,8 @@ async function redeem (sealed, transaction) {
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
   } catch {
-    return undefined;
+    // The cloud couldn't be reached in time, so the value is Medium.
+    return 'Medium';
   }
   // An error status counts as Medium.
   if (!response.ok) return 'Medium';
@@ -218,26 +219,15 @@ const server = createServer(async (req, res) => {
     const transaction = session.transaction;
     delete session.transaction;
     const answer = await redeem(sealed, transaction);
-    if (answer === undefined) {
-      // The cloud could not answer. Let the visitor through for the next
-      // page, and check again after that.
-      console.error('51Degrees: the cloud could not be reached.');
-      session.pass = true;
-    } else {
-      if (answer === 'Low') {
-        console.log('Low:', ipOf(req), req.headers['user-agent']);
-      }
-      session.human = { answer, until: Date.now() + KEEP_MS, ip: ipOf(req) };
+    if (answer === 'Low') {
+      console.log('Low:', ipOf(req), req.headers['user-agent']);
     }
+    session.human = { answer, until: Date.now() + KEEP_MS, ip: ipOf(req) };
     return send(res, 204, '');
   }
 
   // Pages for people. Unchecked sessions get the holding page first.
   if (req.method === 'GET' && /^\/products\/[^/]+$/.test(path)) {
-    if (session.pass) {
-      delete session.pass;
-      return send(res, 200, 'Product page with prices');
-    }
     const human = checked(session, req);
     if (!human) {
       // A random value ties the sealed value the page gets to this session.
