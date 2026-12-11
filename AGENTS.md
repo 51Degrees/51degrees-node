@@ -384,16 +384,16 @@ The Selenium contract tests run on .NET, so `ci/setup-environment.ps1` leaves
 it installed when it frees disk space, and `ci/run-contract-tests.ps1`
 fails unless `dotnet test` reports a test that passed.
 
-The Human Confidence web example's live tests call the staging cloud, because
-the production cloud does not serve HumanConfidenceSource yet. Their files end
+The Human Confidence web example's live tests call the staging cloud, though
+the production cloud now serves HumanConfidenceSource. Their files end
 `.staging.integration.test.js`, and `npm run integration-test` leaves them
 out. common-ci's export step passes on only `_51DEGREES_` names and the CI
 secrets on its own list, so the staging names never reach the shared flow.
 The Cloud Human Confidence workflow
 (`.github/workflows/cloud-human-confidence.yml`) runs them nightly and on a
 pull request that changes the example or those tests, and fails when a name
-is empty or no test ran. Once production serves HumanConfidenceSource, the
-tests move back to `_51DEGREES_CLOUD_ENDPOINT` and the integration tests.
+is empty or no test ran. The tests can move back to
+`_51DEGREES_CLOUD_ENDPOINT` and the integration tests.
 
 ## Releases
 
