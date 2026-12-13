@@ -35,8 +35,46 @@ let received = [];
 // Errors the local usage receiver met unzipping what was sent, which each
 // test checks there are none of once it has finished.
 let receiveErrors = [];
-// Local server used to capture usage sent.
+// Local server used to capture usage sent, on a port the system chooses so
+// that nothing else on the machine can send to it.
 let server = null;
+// The address of the local server, which each test gives the element.
+let receiverUrl = null;
+
+// The longest a test waits for the usage it expects. It arrives within a
+// few milliseconds, so this leaves room for a slow runner.
+const ARRIVAL_LIMIT_MS = 10000;
+// How long a test waits once the usage it expects has arrived, so that usage
+// that should not have been sent arrives before the test checks the count.
+const QUIET_MS = 500;
+jest.setTimeout(ARRIVAL_LIMIT_MS + QUIET_MS + 5000);
+
+/**
+ * Waits until the local server has received the number of messages given,
+ * then for QUIET_MS more. Rejects when the server cannot read a message, or
+ * when the messages have not all arrived within ARRIVAL_LIMIT_MS.
+ *
+ * @param {number} count the number of messages expected
+ * @returns {Promise<void>} resolves once they have arrived
+ */
+function afterReceiving (count) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (receiveErrors.length > 0) {
+        reject(receiveErrors[0]);
+      } else if (received.length >= count) {
+        setTimeout(resolve, QUIET_MS);
+      } else if (Date.now() - started >= ARRIVAL_LIMIT_MS) {
+        reject(new Error(`${received.length} of ${count} messages arrived ` +
+          `within ${ARRIVAL_LIMIT_MS} ms`));
+      } else {
+        setTimeout(check, 10);
+      }
+    };
+    check();
+  });
+}
 
 /**
  * Local server used to capture usage data sent.
@@ -67,13 +105,16 @@ const requestListener = function (req, res) {
   });
 };
 
-beforeEach(() => {
+beforeEach(done => {
   received = [];
   receiveErrors = [];
   // Set up the local server. This is HTTP rather than HTTPS to avoid
   // having to use local certificates.
   server = http.createServer(requestListener);
-  server.listen(8080);
+  server.listen(0, '127.0.0.1', () => {
+    receiverUrl = `http://127.0.0.1:${server.address().port}/`;
+    done();
+  });
 });
 
 afterEach(() => {
@@ -87,7 +128,7 @@ afterEach(() => {
 test('share usage - data received', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -97,10 +138,10 @@ test('share usage - data received', done => {
   const flowData = pipeline.createFlowData();
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -110,7 +151,7 @@ test('share usage - data received', done => {
 test('share usage - data correct', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -120,7 +161,7 @@ test('share usage - data correct', done => {
   const flowData = pipeline.createFlowData();
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received[0]).not.toBeNull();
       expect(received[0].length).toBeGreaterThan(0);
       expect(received[0]).toMatch(new RegExp(`^<Devices version="${shareUsageVersion}"><Device>.*`));
@@ -130,7 +171,7 @@ test('share usage - data correct', done => {
       expect(received[0]).toContain(`<Platform>${process.platform} ${os.release()}</Platform>`);
       expect(received[0]).toContain('<FlowElement>ShareUsage</FlowElement>');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -141,7 +182,7 @@ test('share usage - data correct', done => {
 test('share usage - includes header', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -153,10 +194,10 @@ test('share usage - includes header', done => {
   flowData.evidence.add('header.user-agent', uaValue);
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received[0]).toContain(`<header Name="user-agent">${uaValue}</header>`);
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -167,7 +208,7 @@ test('share usage - includes header', done => {
 test('share usage - includes client ip', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -179,11 +220,11 @@ test('share usage - includes client ip', done => {
   flowData.evidence.add('server.client-ip', ip);
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain(`<ClientIP>${ip}</ClientIP>`);
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -194,7 +235,7 @@ test('share usage - includes client ip', done => {
 test('share usage - two events - first event', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 2,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -218,7 +259,7 @@ test('share usage - two events - first event', done => {
 test('share usage - two events - second event', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 2,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -232,12 +273,12 @@ test('share usage - two events - second event', done => {
 
   flowData1.process().then(() => {
     flowData2.process().then(() => {
-      setTimeout(() => {
+      afterReceiving(1).then(() => {
         expect(received.length).toBe(1);
         expect(received[0]).toContain('ua 1');
         expect(received[0]).toContain('ua 2');
         done();
-      }, 2000);
+      }).catch(done);
     });
   });
 });
@@ -250,7 +291,7 @@ test('share usage - two events - second event', done => {
 test('share usage - ignore headers', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     headerBlacklist: ['x-forwarded-for', 'forwarded-for']
   });
 
@@ -264,19 +305,19 @@ test('share usage - ignore headers', done => {
   flowData.evidence.add('header.forwarded-for', '2001::');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).not.toContain('x-forwarded-for');
       expect(received[0]).not.toContain('forwarded-for');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
 test('share usage - queue cleared', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -287,11 +328,11 @@ test('share usage - queue cleared', done => {
   flowData.evidence.add('header.user-agent', 'some user agent');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(usageEngine.shareData.length).toBe(0);
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -301,7 +342,7 @@ test('share usage - queue cleared', done => {
 test('share usage - session and sequence', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   // The JSON bundler needs a sequence number, which this stand-in gives
@@ -325,12 +366,12 @@ test('share usage - session and sequence', done => {
   flowData.evidence.add('query.sequence', '1');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('<SessionId>1</SessionId>');
       expect(received[0]).toContain('<Sequence>1</Sequence>');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -341,7 +382,7 @@ test('share usage - session and sequence', done => {
 test('share usage - sequence after the Sequence Element', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -353,12 +394,12 @@ test('share usage - sequence after the Sequence Element', done => {
   flowData.evidence.add('query.sequence', '1');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('<SessionId>1</SessionId>');
       expect(received[0]).toContain('<Sequence>2</Sequence>');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -373,7 +414,7 @@ test('share usage - sequence after the Sequence Element', done => {
 function sendAndCheck (userAgent, check, done) {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
   const pipeline = new PipelineBuilder()
     .add(usageEngine)
@@ -383,11 +424,11 @@ function sendAndCheck (userAgent, check, done) {
   flowData.evidence.add('header.user-agent', userAgent);
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       check(received[0]);
       done();
-    }, 2000);
+    }).catch(done);
   });
 }
 
@@ -402,11 +443,11 @@ test.each([
   ['a lone high surrogate', '1\ud8002', '1\\xd8002'],
   ['a lone low surrogate', '1\udc002', '1\\xdc002']
 ])('share usage - %s is written as \\x and four hex digits', (name, value, written) => {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     sendAndCheck(value, xml => {
       expect(xml).toContain(
         `<header Name="user-agent" escaped="true">${written}</header>`);
-    }, resolve);
+    }, error => error ? reject(error) : resolve());
   });
 });
 
@@ -505,7 +546,7 @@ test('share usage - escaped and truncated value', done => {
 test('share usage - send  more than once', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -519,7 +560,7 @@ test('share usage - send  more than once', done => {
 
   flowData1.process().then(() => {
     flowData2.process().then(() => {
-      setTimeout(() => {
+      afterReceiving(2).then(() => {
         expect(usageEngine.shareData.length).toBe(0);
         expect(received.length).toBe(2);
         // HTTP requests are asynchronous, so we can't guarantee the order
@@ -539,10 +580,10 @@ test('share usage - send  more than once', done => {
         expect(msg1Contains1 !== msg2Contains1).toBe(true);
         expect(msg1Contains2 !== msg2Contains2).toBe(true);
         done();
-      }, 6000);
+      }).catch(done);
     });
   });
-}, 15000);
+});
 
 /**
  * Check that small portion sharing is done correctly.
@@ -551,7 +592,7 @@ test('share usage - low percentage', function (done) {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 10,
     sharePercentage: 0.1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -567,9 +608,9 @@ test('share usage - low percentage', function (done) {
     requiredEvents++;
   }
 
-  // Wait for a few seconds to make sure the requests from usage
-  // sharing have completed as they are asynchronous.
-  setTimeout(() => {
+  // The requests from usage sharing are asynchronous, so wait until more
+  // than 10 have arrived.
+  afterReceiving(11).then(() => {
     // On average, the number of required events should be around
     // 100. However, as it's chance based it can vary
     // significantly. We only want to catch any gross errors so just
@@ -577,7 +618,7 @@ test('share usage - low percentage', function (done) {
     expect(received.length).toBeGreaterThan(10);
     expect(received.length).toBeLessThan(1000);
     done();
-  }, (3000));
+  }).catch(done);
 });
 
 /**
@@ -586,7 +627,7 @@ test('share usage - low percentage', function (done) {
 test('share usage - XML characters', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -597,7 +638,7 @@ test('share usage - XML characters', done => {
   flowData.evidence.add('header.user-agent', '"\'&><');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('&quot;');
       expect(received[0]).toContain('&apos;');
@@ -605,7 +646,7 @@ test('share usage - XML characters', done => {
       expect(received[0]).toContain('&gt;');
       expect(received[0]).toContain('&amp;');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -617,10 +658,10 @@ test.each([
   ['zero', 0, '0'],
   ['false', false, 'false']
 ])('share usage - %s is shared as its text', (name, value, written) => {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     sendAndCheck(value, xml => {
       expect(xml).toContain(`<header Name="user-agent">${written}</header>`);
-    }, resolve);
+    }, error => error ? reject(error) : resolve());
   });
 });
 
@@ -635,7 +676,7 @@ test.each([
 function sendEvidenceAndCheck (evidence, check, done) {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
   const pipeline = new PipelineBuilder()
     .add(usageEngine)
@@ -647,11 +688,11 @@ function sendEvidenceAndCheck (evidence, check, done) {
   }
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       check(received[0]);
       done();
-    }, 2000);
+    }).catch(done);
   });
 }
 
@@ -717,10 +758,10 @@ test.each([
 ])('share usage - ServerIP is %s', (name, interfaces, written) => {
   const networkInterfaces = jest.spyOn(os, 'networkInterfaces')
     .mockReturnValue(interfaces);
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     sendEvidenceAndCheck({ 'header.user-agent': 'a' }, xml => {
       expect(xml).toContain(`<ServerIP>${written}</ServerIP>`);
-    }, resolve);
+    }, error => error ? reject(error) : resolve());
   }).finally(() => networkInterfaces.mockRestore());
 });
 
@@ -732,7 +773,7 @@ test.each([
 test('share usage - default shares only accepted evidence', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -749,7 +790,7 @@ test('share usage - default shares only accepted evidence', done => {
   flowData.evidence.add('query.id.email', 'email value');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('<header Name="user-agent">some user agent</header>');
       expect(received[0]).toContain('<cookie Name="51d_screenpixelswidth">1080</cookie>');
@@ -759,7 +800,7 @@ test('share usage - default shares only accepted evidence', done => {
       expect(received[0]).not.toContain('password value');
       expect(received[0]).not.toContain('email value');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -771,7 +812,7 @@ test('share usage - default shares only accepted evidence', done => {
 test('share usage - never shared evidence', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -786,7 +827,7 @@ test('share usage - never shared evidence', done => {
   flowData.evidence.add('server.request-path', 'path value');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('some user agent');
       expect(received[0]).not.toContain('email value');
@@ -794,7 +835,7 @@ test('share usage - never shared evidence', done => {
       expect(received[0]).not.toContain('query string value');
       expect(received[0]).not.toContain('path value');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -806,7 +847,7 @@ test('share usage - never shared evidence', done => {
 test('share usage - share all', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     shareAll: true
   });
 
@@ -820,7 +861,7 @@ test('share usage - share all', done => {
   flowData.evidence.add('query.id.email', 'email value');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).not.toContain('cookie value');
       // A parameter is shared only when its name starts with 51D_ or the
@@ -828,7 +869,7 @@ test('share usage - share all', done => {
       expect(received[0]).not.toContain('campaign value');
       expect(received[0]).not.toContain('email value');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -839,7 +880,7 @@ test('share usage - share all', done => {
 test('share usage - parameter names with dots', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     shareAllQueryStringParameters: false,
     queryWhitelist: ['valid.email']
   });
@@ -853,13 +894,13 @@ test('share usage - parameter names with dots', done => {
   flowData.evidence.add('query.valid', 'first part value');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       // The parameter list changes nothing, so neither is shared.
       expect(received[0]).not.toContain('valid value');
       expect(received[0]).not.toContain('first part value');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -870,7 +911,7 @@ test('share usage - parameter names with dots', done => {
 test('share usage - session cookie', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     cookie: 'sessionid',
     trackSession: true
   });
@@ -885,7 +926,7 @@ test('share usage - session cookie', done => {
   flowData.evidence.add('cookie._ga', 'analytics value');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(usageEngine.keptEvidenceKeyFilter.filterEvidenceKey('cookie.sessionid')).toBe(true);
       expect(usageEngine.evidenceKeyFilter.filterEvidenceKey('cookie.sessionid')).toBeFalsy();
       expect(received.length).toBe(1);
@@ -893,7 +934,7 @@ test('share usage - session cookie', done => {
       expect(received[0]).not.toContain('session value');
       expect(received[0]).not.toContain('analytics value');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -905,7 +946,7 @@ test('share usage - session cookie', done => {
 test('share usage - session cookie without session tracking', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     cookie: 'sessionid'
   });
 
@@ -922,13 +963,13 @@ test('share usage - session cookie without session tracking', done => {
 
   flowData1.process().then(() => {
     flowData2.process().then(() => {
-      setTimeout(() => {
+      afterReceiving(1).then(() => {
         expect(received.length).toBe(1);
         expect(received[0]).not.toContain('session value');
         expect(usageEngine.keptEvidenceKeyFilter.filterEvidenceKey('cookie.sessionid')).toBe(false);
         expect(usageEngine.trackSession).toBe(false);
         done();
-      }, 2000);
+      }).catch(done);
     });
   });
 });
@@ -941,7 +982,7 @@ test('share usage - session cookie without session tracking', done => {
 test('share usage - session tracking', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/',
+    endpoint: receiverUrl,
     cookie: 'sessionid',
     trackSession: true
   });
@@ -963,13 +1004,13 @@ test('share usage - session tracking', done => {
   flowData1.process().then(() => {
     flowData2.process().then(() => {
       flowData3.process().then(() => {
-        setTimeout(() => {
+        afterReceiving(2).then(() => {
           expect(received.length).toBe(2);
           const all = received.join('\n');
           expect(all.split('repeated user agent').length - 1).toBe(2);
           expect(all).not.toContain('session value');
           done();
-        }, 2000);
+        }).catch(done);
       });
     });
   });
@@ -982,7 +1023,7 @@ test('share usage - session tracking', done => {
 test('share usage - repeat with new sequence not shared', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -1000,11 +1041,11 @@ test('share usage - repeat with new sequence not shared', done => {
 
   flowData1.process().then(() => {
     flowData2.process().then(() => {
-      setTimeout(() => {
+      afterReceiving(1).then(() => {
         expect(received.length).toBe(1);
         expect(received[0]).toContain('<SessionId>session 1</SessionId>');
         done();
-      }, 2000);
+      }).catch(done);
     });
   });
 });
@@ -1016,7 +1057,7 @@ test('share usage - repeat with new sequence not shared', done => {
 test('share usage - names the version of the Pipeline it runs', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -1027,13 +1068,13 @@ test('share usage - names the version of the Pipeline it runs', done => {
   flowData.evidence.add('header.user-agent', 'agent');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       const version = require('fiftyone.pipeline.core/package.json').version;
       expect(received.length).toBe(1);
       expect(received[0]).toContain(`<Version>${version}</Version>`);
       expect(received[0]).not.toContain('<Version>4.4.7</Version>');
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -1045,7 +1086,7 @@ test('share usage - names the version of the Pipeline it runs', done => {
 test('share usage - session id and sequence recorded whatever their case', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -1058,14 +1099,14 @@ test('share usage - session id and sequence recorded whatever their case', done 
   flowData.evidence.add('query.Sequence', '2');
 
   flowData.process().then(() => {
-    setTimeout(() => {
+    afterReceiving(1).then(() => {
       expect(received.length).toBe(1);
       expect(received[0]).toContain('<SessionId>the session</SessionId>');
       expect(received[0]).toContain('<Sequence>3</Sequence>');
       expect(received[0]).not.toMatch(/Name="session-id"/i);
       expect(received[0]).not.toMatch(/Name="sequence"/i);
       done();
-    }, 2000);
+    }).catch(done);
   });
 });
 
@@ -1078,7 +1119,7 @@ test('share usage - session id and sequence recorded whatever their case', done 
 test('share usage - a changed value in one session is shared with its sequence', done => {
   const usageEngine = new ShareUsage({
     requestedPackageSize: 1,
-    endpoint: 'http://127.0.0.1:8080/'
+    endpoint: receiverUrl
   });
 
   const pipeline = new PipelineBuilder()
@@ -1100,7 +1141,7 @@ test('share usage - a changed value in one session is shared with its sequence',
     .then(() => request('1', '1080'))
     .then(() => request('2', '1440'))
     .then(() => {
-      setTimeout(() => {
+      afterReceiving(2).then(() => {
         expect(received.length).toBe(2);
         const sequences = received.map(
           (xml) => xml.match(/<Sequence>(\d+)<\/Sequence>/)[1]);
@@ -1110,6 +1151,6 @@ test('share usage - a changed value in one session is shared with its sequence',
         }
         expect(received[1]).toContain('1440');
         done();
-      }, 2000);
+      }).catch(done);
     });
 });
