@@ -191,17 +191,24 @@ function quotedForLog (text) {
  * @typedef {import('./flowData')} FlowData
  */
 
+// The four Evidence keys the element's specification lists as accepted, in
+// lower case. It accepts no other key.
+const acceptedEvidence = [
+  'header.host',
+  'header.protocol',
+  'query.fod-js-object-name',
+  'query.fod-js-enable-cookies'
+];
+
 /**
- * The script reads the query string, and the host and protocol it calls
- * back to, so those are the evidence that can change it.
+ * Accepts the four keys the element's specification lists, in any letter
+ * case. It is a function rather than a list, so it adds no name to the
+ * Vary header of a client-side response.
  */
 class JSEvidenceKeyFilter extends EvidenceKeyFilter {
   filterEvidenceKey (key) {
     // Evidence keys ignore letter case.
-    const lower = String(key).toLowerCase();
-    return lower.startsWith('query.') ||
-      lower === 'header.host' ||
-      lower === 'header.protocol';
+    return acceptedEvidence.includes(String(key).toLowerCase());
   }
 }
 
@@ -289,9 +296,7 @@ class JavaScriptBuilderElement extends FlowElement {
     /**
      * The Evidence the element's specification lists as accepted, which
      * usage sharing counts as Evidence the Pipeline uses. The filter above
-     * also accepts every query string parameter, because the element writes
-     * each one into its script, and it decides the cache key, the ETag and
-     * the Vary header.
+     * accepts the same keys.
      *
      * @type {EvidenceKeyFilter}
      */
@@ -372,19 +377,20 @@ class JavaScriptBuilderElement extends FlowElement {
         'evidence. This is reported once.');
     }
 
-    // The parameters are the query evidence, each named by everything after
-    // the first dot of its key so that a name such as id.usage is kept whole,
-    // and leaving out the names in excludedParameters. The script joins
-    // them into its request body as they stand, so each name and value is
-    // encoded here. They are written with or without a callback URL, as the
-    // script reads them either way.
-    const evidence = this.evidenceKeyFilter.filterEvidence(
-      flowData.evidence.getAll()
-    );
+    // The parameters are the query evidence that a Flow Element in the
+    // Pipeline accepts, each named by everything after the first dot of its
+    // key so that a name such as id.usage is kept whole, and leaving out the
+    // names in excludedParameters. The script joins them into its request
+    // body as they stand, so each name and value is encoded here. They are
+    // written with or without a callback URL, as the script reads them
+    // either way.
+    const evidence = flowData.evidence.getAll();
+    const accepted = flowData.pipeline.evidenceKeyFilter;
     const scriptParameters = {};
     for (const key in evidence) {
       // Evidence keys ignore case, so the prefix and the excluded names do.
-      if (key.toLowerCase().startsWith('query.')) {
+      if (key.toLowerCase().startsWith('query.') &&
+        accepted.filterEvidenceKey(key)) {
         const name = key.substring('query.'.length);
         if (excludedParameters.indexOf(name.toLowerCase()) === -1) {
           scriptParameters[urlEncode(name)] = urlEncode(evidence[key]);

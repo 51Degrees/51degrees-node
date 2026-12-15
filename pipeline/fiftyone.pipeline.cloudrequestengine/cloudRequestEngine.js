@@ -568,6 +568,48 @@ function reportOldEndpointVariable (engine, flowData) {
 // the whole request and not a value to send, so it is left out.
 const webRequestKey = 'server.http-request';
 
+// Evidence that usage sharing never shares, whatever its configuration,
+// matched in any letter case as the whole key or after a dot. The request
+// to the cloud service leaves it out too, as the Processing section of
+// cloud-request-engine.md sets out.
+const neverSharedKeys = ['header.cookie', 'request-query', 'request-path'];
+
+// Evidence the request carries only where a Flow Element in the Pipeline
+// accepts that exact key, matched in the same way. The cloud service needs
+// these values to create a 51Did from a hashed email.
+const acceptedOnlyKeys = ['id.email', 'id.salt'];
+
+// The start of a cookie or query name that usage sharing always shares, in
+// lower case.
+const sharedNamePrefix = '51d_';
+
+/**
+ * Whether a key in lower case is one of the names given, as the whole key
+ * or after a dot.
+ *
+ * @param {string} lowerKey the evidence key in lower case
+ * @param {Array<string>} names the names in lower case
+ * @returns {boolean} true where the key is one of the names
+ */
+function isNamed (lowerKey, names) {
+  return names.some((name) =>
+    lowerKey === name || lowerKey.endsWith('.' + name));
+}
+
+/**
+ * Whether a Flow Element in the Pipeline accepts the sealed Human
+ * Confidence result, so the request can carry it, as it can any other
+ * query value a Flow Element accepts.
+ *
+ * @param {FlowData} flowData the flow data being processed
+ * @returns {boolean} true where the Pipeline accepts query.humanconfidence
+ */
+function acceptsSealedResult (flowData) {
+  const accepted = flowData.pipeline && flowData.pipeline.evidenceKeyFilter;
+  return accepted !== undefined &&
+    Boolean(accepted.filterEvidenceKey(humanConfidence.sealedEvidence));
+}
+
 // The HumanConfidence Values, in lowercase, which the cloud gives when it
 // does not seal the Value. Any other text that is not blank, Unknown
 // included, is a sealed result.
@@ -1510,22 +1552,26 @@ class CloudRequestEngine extends Engine {
     const logTo = { pipeline: flowData.pipeline };
 
     // A sealed Human Confidence result is redeemed in this call, with the
-    // transaction kept for its page and the configured License Key.
+    // transaction kept for its page and the configured License Key. The call
+    // carries it only where a Flow Element in the Pipeline accepts it, and
+    // the page's transaction is taken only for a call that carries it.
     const sealed = humanConfidence.sealedResult(flowData.evidence);
+    const accepted = sealed !== undefined && acceptsSealedResult(flowData);
     let transaction;
-    if (sealed !== undefined) {
+    if (accepted && this.licenseKey !== '') {
       transaction = transactionStores.get(this)
         .take(humanConfidence.pageOf(flowData.evidence));
     }
-    const redeems = sealed !== undefined && transaction !== undefined &&
-      this.licenseKey !== '';
+    const redeems = transaction !== undefined;
     // Where the call can't redeem the sealed result, the reason is known
     // now, and it stands whatever the call gives.
     let notRedeemed;
     if (sealed !== undefined && redeems === false) {
-      notRedeemed = this.licenseKey === ''
-        ? humanConfidence.notRedeemedReasons.noLicenseKey
-        : humanConfidence.notRedeemedReasons.noTransaction;
+      notRedeemed = accepted === false
+        ? humanConfidence.notRedeemedReasons.nothingRedeems
+        : this.licenseKey === ''
+          ? humanConfidence.notRedeemedReasons.noLicenseKey
+          : humanConfidence.notRedeemedReasons.noTransaction;
       humanConfidence.noteNotRedeemed(flowData, notRedeemed);
     }
     // On a request that carries a sealed result, no message holds it or the
@@ -1711,9 +1757,10 @@ class CloudRequestEngine extends Engine {
    * If there are evidence keys other than 'query.' that conflict then
    * this is unexpected so a warning will be logged.
    *
-   * The engine sends every Evidence value in the Flow Data, including the
-   * values no element in the pipeline accepts, because what the cloud
-   * service uses changes over time and knowing about the other Evidence is
+   * The engine sends the Evidence that the usage sharing specification
+   * shares, or that a Flow Element in the Pipeline accepts, including
+   * values the cloud service does not list, because what the cloud service
+   * uses changes over time and knowing about the other Evidence is
    * important to continued optimization. The reserved names and the web
    * request view are left out.
    *
@@ -1723,14 +1770,20 @@ class CloudRequestEngine extends Engine {
   getContent (flowData) {
     const queryData = {};
 
-    const evidence = this.sendableEvidence(flowData.evidence);
+    const evidence = this.sendableEvidence(flowData.evidence,
+      flowData.pipeline.evidenceKeyFilter);
 
     // A transaction or challenge from the request is left out only where
     // the request carries a sealed result, or a value named humanconfidence
-    // under another key.
+    // under another key, whether or not that value is sent.
+    const unaccepted = typeof flowData.evidence.getUnaccepted === 'function'
+      ? flowData.evidence.getUnaccepted()
+      : {};
+    const everyKey = Object.keys(flowData.evidence.getAll())
+      .concat(Object.keys(unaccepted));
     const dropTransactions =
       humanConfidence.sealedResult(flowData.evidence) !== undefined ||
-      Object.keys(evidence).some((key) =>
+      everyKey.some((key) =>
         fieldName(key) === 'humanconfidence' &&
         key.toLowerCase() !== 'query.humanconfidence');
 
@@ -1747,16 +1800,17 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * The evidence the engine sends, being every value in the Flow Data,
-   * whether an element accepted it or not, apart from the web request
-   * view. addQueryData then leaves out the reserved names. The accepted
-   * values come first, so where the two would give the same name the
-   * accepted one is sent.
+   * The evidence the engine sends, being each value in the Flow Data that
+   * isSent allows, whether an element accepted it or not. addQueryData
+   * then leaves out the reserved names. The accepted values come first, so
+   * where the two would give the same name the accepted one is sent.
    *
    * @param {Evidence} evidence the Flow Data's evidence
+   * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+   * Elements accept
    * @returns {object} the evidence keys and values to send
    */
-  sendableEvidence (evidence) {
+  sendableEvidence (evidence, accepted) {
     const sendable = {};
     // An older fiftyone.pipeline.core throws unaccepted evidence away.
     const unaccepted = typeof evidence.getUnaccepted === 'function'
@@ -1765,7 +1819,8 @@ class CloudRequestEngine extends Engine {
 
     for (const source of [evidence.getAll(), unaccepted]) {
       for (const [key, value] of Object.entries(source)) {
-        if (this.isSent(key) && hasOwn(sendable, key) === false) {
+        if (this.isSent(key, accepted) &&
+          hasOwn(sendable, key) === false) {
           sendable[key] = value;
         }
       }
@@ -1775,14 +1830,43 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * Whether an evidence key is sent to the cloud service. The reserved
+   * Whether an evidence key is sent to the cloud service, by the rules of
+   * the Processing section of cloud-request-engine.md, with keys compared
+   * in any letter case. A key goes where usage sharing shares it whatever
+   * its configuration, or where a Flow Element in the Pipeline accepts it:
+   * a cookie only when its name starts 51D_, a query value only when its
+   * name starts 51D_ or it is accepted, id.email and id.salt only when that
+   * exact key is accepted, and every other key apart from the web request
+   * view and the Evidence that usage sharing never shares. The reserved
    * names are left out later, by addQueryData.
    *
    * @param {string} key the evidence key
-   * @returns {boolean} false for the web request view, in any letter case
+   * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+   * Elements accept
+   * @returns {boolean} true where the key is sent
    */
-  isSent (key) {
-    return String(key).toLowerCase() !== webRequestKey;
+  isSent (key, accepted) {
+    const lower = String(key).toLowerCase();
+    if (lower === webRequestKey || isNamed(lower, neverSharedKeys)) {
+      return false;
+    }
+    const isAccepted = () => accepted !== undefined &&
+      Boolean(accepted.filterEvidenceKey(key));
+    if (isNamed(lower, acceptedOnlyKeys)) {
+      return isAccepted();
+    }
+    const separatorIndex = lower.indexOf('.');
+    const prefix = separatorIndex >= 0
+      ? lower.substring(0, separatorIndex)
+      : '';
+    const name = lower.substring(separatorIndex + 1);
+    if (prefix === 'cookie') {
+      return name.startsWith(sharedNamePrefix);
+    }
+    if (prefix === 'query') {
+      return name.startsWith(sharedNamePrefix) || isAccepted();
+    }
+    return true;
   }
 
   /**

@@ -284,9 +284,10 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * If there are evidence keys other than 'query.' that conflict then
      * this is unexpected so a warning will be logged.
      *
-     * The engine sends every Evidence value in the Flow Data, including the
-     * values no element in the pipeline accepts, because what the cloud
-     * service uses changes over time and knowing about the other Evidence is
+     * The engine sends the Evidence that the usage sharing specification
+     * shares, or that a Flow Element in the Pipeline accepts, including
+     * values the cloud service does not list, because what the cloud service
+     * uses changes over time and knowing about the other Evidence is
      * important to continued optimization. The reserved names and the web
      * request view are left out.
      *
@@ -295,24 +296,34 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      */
     getContent(flowData: FlowData): object;
     /**
-     * The evidence the engine sends, being every value in the Flow Data,
-     * whether an element accepted it or not, apart from the web request
-     * view. addQueryData then leaves out the reserved names. The accepted
-     * values come first, so where the two would give the same name the
-     * accepted one is sent.
+     * The evidence the engine sends, being each value in the Flow Data that
+     * isSent allows, whether an element accepted it or not. addQueryData
+     * then leaves out the reserved names. The accepted values come first, so
+     * where the two would give the same name the accepted one is sent.
      *
      * @param {Evidence} evidence the Flow Data's evidence
+     * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+     * Elements accept
      * @returns {object} the evidence keys and values to send
      */
-    sendableEvidence(evidence: Evidence): object;
+    sendableEvidence(evidence: Evidence, accepted?: import("fiftyone.pipeline.core/types/evidenceKeyFilter")): object;
     /**
-     * Whether an evidence key is sent to the cloud service. The reserved
+     * Whether an evidence key is sent to the cloud service, by the rules of
+     * the Processing section of cloud-request-engine.md, with keys compared
+     * in any letter case. A key goes where usage sharing shares it whatever
+     * its configuration, or where a Flow Element in the Pipeline accepts it:
+     * a cookie only when its name starts 51D_, a query value only when its
+     * name starts 51D_ or it is accepted, id.email and id.salt only when that
+     * exact key is accepted, and every other key apart from the web request
+     * view and the Evidence that usage sharing never shares. The reserved
      * names are left out later, by addQueryData.
      *
      * @param {string} key the evidence key
-     * @returns {boolean} false for the web request view, in any letter case
+     * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+     * Elements accept
+     * @returns {boolean} true where the key is sent
      */
-    isSent(key: string): boolean;
+    isSent(key: string, accepted?: import("fiftyone.pipeline.core/types/evidenceKeyFilter")): boolean;
     /**
      * Add query data to the evidence.
      *

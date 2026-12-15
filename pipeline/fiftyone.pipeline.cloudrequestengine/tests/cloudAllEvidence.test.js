@@ -56,10 +56,12 @@ class RecordingClient extends MockRequestClient {
  *
  * @param {object} evidence the evidence keys and values to add
  * @param {object} [settings] extra engine settings
+ * @param {Array<string>} [keys] the stand-in's evidencekeys answer, where
+ * it differs from the default
  * @returns {Promise<object>} the body the engine posted
  */
-const sendEvidence = async function (evidence, settings = {}) {
-  const client = new RecordingClient({});
+const sendEvidence = async function (evidence, settings = {}, keys) {
+  const client = new RecordingClient(keys === undefined ? {} : { keys });
   const engine = new CloudRequestEngine(Object.assign({
     resourceKey: testResourceKey,
     requestClient: client
@@ -82,17 +84,17 @@ const sendEvidence = async function (evidence, settings = {}) {
 
 // The cloud's evidencekeys answer does not list any of these names, so a
 // store that keeps only the accepted keys loses all three before the engine
-// reads the evidence. The Processing section of cloud-request-engine.md at
-// e972d136 says the engine makes the request "with every Evidence value in
-// the Flow Data, apart from the reserved names and the web request view".
+// reads the evidence. The Processing section of cloud-request-engine.md
+// says the engine still sends a header, and a cookie or query value whose
+// name starts 51D_, when the cloud does not list it.
 test('the engine sends evidence the cloud does not list', async () => {
   const content = await sendEvidence({
-    'query.my-own-thing': 'a value',
+    'query.51D_my-own-thing': 'a value',
     'header.sec-ch-ua-platform': 'Windows',
     'cookie.51D_experiment': 'b'
   });
 
-  expect(content['my-own-thing']).toBe('a value');
+  expect(content['51D_my-own-thing']).toBe('a value');
   expect(content['sec-ch-ua-platform']).toBe('Windows');
   expect(content['51D_experiment']).toBe('b');
 });
@@ -102,23 +104,23 @@ test('the engine sends evidence the cloud does not list', async () => {
 test('the engine still sends evidence the cloud lists', async () => {
   const content = await sendEvidence({
     'header.User-Agent': 'a browser',
-    'query.my-own-thing': 'a value'
+    'query.51D_my-own-thing': 'a value'
   });
 
   expect(content['User-Agent']).toBe('a browser');
-  expect(content['my-own-thing']).toBe('a value');
+  expect(content['51D_my-own-thing']).toBe('a value');
 });
 
 // Query evidence takes precedence over header and cookie evidence of the
 // same name, whether the cloud lists the name or not.
 test('query evidence the cloud does not list still wins', async () => {
   const content = await sendEvidence({
-    'cookie.my-own-thing': 'from the cookie',
-    'header.my-own-thing': 'from the header',
-    'query.my-own-thing': 'from the query'
+    'cookie.51D_my-own-thing': 'from the cookie',
+    'header.51D_my-own-thing': 'from the header',
+    'query.51D_my-own-thing': 'from the query'
   });
 
-  expect(content['my-own-thing']).toBe('from the query');
+  expect(content['51D_my-own-thing']).toBe('from the query');
 });
 
 // The service reads its credentials and the property list from these names,
@@ -132,7 +134,7 @@ test('the engine never sends a reserved name from evidence', async () => {
     'query.License': 'evidence_license',
     'header.LICENCE': 'evidence_licence',
     'cookie.values': 'evidence_values',
-    'query.my-own-thing': 'a value'
+    'query.51D_my-own-thing': 'a value'
   }, { licenseKey: 'LICENSEKEY', requestedProperties: ['IsMobile'] });
 
   expect(content.resource).toBe(testResourceKey);
@@ -140,26 +142,27 @@ test('the engine never sends a reserved name from evidence', async () => {
   expect(content.values).toBe('IsMobile');
   expect(JSON.stringify(content)).not.toContain('evidence_');
   expect(content.licence).toBeUndefined();
-  expect(content['my-own-thing']).toBe('a value');
+  expect(content['51D_my-own-thing']).toBe('a value');
 });
 
 // The engine leaves a transaction or challenge from evidence out of the call
 // only where the request holds a humanconfidence value. Any other request
 // sends them, as the cloud service reads a transaction the caller issued on
-// an ordinary call. The humanconfidence cases are in
+// an ordinary call. The stand-in lists query.transaction, as the cloud
+// service does. The humanconfidence cases are in
 // humanConfidenceRedeem.test.js.
 test('the engine sends the caller\'s transaction and challenge where there ' +
   'is no humanconfidence value', async () => {
   const content = await sendEvidence({
     'query.transaction': 'issued_by_the_caller',
     'header.Challenge': 'challenge_by_the_caller',
-    'query.my-own-thing': 'a value'
-  });
+    'query.51D_my-own-thing': 'a value'
+  }, {}, ['header.User-Agent', 'query.transaction']);
 
   expect(content.transaction).toBe('issued_by_the_caller');
   expect(content.Challenge).toBe('challenge_by_the_caller');
   expect(content.humanconfidence).toBeUndefined();
-  expect(content['my-own-thing']).toBe('a value');
+  expect(content['51D_my-own-thing']).toBe('a value');
 });
 
 // A web integration adds the web request itself under server.http-request.
@@ -168,13 +171,13 @@ test('the engine sends the caller\'s transaction and challenge where there ' +
 test('the engine never sends the web request view', async () => {
   const content = await sendEvidence({
     'server.http-request': { headers: { 'user-agent': 'a browser' } },
-    'query.my-own-thing': 'a value'
+    'query.51D_my-own-thing': 'a value'
   });
 
   expect(content['http-request']).toBeUndefined();
   expect(Object.keys(content).some(
     (name) => name.toLowerCase().includes('http-request'))).toBe(false);
-  expect(content['my-own-thing']).toBe('a value');
+  expect(content['51D_my-own-thing']).toBe('a value');
 });
 
 // The letter case of the key does not change which name the service reads,
@@ -208,12 +211,13 @@ test('the accepted evidence comes before the set aside evidence', () => {
 });
 
 // A name that is also a member of every object is sent like any other.
+// The stand-in lists query.toString, so the query value is accepted.
 test('a key named like an object member is still sent', async () => {
   const content = await sendEvidence({
     constructor: 'a constructor',
     'query.toString': 'a string',
     valueOf: 'a value'
-  });
+  }, {}, ['header.User-Agent', 'query.toString']);
 
   const own = (name) => Object.prototype.hasOwnProperty.call(content, name);
   expect(own('constructor') && content.constructor).toBe('a constructor');

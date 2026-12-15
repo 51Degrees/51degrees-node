@@ -28,6 +28,7 @@
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
+const AcceptEveryKeyElement = require('./classes/acceptEveryKeyElement');
 
 const ORDER = [
   'query', 'header', 'cookie', 'server', 'fiftyone', 'location', 'apple',
@@ -46,7 +47,13 @@ function content (evidence, warnings = []) {
     resourceKey: 'AAAAAAAAAAAA',
     requestClient: new MockRequestClient()
   });
-  const pipeline = new PipelineBuilder().add(engine).build();
+  // The stand-in service's list has not arrived when the content is built,
+  // so an element that accepts every key keeps the evidence for the engine
+  // to order.
+  const pipeline = new PipelineBuilder()
+    .add(new AcceptEveryKeyElement())
+    .add(engine)
+    .build();
   pipeline.on('warn', w => warnings.push(w));
   const data = pipeline.createFlowData();
   for (const [key, value] of evidence) {
@@ -57,11 +64,12 @@ function content (evidence, warnings = []) {
 
 test('each prefix wins over every later one', () => {
   // Each pair gives one name, added higher first so the order added
-  // cannot decide it.
+  // cannot decide it. Each name starts 51D_, so the request carries it
+  // under every prefix and only the precedence decides.
   const evidence = [];
   ORDER.forEach((higher, i) => {
     for (const lower of ORDER.slice(i + 1)) {
-      const name = `n-${higher}-${lower}`;
+      const name = `51D_n-${higher}-${lower}`;
       evidence.push([`${higher}.${name}`, higher]);
       evidence.push([`${lower}.${name}`, lower]);
     }
@@ -72,7 +80,7 @@ test('each prefix wins over every later one', () => {
   const wrong = [];
   ORDER.forEach((higher, i) => {
     for (const lower of ORDER.slice(i + 1)) {
-      const name = `n-${higher}-${lower}`;
+      const name = `51D_n-${higher}-${lower}`;
       if (result[name] !== higher) {
         wrong.push(`${name} sent ${result[name]}`);
       }
