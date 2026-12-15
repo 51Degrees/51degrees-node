@@ -76,10 +76,11 @@ const accessible = (...names) => ({
   }
 });
 
-// The evidence keys the stand-in lists. Only two are headers.
+// The evidence keys the stand-in lists. Only two are headers. It lists
+// query.humanconfidence, as the cloud service does.
 const KEYS = [
   'header.user-agent', 'header.Sec-CH-UA', 'query.user-agent',
-  'server.client-ip'
+  'server.client-ip', 'query.humanconfidence'
 ];
 
 /**

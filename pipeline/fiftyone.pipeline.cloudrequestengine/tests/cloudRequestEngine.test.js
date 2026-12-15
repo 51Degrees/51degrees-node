@@ -194,8 +194,8 @@ test('HTTP data set in error', async () => {
  */
 each([
   ['query+header (no conflict)', false, 'query.User-Agent=iPhone', 'header.User-Agent=iPhone'],
-  ['query+cookie (no conflict)', false, 'query.User-Agent=iPhone', 'cookie.User-Agent=iPhone'],
-  ['header+cookie (conflict)', true, 'header.User-Agent=iPhone', 'cookie.User-Agent=iPhone'],
+  ['query+cookie (no conflict)', false, 'query.51D_User-Agent=iPhone', 'cookie.51D_User-Agent=iPhone'],
+  ['header+cookie (conflict)', true, 'header.51D_User-Agent=iPhone', 'cookie.51D_User-Agent=iPhone'],
   ['query+a (no conflict)', false, 'query.value=1', 'a.value=1'],
   ['a+b (conflict)', true, 'a.value=1', 'b.value=1'],
   ['e+f (conflict)', true, 'e.value=1', 'f.value=1']
@@ -415,9 +415,9 @@ test('evidence never supplies resource, license or values', async () => {
   data.evidence.add('query.Values', 'evidence_values');
   data.evidence.add('header.resource', 'header_resource');
   data.evidence.add('cookie.License', 'cookie_license');
-  data.evidence.add('query.other', 'query_other');
-  data.evidence.add('header.other', 'header_other');
-  data.evidence.add('cookie.cookie-only', 'cookie_only');
+  data.evidence.add('query.51D_other', 'query_other');
+  data.evidence.add('header.51D_other', 'header_other');
+  data.evidence.add('cookie.51D_cookie-only', 'cookie_only');
   // A key with no prefix is its own name.
   data.evidence.add('Licence', 'evidence_bare_licence');
 
@@ -438,6 +438,6 @@ test('evidence never supplies resource, license or values', async () => {
   expect(JSON.stringify(content)).not.toContain('evidence_');
   expect(JSON.stringify(content)).not.toContain('header_resource');
   expect(JSON.stringify(content)).not.toContain('cookie_license');
-  expect(content.other).toBe('query_other');
-  expect(content['cookie-only']).toBe('cookie_only');
+  expect(content['51D_other']).toBe('query_other');
+  expect(content['51D_cookie-only']).toBe('cookie_only');
 });

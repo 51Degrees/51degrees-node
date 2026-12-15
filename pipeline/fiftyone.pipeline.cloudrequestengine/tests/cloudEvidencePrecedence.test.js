@@ -57,11 +57,12 @@ function content (evidence, warnings = []) {
 
 test('each prefix wins over every later one', () => {
   // Each pair gives one name, added higher first so the order added
-  // cannot decide it.
+  // cannot decide it. Each name starts 51D_, so the request carries it
+  // under every prefix and only the precedence decides.
   const evidence = [];
   ORDER.forEach((higher, i) => {
     for (const lower of ORDER.slice(i + 1)) {
-      const name = `n-${higher}-${lower}`;
+      const name = `51D_n-${higher}-${lower}`;
       evidence.push([`${higher}.${name}`, higher]);
       evidence.push([`${lower}.${name}`, lower]);
     }
@@ -72,7 +73,7 @@ test('each prefix wins over every later one', () => {
   const wrong = [];
   ORDER.forEach((higher, i) => {
     for (const lower of ORDER.slice(i + 1)) {
-      const name = `n-${higher}-${lower}`;
+      const name = `51D_n-${higher}-${lower}`;
       if (result[name] !== higher) {
         wrong.push(`${name} sent ${result[name]}`);
       }
