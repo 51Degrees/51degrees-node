@@ -66,9 +66,13 @@ async function render (sequenceElement, evidence) {
     // as they were given, so the builder's own checks on the Sequence
     // Element's data are what is tested. A stand-in for the JSON builder
     // gives the script its JSON, because the JSON builder refuses a
-    // sequence that is not a whole number before the script is built.
+    // sequence that is not a whole number before the script is built. It
+    // accepts the two keys it reads, as the Sequence Element does.
     const standIn = new core.FlowElement({
       dataKey: 'sequence',
+      evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+        sessionIdKey, sequenceKey
+      ]),
       processInternal: function (flowData) {
         flowData.setElementData(new core.ElementDataDictionary({
           flowElement: this,

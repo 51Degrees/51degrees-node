@@ -27,6 +27,13 @@ const core = require('fiftyone.pipeline.core');
 
 const userElement = () => new core.FlowElement({ dataKey: 'user' });
 
+// An element that accepts query.sequence, so the JSON Builder can read a
+// sequence number a caller added with no Sequence Element.
+const sequenceReader = () => new core.FlowElement({
+  dataKey: 'user',
+  evidenceKeyFilter: new core.BasicListEvidenceKeyFilter(['query.sequence'])
+});
+
 // A pipeline with the JSON and JavaScript builders and nothing else added by
 // the builder, so the Sequence Element is only there if the test adds it.
 const build = (...elements) => {
@@ -66,7 +73,7 @@ describe('JSON Builder with no sequence number', () => {
   test.each([['3'], [''], ['abc'], [3.5], [null]])(
     'fails where query.sequence is %p, which is not a whole number',
     async (given) => {
-      const flowData = await run(build(userElement()), {
+      const flowData = await run(build(sequenceReader()), {
         'query.sequence': given
       });
       expect(flowData.errors.jsonbundler).toBeDefined();
@@ -75,7 +82,7 @@ describe('JSON Builder with no sequence number', () => {
 
   test('accepts a whole number a caller added to query.sequence',
     async () => {
-      const flowData = await run(build(userElement()), {
+      const flowData = await run(build(sequenceReader()), {
         'query.sequence': 3
       });
       expect(flowData.errors.jsonbundler).toBeUndefined();

@@ -88,7 +88,15 @@ describe('JavaScript Builder session id and sequence', () => {
   // so the script always parses."
   test('with no Sequence Element the script has sequence 1 and no session id',
     async () => {
-      const flowData = await run(build(element('user', { a: 'b' })), {
+      // The second element accepts the two keys, as the JSON Builder reads
+      // query.sequence where there is no Sequence Element.
+      const flowData = await run(build(element('user', { a: 'b' }),
+        new core.FlowElement({
+          dataKey: 'reader',
+          evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+            'query.session-id', 'query.sequence'
+          ])
+        })), {
         'query.session-id': 'abc-123',
         'query.sequence': 3
       });

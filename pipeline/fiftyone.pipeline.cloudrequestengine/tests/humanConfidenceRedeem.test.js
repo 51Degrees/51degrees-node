@@ -25,7 +25,11 @@
 // for the cloud service, so no network is touched.
 
 const util = require('util');
-const { PipelineBuilder, FlowElement } = require('fiftyone.pipeline.core');
+const {
+  PipelineBuilder,
+  FlowElement,
+  BasicListEvidenceKeyFilter
+} = require('fiftyone.pipeline.core');
 const { LruCache } = require('fiftyone.pipeline.engines');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const DerivedCloudEngine = require('../derivedCloudEngine');
@@ -36,9 +40,10 @@ const RESOURCE = 'AQTestResourceKey';
 const LICENSE = 'TESTLICENSEKEYNOTREAL1234';
 const SEALED = 'sealedResultNotReal_0123456789-abcdef';
 
-// The keys the stand-in accepts. The sealed result is not one of them, so
-// the cache key of a request is the same with it as without it.
-const KEYS = ['header.user-agent'];
+// The keys the stand-in accepts. It lists query.humanconfidence, as the
+// cloud service does, so the engine's own filter accepts the sealed result
+// and the request can carry it.
+const KEYS = ['header.user-agent', 'query.humanconfidence'];
 
 const PROPERTIES = {
   Products: {
@@ -111,9 +116,16 @@ class Cloud {
    * call, or a function of the call's content that gives it
    * @param {*} [options.postFailure] what a JSON call rejects with
    * @param {*} [options.getFailure] what a discovery request rejects with
+   * @param {Array<string>} [options.keys] the evidencekeys answer
    */
-  constructor ({ answer = REDEEMED, postFailure, getFailure } = {}) {
+  constructor ({
+    answer = REDEEMED,
+    postFailure,
+    getFailure,
+    keys = KEYS
+  } = {}) {
     this.answer = answer;
+    this.keys = keys;
     this.postFailure = postFailure;
     this.getFailure = getFailure;
     this.posts = [];
@@ -141,7 +153,7 @@ class Cloud {
       return Promise.reject(this.getFailure);
     }
     return Promise.resolve(JSON.stringify(
-      url.includes('evidencekeys') ? KEYS : PROPERTIES));
+      url.includes('evidencekeys') ? this.keys : PROPERTIES));
   }
 }
 
@@ -500,7 +512,8 @@ describe('a sealed result under another key', () => {
       { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
 
     // The answer cached for the same Evidence is the one with no Value.
-    const { flowData: after } = await run(pipeline, plain);
+    const { flowData: after } = await run(pipeline,
+      Object.assign({}, plain, more));
     expect(cloud.posts).toHaveLength(1);
     expect(read(after)).toEqual(
       { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
@@ -1025,17 +1038,17 @@ describe('the sealed result, the transaction and the License Key', () => {
     const { page, script } = engine.newHumanConfidencePage();
     const transaction = new URL(script).searchParams.get('transaction');
     // The page sends each value back under a name of its own, as a header
-    // and as a cookie, so each name conflicts with itself.
+    // and as a server value, so each name conflicts with itself.
     const { flowData } = await run(pipeline, {
       'header.user-agent': 'Mozilla/5.0 (test)',
       'query.humanconfidence': SEALED,
       'query.humanconfidencepage': page,
       'header.t': transaction,
-      'cookie.t': transaction,
+      'server.t': transaction,
       'header.copy': SEALED,
-      'cookie.copy': SEALED,
+      'server.copy': SEALED,
       'header.k': LICENSE,
-      'cookie.k': LICENSE
+      'server.k': LICENSE
     });
 
     expect(read(flowData).HumanConfidence).toBe('High');
@@ -1291,4 +1304,49 @@ describe('HumanConfidence the cloud engine copies from a response', () => {
         /^Property 'humanconfidence' not found in data for element 'derived'\./);
       expect(flowData.derived.humanconfidencesource.value).toBe('Passive');
     });
+});
+
+// The request carries the sealed result only where a Flow Element in the
+// Pipeline accepts query.humanconfidence, as with any other query value,
+// and the engine takes the page's transaction only for a call that carries
+// the sealed result.
+describe('a sealed result that no Flow Element accepts', () => {
+  test('is left out with the transaction, and the page keeps its ' +
+    'transaction', async () => {
+    const cloud = new Cloud({ keys: ['header.user-agent'] });
+    const engine = new CloudRequestEngine({
+      resourceKey: RESOURCE,
+      licenseKey: LICENSE,
+      requestClient: cloud
+    });
+    const accepting = new FlowElement({
+      dataKey: 'accepting',
+      evidenceKeyFilter: new BasicListEvidenceKeyFilter([]),
+      processInternal: () => {}
+    });
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    }).add(accepting).add(engine).add(new DerivedCloudEngine()).build();
+    const { evidence, transaction } = sealedRequest(engine);
+
+    const first = await run(pipeline, evidence);
+    expect(cloud.posts).toHaveLength(1);
+    expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
+    expect(cloud.posts[0].content.transaction).toBeUndefined();
+    expect(read(first.flowData)).toEqual(notRedeemed(REASONS.nothingRedeems));
+
+    // Once an element accepts the sealed result, the same page's
+    // transaction is still there to take.
+    accepting.evidenceKeyFilter.list.push('query.humanconfidence');
+    const second = await run(pipeline, evidence);
+    expect(cloud.posts[1].content).toMatchObject({
+      humanconfidence: SEALED,
+      transaction
+    });
+    expect(read(second.flowData)).toEqual({
+      HumanConfidence: REDEEMED.derived.humanconfidence,
+      HumanConfidenceSource: REDEEMED.derived.humanconfidencesource
+    });
+  });
 });

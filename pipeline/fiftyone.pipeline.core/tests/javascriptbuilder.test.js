@@ -22,8 +22,16 @@
 
 const core = require('fiftyone.pipeline.core');
 
+// The engine accepts the query keys these tests read back from the
+// script's parameters, which carry only the query values that a Flow
+// Element in the Pipeline accepts.
 const testEngine = new core.FlowElement({
   dataKey: 'testengine',
+  evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+    'query.a b', 'query.client-ip', 'query.humanconfidence',
+    'query.humanconfidencepage', 'query.id.usage', 'query.mark',
+    'query.user-agent'
+  ]),
   properties: {
     one: {
       type: 'int'
