@@ -28,6 +28,7 @@
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
+const AcceptEveryKeyElement = require('./classes/acceptEveryKeyElement');
 
 const ORDER = [
   'query', 'header', 'cookie', 'server', 'fiftyone', 'location', 'apple',
@@ -46,7 +47,13 @@ function content (evidence, warnings = []) {
     resourceKey: 'AAAAAAAAAAAA',
     requestClient: new MockRequestClient()
   });
-  const pipeline = new PipelineBuilder().add(engine).build();
+  // The stand-in service's list has not arrived when the content is built,
+  // so an element that accepts every key keeps the evidence for the engine
+  // to order.
+  const pipeline = new PipelineBuilder()
+    .add(new AcceptEveryKeyElement())
+    .add(engine)
+    .build();
   pipeline.on('warn', w => warnings.push(w));
   const data = pipeline.createFlowData();
   for (const [key, value] of evidence) {

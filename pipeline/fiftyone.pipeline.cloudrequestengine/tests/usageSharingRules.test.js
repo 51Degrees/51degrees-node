@@ -161,3 +161,41 @@ describe('the request to the cloud service', () => {
     expect(sent).toContain('kept');
   });
 });
+
+// A web request through the default Pipeline, which holds the JavaScript
+// Builder, reaches the cloud service with only what the rules let through.
+test('a web request through the default Pipeline carries only what the ' +
+  'rules let through', async () => {
+  const client = new RecordingClient({ keys: LISTED });
+  const engine = new CloudRequestEngine({
+    resourceKey: RESOURCE,
+    requestClient: client
+  });
+  const pipeline = new PipelineBuilder().add(engine).build();
+  await engine.ready();
+  const flowData = pipeline.createFlowData();
+  flowData.evidence.addFromRequest({
+    method: 'POST',
+    url: '/page?field=query-left-out&51D_field=query-kept',
+    headers: {
+      'user-agent': 'a browser',
+      'x-field': 'header-kept',
+      'content-type': 'application/x-www-form-urlencoded',
+      cookie: 'name=cookie-left-out; 51D_name=cookie-kept'
+    },
+    body: 'posted=posted-left-out',
+    connection: {}
+  });
+  await flowData.process();
+
+  expect(client.posts).toHaveLength(1);
+  const sent = Object.values(client.posts[0].content).map(String);
+  for (const kept of ['a browser', 'header-kept', 'query-kept',
+    'cookie-kept']) {
+    expect(sent).toContain(kept);
+  }
+  for (const leftOut of ['query-left-out', 'posted-left-out',
+    'cookie-left-out']) {
+    expect(sent.some((value) => value.includes(leftOut))).toBe(false);
+  }
+});

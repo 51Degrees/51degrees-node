@@ -136,8 +136,16 @@ test('evidence addFromRequest full url', () => {
 // none of those values reach the pipeline.
 const { Readable } = require('stream');
 
-// A pipeline whose elements keep query evidence.
-const formPipeline = new PipelineBuilder().build();
+// A pipeline whose elements keep query evidence. evidence.get reads only
+// the Evidence that an element accepts, so an element here accepts every
+// key.
+const FlowElement = require('../flowElement');
+const EvidenceKeyFilter = require('../evidenceKeyFilter');
+const formPipeline = new PipelineBuilder().add(new FlowElement({
+  dataKey: 'acceptseverykey',
+  evidenceKeyFilter: new EvidenceKeyFilter(),
+  processInternal: () => {}
+})).build();
 
 // A request as Node's http module gives it, with the body as a stream.
 const formRequest = (method, contentType, body, requestUrl) => {

@@ -337,7 +337,10 @@ test('get content keeps dotted names apart', () => {
     requestClient: client
   });
 
+  // An element that accepts every key keeps both, as no list has arrived
+  // from the stand-in service.
   const pipeline = new PipelineBuilder()
+    .add(new AcceptEveryKeyElement())
     .add(engine)
     .build();
 

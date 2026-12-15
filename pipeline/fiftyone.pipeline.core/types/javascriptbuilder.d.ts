@@ -58,9 +58,7 @@ declare class JavaScriptBuilderElement extends FlowElement {
     /**
      * The Evidence the element's specification lists as accepted, which
      * usage sharing counts as Evidence the Pipeline uses. The filter above
-     * also accepts every query string parameter, because the element writes
-     * each one into its script, and it decides the cache key, the ETag and
-     * the Vary header.
+     * accepts the same keys.
      *
      * @type {EvidenceKeyFilter}
      */
