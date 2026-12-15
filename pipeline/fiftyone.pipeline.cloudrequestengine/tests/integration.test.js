@@ -106,7 +106,7 @@ test('post with sequence evidence', async () => {
 });
 
 /**
- * Makes the engine's first call for a server, with the given requested
+ * Makes a server's call through the engine, with the given requested
  * Properties. The engine sends the end user's User-Agent as evidence and
  * never as its own HTTP User-Agent header. The usage is sent as
  * query.id.usage, whose name contains a dot and must reach the service
@@ -114,9 +114,11 @@ test('post with sequence evidence', async () => {
  * CloudV5FODiD product as well as FODid.
  *
  * @param {Array<string>} requestedProperties the Properties to request
- * @returns {Promise<object>} the fodid member of the answer
+ * @param {object} pageValues further query evidence, such as the browser
+ * test answers
+ * @returns {Promise<object>} the answer from the cloud service
  */
-const firstCallFodid = async (requestedProperties) => {
+const serverCall = async (requestedProperties, pageValues) => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
     requestedProperties
@@ -140,18 +142,39 @@ const firstCallFodid = async (requestedProperties) => {
     'Chrome/120.0.0.0 Safari/537.36');
   data.evidence.add('server.client-ip', '81.2.69.142');
   data.evidence.add('query.id.usage', 'standard');
+  for (const [name, value] of Object.entries(pageValues || {})) {
+    data.evidence.add('query.' + name, value);
+  }
   await data.process();
-  return JSON.parse(data.cloud.cloud).fodid;
+  return JSON.parse(data.cloud.cloud);
 };
 
 /**
- * Verify that a server whose call requests the 51Did gets one on its first
- * call. This is an integration test that uses the live cloud service.
+ * Verify that a server whose call requests the 51Did gets one on the call
+ * that carries the browser test answers. Where the key lists
+ * HumanConfidence, the first call is given the browser tests and no 51Did,
+ * so the 51Did can carry the result of those tests. The tests' answer, once
+ * they have run, is the sealed HumanConfidence from the first call, sent
+ * as 51D_BTDone. This is an integration test that uses the live cloud
+ * service.
  */
-test('51Did on the first call', async () => {
+test('51Did on the call that carries the browser test answers', async () => {
   requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
     'also needs the CloudV5FODiD product');
-  const fodid = await firstCallFodid(['FODiD.IdProbGlobal']);
+  const first = await serverCall(['FODiD.IdProbGlobal']);
+  const sealed = first.derived && first.derived.humanconfidence;
+  if (typeof sealed !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(sealed)) {
+    throw new Error(keys.missingMessage(
+      'a sealed derived.humanconfidence on the first call', undefined,
+      'HumanConfidence'));
+  }
+  expect(first.fodid.idprobglobal).toBeNull();
+  expect(first.fodid.idprobglobalnullreason).toMatch(new RegExp(
+    '^Can not form IdProbGlobal\\. The browser test answers have not ' +
+    'come back yet'));
+
+  const fodid = (await serverCall(['FODiD.IdProbGlobal'],
+    { '51D_BTDone': sealed })).fodid;
   if (!fodid || typeof fodid.idprobglobal !== 'string' ||
     fodid.idprobglobal.length === 0) {
     throw new Error(keys.missingMessage('a 51Did for id.usage=standard',
