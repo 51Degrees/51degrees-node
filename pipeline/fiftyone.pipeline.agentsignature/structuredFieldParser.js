@@ -22,6 +22,7 @@
 
 const {
   SfToken,
+  SfDecimal,
   SfParameter,
   SfItem,
   SfMember,
@@ -465,7 +466,10 @@ function tryParseNumber (state) {
   if (Number.isNaN(number)) {
     return notFound();
   }
-  return { found: true, value: number };
+  // A decimal keeps its own type so it serialises back with its fraction,
+  // even where the fraction is zero, as 1.0 does. A whole number stays a
+  // plain number.
+  return { found: true, value: isDecimal ? new SfDecimal(number) : number };
 }
 
 function tryParseToken (state) {

@@ -24,7 +24,7 @@ const {
   tryParseDictionary,
   tryParseItem
 } = require('../structuredFieldParser');
-const { SfToken } = require('../structuredField');
+const { SfToken, SfDecimal } = require('../structuredField');
 
 describe('Structured field parser, dictionary', () => {
   test('reads a Signature-Input member as an inner list with its parameters',
@@ -89,10 +89,12 @@ describe('Structured field parser, dictionary', () => {
     expect(value.value).toBe('foo');
   });
 
-  test('reads a decimal value', () => {
+  test('reads a decimal value as a decimal, not a whole number', () => {
     const result = tryParseDictionary('a=1.5');
     expect(result.found).toBe(true);
-    expect(result.value.tryGetValue('a').value.item.value).toBe(1.5);
+    const value = result.value.tryGetValue('a').value.item.value;
+    expect(value).toBeInstanceOf(SfDecimal);
+    expect(value.value).toBe(1.5);
   });
 
   test('keeps the last value when a key is repeated', () => {

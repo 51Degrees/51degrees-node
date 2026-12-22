@@ -49,6 +49,29 @@ class SfToken {
 }
 
 /**
+ * A decimal as RFC 8941 section 3.3.2 defines it. A decimal is held in its
+ * own type so that it is never confused with a whole number, which matters
+ * because the two serialise differently: 1.0 is a decimal and keeps its
+ * fraction, where 1 is an integer. A whole number is a plain JavaScript
+ * number, so a parameter read as a whole number stays a plain number.
+ */
+class SfDecimal {
+  /**
+   * @param {number} value The decimal value.
+   */
+  constructor (value) {
+    this.value = value;
+  }
+
+  /**
+   * @returns {string} The decimal value as text.
+   */
+  toString () {
+    return String(this.value);
+  }
+}
+
+/**
  * One parameter on a structured field item, inner list or dictionary member,
  * as RFC 8941 section 3.1.2 defines it.
  */
@@ -266,6 +289,7 @@ class SfDictionary {
 
 module.exports = {
   SfToken,
+  SfDecimal,
   SfParameter,
   SfItem,
   SfMember,
