@@ -237,7 +237,7 @@ class Pipeline {
 
       // Runs one FlowElement. A failure is the FlowElement's error, added
       // to the FlowData by onError, which by default adds it at once.
-      const makeProcessPromise = function (flowElement, onError) {
+      const makeProcessPromise = function (flowElement, onError, shareable) {
         return function (flowData) {
           if (flowData.stopped) {
             return Promise.resolve(flowData);
@@ -261,26 +261,43 @@ class Pipeline {
 
             const local = {};
 
-            // Element data another flow element added under this key is
-            // open for writing again while this one processes.
-            setFinished(flowData.tryGet(flowElement.dataKey), false);
+            // Element data this element provides, under its own data key, is
+            // open for writing again while it processes, and finished again
+            // after. A shareable element also opens the data it shares and
+            // is marked the element now processing, so setValue knows which
+            // keys it may write. A parallel group member is not shareable, so
+            // its members never race on data added before the group.
+            const open = function (writable) {
+              setFinished(flowData.tryGet(flowElement.dataKey), !writable);
+              if (shareable) {
+                const shared = flowElement.sharedDataKeys;
+                if (shared) {
+                  for (let i = 0; i < shared.length; i++) {
+                    setFinished(flowData.tryGet(shared[i]), !writable);
+                  }
+                }
+                flowData._writing = writable ? flowElement : null;
+              }
+            };
+
+            open(true);
 
             let process;
 
             try {
               process = Promise.resolve(flowElement.process(flowData, local));
             } catch (e) {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               return setError(e);
             }
 
             // The data is finished in the same step that ends the Flow
             // Element, whether it succeeded or failed.
             process.then(function () {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               resolve(flowData);
             }, function (error) {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               setError(error);
             });
           });
@@ -309,7 +326,7 @@ class Pipeline {
             });
           });
         } else {
-          promiseChain.push(makeProcessPromise(item));
+          promiseChain.push(makeProcessPromise(item, undefined, true));
         }
       });
 

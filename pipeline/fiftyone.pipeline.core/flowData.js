@@ -115,6 +115,10 @@ class FlowData {
     // members of a parallel group run.
     this.elementDataHead = null;
 
+    // The flow element now processing, set while it runs, so setValue knows
+    // which element data keys it may write. Null when no element processes.
+    this._writing = null;
+
     return new Proxy(this, {
       get: (data, key) => {
         // This proxy can end up getting called by anything that tries
@@ -268,6 +272,48 @@ class FlowData {
     };
 
     return this;
+  }
+
+  /**
+   * Sets a named property of another element's Element Data, for the flow
+   * element now processing, where that element provides the data or shares it
+   * by naming its data key in sharedDataKeys. A later read of the property
+   * gives this value in place of the one the data would otherwise give, so
+   * the agent signature element can set device.IsCrawler. See
+   * features/thread-safety.md.
+   *
+   * @param {string} dataKey the data key of the element whose data holds the
+   * property
+   * @param {string} name the property name
+   * @param {*} value the value to give the property
+   * @returns {boolean} true once the value is set, or false where no element
+   * added data under the key, so nothing is set
+   * @throws {Error} where the element now processing neither provides nor
+   * shares the data, or once the flow elements that write the data have
+   * finished
+   */
+  setValue (dataKey, name, value) {
+    const data = this.tryGet(dataKey);
+    if (data === undefined) {
+      // No element added data under the key, so there is nothing to set.
+      return false;
+    }
+    const element = this._writing;
+    const lower = typeof dataKey === 'string'
+      ? dataKey.toLowerCase()
+      : dataKey;
+    const keyEquals = (candidate) =>
+      typeof candidate === 'string'
+        ? candidate.toLowerCase() === lower
+        : candidate === lower;
+    const mayWrite = element !== null &&
+      (keyEquals(element.dataKey) ||
+        (element.sharedDataKeys || []).some(keyEquals));
+    if (mayWrite === false) {
+      throw new Error(util.format(
+        errorMessages.elementDataNotShared, String(dataKey)));
+    }
+    return data.setValue(name, value);
   }
 
   /**

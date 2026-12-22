@@ -32,6 +32,11 @@ const errorMessages = require('./errorMessages');
 // undefined, because the proxy takes a missing field for a property name.
 const noLazyProperties = Object.freeze({});
 
+// Held by Element Data in which no flow element has set a value. A frozen
+// empty Map, so a read never finds a value in it and no write can reach it,
+// and the one instance is shared until a flow element sets a value.
+const noOverrides = Object.freeze(new Map());
+
 // The lazy properties of the data, by name in lower case, or undefined.
 const lazyProperties = (data) =>
   data._lazy === noLazyProperties ? undefined : data._lazy;
@@ -344,6 +349,33 @@ class ElementData {
     // A lazy property of the last request is dropped. A task of it that
     // has not finished keeps its own record, so it writes nothing here.
     this._lazy = noLazyProperties;
+    // A value another flow element set in the data is dropped too.
+    this._overrides = noOverrides;
+  }
+
+  /**
+   * Sets a named property of the data, for a flow element that shares it, so
+   * that a later read of the property gives this value in place of the one
+   * the data would otherwise give. A flow element that provides the data, or
+   * shares it by naming it in sharedDataKeys, sets a value this way through
+   * FlowData.setValue while it processes. The names are compared ignoring
+   * case, as property names are. Classes that cannot hold a value set this
+   * way override this and return false.
+   *
+   * @param {string} name the property name
+   * @param {*} value the value to give the property
+   * @returns {boolean} true once the value is set
+   * @throws {Error} once the flow elements that write the data have finished
+   */
+  setValue (name, value) {
+    refuseFinished(this, name);
+    let overrides = this._overrides;
+    if (overrides === noOverrides) {
+      overrides = new Map();
+      this._overrides = overrides;
+    }
+    overrides.set(name.toLowerCase(), value);
+    return true;
   }
 
   /**
@@ -382,6 +414,17 @@ class ElementData {
    * the data has no value for the key in any case
    */
   get (key) {
+    // A value a flow element that shares this data has set, such as
+    // IsCrawler from the agent signature element, is read in place of the
+    // value this data would otherwise give. The names are compared ignoring
+    // case, as property names are.
+    if (typeof key === 'string') {
+      const overrides = this._overrides;
+      const lower = key.toLowerCase();
+      if (overrides.has(lower)) {
+        return overrides.get(lower);
+      }
+    }
     const lazy = lazyEntry(this, key);
     if (lazy !== undefined) {
       return readLazy(this, key, lazy);
@@ -559,5 +602,8 @@ class ElementData {
 // Every Element Data starts with no lazy property, so the default is kept
 // once here rather than on each.
 ElementData.prototype._lazy = noLazyProperties;
+
+// Every Element Data starts with no value set by another element.
+ElementData.prototype._overrides = noOverrides;
 
 module.exports = ElementData;
