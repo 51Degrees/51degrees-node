@@ -11,6 +11,7 @@
     "pipeline/fiftyone.pipeline.did",
     "pipeline/fiftyone.pipeline.translation",
     "pipeline/fiftyone.pipeline.derivedproperty",
+    "pipeline/fiftyone.pipeline.agentsignature",
     "device-detection/fiftyone.devicedetection",
     "device-detection/fiftyone.devicedetection.cloud",
     "device-detection/fiftyone.devicedetection.onpremise",
