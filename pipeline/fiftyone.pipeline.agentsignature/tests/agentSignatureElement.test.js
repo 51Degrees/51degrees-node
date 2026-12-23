@@ -22,14 +22,42 @@
 
 const core = require('fiftyone.pipeline.core');
 const { AgentSignatureElement } = require('../agentSignatureElement');
+const { parseDirectory } = require('../keyDirectory');
+const { succeeded } = require('../fetcher');
 
 // A Signature header whose one member carries sixty-four bytes under 'sig1'.
-const SIGNATURE = (label) =>
-  (label || 'sig1') + '=:' + Buffer.alloc(64, 1).toString('base64') + ':';
+const SIGNATURE = 'sig1=:' + Buffer.alloc(64, 1).toString('base64') + ':';
+// A Signature-Input header for 'sig1' covering @authority with the given tag,
+// but no expires, so a tagged signature reaches a determinate outcome with no
+// network: it still marks a crawler.
+const INPUT = (tag) =>
+  `sig1=("@authority");created=1700000000;keyid="k1";tag="${tag}"`;
 
-// A Signature-Input header for 'sig1' with the given trailing parameters.
-const INPUT = (params) =>
-  'sig1=("@authority" "@method");created=1700000000;keyid="k1";' + params;
+// The RFC 9421 appendix B.1.4 parity fixture: a real Ed25519 signature, the
+// request it signs, and the directory that holds its key.
+const KEYID = 'poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U';
+const PARITY_SIGNATURE =
+  'sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:';
+const PARITY_INPUT =
+  'sig1=("@authority" "@method" "@path" "signature-agent";key="agent1");' +
+  'created=1735689600;expires=4889289600;' +
+  `keyid="${KEYID}";alg="ed25519";nonce="parity-nonce";tag="web-bot-auth"`;
+const PARITY_DIRECTORY =
+  '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
+  '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}],"purpose":"parity"}';
+const PARITY_EVIDENCE = {
+  'header.signature': PARITY_SIGNATURE,
+  'header.signature-input': PARITY_INPUT,
+  'header.signature-agent': 'agent1="https://agent.parity.test"',
+  'header.host': 'example.com',
+  'header.protocol': 'https',
+  'server.request-method': 'GET',
+  'server.request-path': '/articles/rust',
+  'server.request-query': ''
+};
+const parityCache = () => ({
+  lookup: async () => ({ resolved: succeeded(parseDirectory(PARITY_DIRECTORY), 0, null) })
+});
 
 // A stand-in device element that writes an IsCrawler property defaulting to
 // false, so a shared write can be seen to override it.
@@ -63,8 +91,6 @@ const run = async (evidence, elements) => {
   return flowData;
 };
 
-// The device IsCrawler reading, unwrapped from an AspectPropertyValue or taken
-// raw where the shared write set it, or undefined where there is no device data.
 const isCrawler = (flowData) => {
   const device = flowData.tryGet('device');
   if (device === undefined) {
@@ -77,31 +103,28 @@ const isCrawler = (flowData) => {
   return value;
 };
 
-// The agent signature status the element reported, or null where it has none.
-const statusOf = (flowData) => {
-  const data = flowData.get('agent-signature');
-  const value = data.get('agentsignature');
+const propertyOf = (flowData, name) => {
+  const value = flowData.get('agent-signature').get(name);
   return value.hasValue ? value.value : null;
 };
-
+const statusOf = (flowData) => propertyOf(flowData, 'agentsignature');
+const reasonOf = (flowData) => propertyOf(flowData, 'agentsignaturereason');
 const errorKeys = (flowData) => Object.keys(flowData.errors);
 
 describe('Agent signature element sets IsCrawler', () => {
-  test('a web-bot-auth signature sets device IsCrawler true', async () => {
+  test('a web-bot-auth signature marks a crawler whatever the outcome', async () => {
     const flowData = await run(
       {
-        'header.signature': SIGNATURE(),
-        'header.signature-input': INPUT('tag="web-bot-auth";alg="ed25519";nonce="n1"')
+        'header.signature': SIGNATURE,
+        'header.signature-input': INPUT('web-bot-auth')
       },
       [deviceElement(), new AgentSignatureElement()]
     );
     expect(errorKeys(flowData)).toEqual([]);
     expect(isCrawler(flowData)).toBe(true);
-    expect(statusOf(flowData)).toBe('Unverified');
-    const data = flowData.get('agent-signature');
-    expect(data.get('agentsignaturekeyid').value).toBe('k1');
-    expect(data.get('agentsignaturealgorithm').value).toBe('ed25519');
-    expect(data.get('agentsignaturecreated').value).toBe(1700000000);
+    // No expires, so the outcome is a determinate failure, but it is a crawler.
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('MissingParameter');
   });
 
   test('no signature headers leave IsCrawler false and report Absent', async () => {
@@ -117,24 +140,24 @@ describe('Agent signature element sets IsCrawler', () => {
   test('a signature with another tag leaves IsCrawler false', async () => {
     const flowData = await run(
       {
-        'header.signature': SIGNATURE(),
-        'header.signature-input': INPUT('tag="other"')
+        'header.signature': SIGNATURE,
+        'header.signature-input': INPUT('other')
       },
       [deviceElement(), new AgentSignatureElement()]
     );
     expect(isCrawler(flowData)).toBe(false);
     expect(statusOf(flowData)).toBe('Invalid');
-    expect(flowData.get('agent-signature').get('agentsignaturereason').value)
-      .toBe('TagMismatch');
+    expect(reasonOf(flowData)).toBe('TagMismatch');
   });
 
-  test('one header alone is not counted and does not set IsCrawler', async () => {
+  test('one header alone is Malformed and does not set IsCrawler', async () => {
     const flowData = await run(
-      { 'header.signature-input': INPUT('tag="web-bot-auth"') },
+      { 'header.signature-input': INPUT('web-bot-auth') },
       [deviceElement(), new AgentSignatureElement()]
     );
     expect(isCrawler(flowData)).toBe(false);
     expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('Malformed');
   });
 
   test('a Signature-Agent header alone reports Absent', async () => {
@@ -149,27 +172,46 @@ describe('Agent signature element sets IsCrawler', () => {
   test('with no device element the element runs, reports, and adds no error', async () => {
     const flowData = await run(
       {
-        'header.signature': SIGNATURE(),
-        'header.signature-input': INPUT('tag="web-bot-auth"')
+        'header.signature': SIGNATURE,
+        'header.signature-input': INPUT('web-bot-auth')
       },
       [new AgentSignatureElement()]
     );
     expect(errorKeys(flowData)).toEqual([]);
     expect(isCrawler(flowData)).toBeUndefined();
-    expect(statusOf(flowData)).toBe('Unverified');
+    expect(statusOf(flowData)).toBe('Invalid');
+  });
+});
+
+describe('Agent signature element verifies a real signature', () => {
+  test('the parity signature reports Verified and marks a crawler', async () => {
+    const element = new AgentSignatureElement({
+      cache: parityCache(),
+      clock: () => 1735689600000 + 1000
+    });
+    const flowData = await run(PARITY_EVIDENCE, [deviceElement(), element]);
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Verified');
+    expect(reasonOf(flowData)).toBe('Verified');
+    expect(isCrawler(flowData)).toBe(true);
+    expect(propertyOf(flowData, 'agentsignaturekeyid')).toBe(KEYID);
+    expect(propertyOf(flowData, 'agentsignatureagent')).toBe('https://agent.parity.test');
+    expect(propertyOf(flowData, 'agentsignaturecreated')).toBe(1735689600);
+    expect(propertyOf(flowData, 'agentsignaturepurpose')).toBe('parity');
   });
 
-  test('the Signature-Agent value is reported with the signature', async () => {
-    const flowData = await run(
-      {
-        'header.signature': SIGNATURE(),
-        'header.signature-input': INPUT('tag="web-bot-auth"'),
-        'header.signature-agent': '"https://agent.example/"'
-      },
-      [deviceElement(), new AgentSignatureElement()]
-    );
+  test('without a reachable directory a real signature is Unverified', async () => {
+    const element = new AgentSignatureElement({
+      clock: () => 1735689600000 + 1000,
+      waitBudget: 20,
+      fetchTimeout: 50
+    });
+    const flowData = await run(PARITY_EVIDENCE, [deviceElement(), element]);
+    expect(errorKeys(flowData)).toEqual([]);
+    // The no-network client rejects, so the directory is unavailable; the
+    // request is still marked a crawler.
+    expect(statusOf(flowData)).toBe('Unverified');
+    expect(reasonOf(flowData)).toBe('DirectoryUnavailable');
     expect(isCrawler(flowData)).toBe(true);
-    expect(flowData.get('agent-signature').get('agentsignatureagent').value)
-      .toBe('https://agent.example/');
   });
 });

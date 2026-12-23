@@ -27,54 +27,34 @@ const {
   AspectPropertyValue
 } = require('fiftyone.pipeline.core');
 
-const { tryParseDictionary, tryParseItem } = require('./structuredFieldParser');
-const { tryBuildCandidates } = require('./signatureInput');
+const { evaluate } = require('./outcome');
+const { Fetcher } = require('./fetcher');
+const { DirectoryCache } = require('./directoryCache');
+const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const C = require('./constants');
 
-// The element's own data key, and the properties it writes under it. The names
-// match the other language packages so the result is the same everywhere.
-const ELEMENT_DATA_KEY = 'agent-signature';
-const PROPERTY_STATUS = 'agentsignature';
-const PROPERTY_REASON = 'agentsignaturereason';
-const PROPERTY_AGENT = 'agentsignatureagent';
-const PROPERTY_KEY_ID = 'agentsignaturekeyid';
-const PROPERTY_ALGORITHM = 'agentsignaturealgorithm';
-const PROPERTY_CREATED = 'agentsignaturecreated';
-const PROPERTY_EXPIRES = 'agentsignatureexpires';
-const PROPERTY_NONCE = 'agentsignaturenonce';
+// The evidence keys of the signature headers under each source. The base's own
+// host, protocol and request-line keys come from the signatureBase source.
+const HEADER_KEYS = {
+  signature: 'header.signature',
+  input: 'header.signature-input',
+  agent: 'header.signature-agent'
+};
+const QUERY_KEYS = {
+  signature: 'query.signature',
+  input: 'query.signature-input',
+  agent: 'query.signature-agent'
+};
 
-// The device data this element shares, so it can mark a signed request as a
-// crawler through FlowData.setValue.
-const DEVICE_DATA_KEY = 'device';
-const DEVICE_IS_CRAWLER = 'IsCrawler';
+// A client that reaches nothing, used where the element was given none, so a
+// signed request reports Unverified rather than the element failing to build.
+const NO_NETWORK_CLIENT = {
+  get () {
+    return Promise.reject(new Error('no HTTP client was configured'));
+  }
+};
 
-// The tag Web Bot Auth requires on a signature it owns, per
-// draft-ietf-webbotauth-httpsig-protocol-01 section 5.2.
-const TAG_WEB_BOT_AUTH = 'web-bot-auth';
-
-// The status a request's signature reports. The crypto verification is a later
-// change: until then a present Web Bot Auth signature is Unverified.
-const STATUS_ABSENT = 'Absent';
-const STATUS_INVALID = 'Invalid';
-const STATUS_UNVERIFIED = 'Unverified';
-
-// Why the status is what it is.
-const REASON_NO_SIGNATURE = 'NoSignature';
-const REASON_MALFORMED = 'Malformed';
-const REASON_TAG_MISMATCH = 'TagMismatch';
-
-// The evidence this element reads: the two signature headers and the agent
-// header, and their trusted query forms, which carry the same values when the
-// evidence was forwarded by a service Edge trusts.
-const EVIDENCE_KEYS = [
-  'header.signature',
-  'header.signature-input',
-  'header.signature-agent',
-  'query.signature',
-  'query.signature-input',
-  'query.signature-agent'
-];
-
-// A property value that holds `value`, or holds nothing when `value` is null or
+// A property value holding `value`, or holding nothing where `value` is null or
 // undefined so a reader gets the no-value message rather than a false reading.
 function property (value) {
   if (value === null || value === undefined) {
@@ -83,155 +63,153 @@ function property (value) {
   return new AspectPropertyValue(null, value);
 }
 
-// The Signature-Agent header is a single quoted string. Read it where it parses,
-// and leave the agent with no value where it does not: an unreadable agent
-// header never changes whether the request counts as signed.
-function readAgent (text) {
-  if (text === undefined) {
-    return property(null);
-  }
-  const parsed = tryParseItem(text);
-  if (!parsed.found || typeof parsed.value.value !== 'string') {
-    return property(null);
-  }
-  return property(parsed.value.value);
-}
-
 /**
- * The agent signature element. It runs after the device detection engine, reads
- * the Web Bot Auth headers, and where the request carries a signature tagged
- * web-bot-auth it sets `device.IsCrawler` true through the data it shares with
- * the device element. It writes no device data, and adds no error, where the
- * pipeline has no device element.
+ * Reads the three HTTP headers an automated agent sends when it signs its
+ * request under the IETF Web Bot Auth protocol, checks the signature against
+ * the public key the agent publishes, and reports what the signature proves.
+ * Where the request carries a signature tagged web-bot-auth, it sets
+ * `device.IsCrawler` true through the data it shares with the device element,
+ * whatever the signature's outcome. It writes no device data, and adds no
+ * error, where the pipeline has no device element.
  */
 class AgentSignatureElement extends FlowElement {
-  constructor () {
+  constructor (options = {}) {
     super(...arguments);
-    this.dataKey = ELEMENT_DATA_KEY;
-    this.sharedDataKeys = [DEVICE_DATA_KEY];
-    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(EVIDENCE_KEYS);
-    this.properties = {
-      [PROPERTY_STATUS]: {
-        type: 'string',
-        description: 'Whether the request carried a verifiable Web Bot Auth signature.'
-      },
-      [PROPERTY_REASON]: {
-        type: 'string',
-        description: 'Why the signature has the status it has.'
-      },
-      [PROPERTY_AGENT]: {
-        type: 'string',
-        description: 'The agent the Signature-Agent header named.'
-      },
-      [PROPERTY_KEY_ID]: {
-        type: 'string',
-        description: 'The key id the signature named.'
-      },
-      [PROPERTY_ALGORITHM]: {
-        type: 'string',
-        description: 'The algorithm the signature named.'
-      },
-      [PROPERTY_CREATED]: {
-        type: 'int',
-        description: 'When the signature was created, in seconds since the Unix epoch.'
-      },
-      [PROPERTY_EXPIRES]: {
-        type: 'int',
-        description: 'When the signature expires, in seconds since the Unix epoch.'
-      },
-      [PROPERTY_NONCE]: {
-        type: 'string',
-        description: 'The nonce the signature named.'
+    this.dataKey = C.ELEMENT_DATA_KEY;
+    this.sharedDataKeys = [C.DEVICE_DATA_KEY];
+
+    this.clock = options.clock || (() => Date.now());
+    this.clockSkew = options.clockSkew === undefined
+      ? C.DEFAULT_CLOCK_SKEW : options.clockSkew;
+    this.maxLifetime = options.maxLifetime === undefined
+      ? C.DEFAULT_MAX_LIFETIME : options.maxLifetime;
+    this.allowLegacySignatureAgent = options.allowLegacySignatureAgent === true;
+    this.allowInlineDirectory = options.allowInlineDirectory === true;
+    this.trustForwardedEvidence = options.trustForwardedEvidence === true;
+
+    // A directory cache may be given in for testing; otherwise one is built
+    // over the given HTTP client, or a client that reaches nothing.
+    this.cache = options.cache || new DirectoryCache({
+      fetcher: new Fetcher({
+        client: options.httpClient || NO_NETWORK_CLIENT,
+        clock: this.clock,
+        maxResponseBytes: options.maxResponseBytes === undefined
+          ? C.DEFAULT_MAX_RESPONSE_BYTES : options.maxResponseBytes
+      }),
+      clock: this.clock,
+      size: options.cacheSize === undefined ? C.DEFAULT_CACHE_SIZE : options.cacheSize,
+      times: {
+        lifetime: options.cacheLifetime === undefined
+          ? C.DEFAULT_CACHE_LIFETIME : options.cacheLifetime,
+        negativeLifetime: options.negativeCacheLifetime === undefined
+          ? C.DEFAULT_NEGATIVE_CACHE_LIFETIME : options.negativeCacheLifetime,
+        waitBudget: options.waitBudget === undefined
+          ? C.DEFAULT_WAIT_BUDGET : options.waitBudget,
+        fetchTimeout: options.fetchTimeout === undefined
+          ? C.DEFAULT_FETCH_TIMEOUT : options.fetchTimeout
       }
+    });
+
+    // Forwarded evidence is read only where the caller trusts it, because a
+    // web integration turns query string parameters into evidence under the
+    // query prefix, and a visitor could otherwise put a captured signature in
+    // the address bar and have it checked in place of the request that arrived.
+    const keys = sourceKeys(HEADER_SOURCE, HEADER_KEYS);
+    if (this.trustForwardedEvidence) {
+      keys.push(...sourceKeys(QUERY_SOURCE, QUERY_KEYS));
+    }
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys);
+
+    this.properties = {
+      [C.PROPERTY_STATUS]: { type: 'string', description: 'Whether the request carried a verifiable Web Bot Auth signature.' },
+      [C.PROPERTY_REASON]: { type: 'string', description: 'Why the signature has the status it has.' },
+      [C.PROPERTY_AGENT]: { type: 'string', description: 'The agent the Signature-Agent header named.' },
+      [C.PROPERTY_KEY_ID]: { type: 'string', description: 'The key id the signature named.' },
+      [C.PROPERTY_ALGORITHM]: { type: 'string', description: 'The algorithm the signature was verified with.' },
+      [C.PROPERTY_CREATED]: { type: 'int', description: 'When the signature was created, in seconds since the Unix epoch.' },
+      [C.PROPERTY_EXPIRES]: { type: 'int', description: 'When the signature expires, in seconds since the Unix epoch.' },
+      [C.PROPERTY_NONCE]: { type: 'string', description: 'The nonce the signature named.' },
+      [C.PROPERTY_PURPOSE]: { type: 'string', description: 'What the agent says it uses fetched pages for.' }
     };
   }
 
-  processInternal (flowData) {
-    // Read the headers first, and fall back to the trusted query forms only
-    // where neither header was sent, so forwarded evidence stands in for a
-    // header a trusted service moved into the query.
-    const headerSignature = flowData.evidence.get('header.signature');
-    const headerInput = flowData.evidence.get('header.signature-input');
-    const fromHeaders = headerSignature !== undefined || headerInput !== undefined;
-    const source = fromHeaders
-      ? {
-          signature: 'header.signature',
-          input: 'header.signature-input',
-          agent: 'header.signature-agent'
-        }
-      : {
-          signature: 'query.signature',
-          input: 'query.signature-input',
-          agent: 'query.signature-agent'
-        };
+  async processInternal (flowData) {
+    // Forwarded evidence stands in for a header a trusted service moved into
+    // the query, used only where the caller trusts it.
+    const useQuery = this.trustForwardedEvidence &&
+      (flowData.evidence.get(QUERY_KEYS.signature) !== undefined ||
+       flowData.evidence.get(QUERY_KEYS.input) !== undefined);
+    const keys = useQuery ? QUERY_KEYS : HEADER_KEYS;
+    const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
 
-    const signatureText = flowData.evidence.get(source.signature);
-    const inputText = flowData.evidence.get(source.input);
+    const signatureText = flowData.evidence.get(keys.signature);
+    const inputText = flowData.evidence.get(keys.input);
 
-    const contents = {};
-    let status = STATUS_ABSENT;
-    let reason = REASON_NO_SIGNATURE;
-    let webBotAuth = false;
-
-    if (signatureText !== undefined || inputText !== undefined) {
-      // A request carries a signature once either header is present. Both must
-      // read as a dictionary, and pair into at least one candidate, or the
-      // signature is malformed.
-      const inputParsed = inputText !== undefined
-        ? tryParseDictionary(inputText)
-        : { found: false };
-      const signatureParsed = signatureText !== undefined
-        ? tryParseDictionary(signatureText)
-        : { found: false };
-
-      if (!inputParsed.found || !signatureParsed.found) {
-        status = STATUS_INVALID;
-        reason = REASON_MALFORMED;
-      } else {
-        const built = tryBuildCandidates(inputParsed.value, signatureParsed.value);
-        if (!built.found || built.value.length === 0) {
-          status = STATUS_INVALID;
-          reason = REASON_MALFORMED;
-        } else {
-          const tagged = built.value.find(
-            (candidate) => candidate.tag === TAG_WEB_BOT_AUTH);
-          if (tagged === undefined) {
-            // The request is signed, but no signature claims to be a Web Bot
-            // Auth signature, so it is not one.
-            status = STATUS_INVALID;
-            reason = REASON_TAG_MISMATCH;
-          } else {
-            // The request carries a Web Bot Auth signature. The crypto
-            // verification is a later change, so the status is Unverified until
-            // then; IsCrawler is set whatever the verification outcome will be.
-            webBotAuth = true;
-            status = STATUS_UNVERIFIED;
-            reason = null;
-            contents[PROPERTY_KEY_ID] = property(tagged.keyId);
-            contents[PROPERTY_ALGORITHM] = property(tagged.algorithm);
-            contents[PROPERTY_CREATED] = property(tagged.created);
-            contents[PROPERTY_EXPIRES] = property(tagged.expires);
-            contents[PROPERTY_NONCE] = property(tagged.nonce);
-            contents[PROPERTY_AGENT] = readAgent(flowData.evidence.get(source.agent));
-          }
-        }
-      }
+    let outcome;
+    if (signatureText === undefined && inputText === undefined) {
+      // Nearly every request has no signature at all, which is never evidence
+      // against the request.
+      outcome = {
+        status: C.STATUS_ABSENT,
+        reason: C.REASON_NO_SIGNATURE,
+        webBotAuth: false,
+        agent: null, keyId: null, algorithm: null,
+        created: null, expires: null, nonce: null, purpose: null
+      };
+    } else {
+      outcome = await evaluate({
+        signatureText,
+        inputText,
+        agentHeader: flowData.evidence.get(keys.agent),
+        getEvidence: (key) => flowData.evidence.get(key),
+        source,
+        cache: this.cache,
+        clock: this.clock,
+        clockSkew: this.clockSkew,
+        maxLifetime: this.maxLifetime,
+        allowLegacySignatureAgent: this.allowLegacySignatureAgent,
+        allowInlineDirectory: this.allowInlineDirectory
+      });
     }
-
-    contents[PROPERTY_STATUS] = property(status);
-    contents[PROPERTY_REASON] = property(reason);
 
     flowData.setElementData(new ElementDataDictionary({
       flowElement: this,
-      contents
+      contents: {
+        [C.PROPERTY_STATUS]: property(outcome.status),
+        [C.PROPERTY_REASON]: property(outcome.reason),
+        [C.PROPERTY_AGENT]: property(outcome.agent),
+        [C.PROPERTY_KEY_ID]: property(outcome.keyId),
+        [C.PROPERTY_ALGORITHM]: property(outcome.algorithm),
+        [C.PROPERTY_CREATED]: property(outcome.created),
+        [C.PROPERTY_EXPIRES]: property(outcome.expires),
+        [C.PROPERTY_NONCE]: property(outcome.nonce),
+        [C.PROPERTY_PURPOSE]: property(outcome.purpose)
+      }
     }));
 
-    if (webBotAuth) {
+    if (outcome.webBotAuth) {
       // Where no device element added data, this is a no-op and no error, so a
       // pipeline without device detection still runs the element.
-      flowData.setValue(DEVICE_DATA_KEY, DEVICE_IS_CRAWLER, true);
+      flowData.setValue(C.DEVICE_DATA_KEY, C.DEVICE_IS_CRAWLER, true);
     }
   }
+}
+
+/**
+ * The eight evidence keys for one source: its three signature headers, and the
+ * host, protocol and request line the signature base is built from.
+ */
+function sourceKeys (baseSource, headerKeys) {
+  return [
+    headerKeys.signature,
+    headerKeys.input,
+    headerKeys.agent,
+    baseSource.host,
+    baseSource.protocol,
+    baseSource.method,
+    baseSource.path,
+    baseSource.query
+  ];
 }
 
 module.exports = {
