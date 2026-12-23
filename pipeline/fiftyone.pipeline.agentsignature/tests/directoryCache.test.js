@@ -94,6 +94,27 @@ describe('Looking up a directory', () => {
     expect(fetcher.inlineCalls).toBe(1);
   });
 
+  test('a fetch that never finishes stops holding a slot after the timeout',
+    async () => {
+      // A client that never settles would otherwise hold a fetch slot for the
+      // life of the process, and enough of them would refuse every fetch.
+      const neverFetcher = { fetch: () => new Promise(() => {}) };
+      const cache = newCache(neverFetcher, () => 1000, {
+        times: {
+          lifetime: 1000,
+          negativeLifetime: 100,
+          waitBudget: 20,
+          fetchTimeout: 40
+        }
+      });
+      const result = await cache.lookup(AGENT);
+      expect(result.pending).toBe(true);
+      expect(cache.running).toBe(1);
+      // After the fetch timeout the slot is released, though the client hung.
+      await new Promise((resolve) => setTimeout(resolve, 90));
+      expect(cache.running).toBe(0);
+    });
+
   test('a fetch slower than the budget reports pending, then resolves later', async () => {
     const now = 1000;
     const fetcher = fakeFetcher(() => now);

@@ -185,9 +185,13 @@ class DirectoryCache {
     this.running++;
     try {
       const deadline = this.clock() + this.times.fetchTimeout;
-      return await this.fetcher.fetch(url, agentType, deadline);
-    } catch (error) {
-      return failed(this.clock(), 'the fetch did not complete');
+      // The fetch is bounded by the fetch timeout here as well as in the
+      // client, so a client that never settles frees its slot all the same,
+      // rather than holding it for the life of the process.
+      return await fetchWithLimit(
+        this.fetcher.fetch(url, agentType, deadline),
+        this.times.fetchTimeout,
+        this.clock);
     } finally {
       this.running--;
     }
@@ -318,6 +322,38 @@ class Slot {
  */
 function shorter (lifetime, maxAge) {
   return maxAge !== null && maxAge < lifetime ? maxAge : lifetime;
+}
+
+/**
+ * The entry the fetch resolves to, or a failed entry where it does not settle
+ * within the limit. The fetch is not cancelled, but its slot is freed, so a
+ * client that never settles cannot hold a fetch slot for ever.
+ *
+ * @param {Promise<object>} promise The fetch.
+ * @param {number} limitMs The longest to wait, in milliseconds.
+ * @param {Function} clock Reads the time in milliseconds.
+ * @returns {Promise<object>} The directory entry.
+ */
+function fetchWithLimit (promise, limitMs, clock) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(failed(clock(), 'the fetch timed out'));
+      }
+    }, limitMs);
+    const finish = (entry) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(entry);
+      }
+    };
+    promise.then(
+      (entry) => finish(entry),
+      () => finish(failed(clock(), 'the fetch did not complete')));
+  });
 }
 
 module.exports = {
