@@ -237,6 +237,8 @@ describe('The HTTPS client', () => {
     expect(captured.servername).toBe('agent.example');
     expect(captured.headers.Host).toBe('agent.example:8443');
     expect(typeof captured.lookup).toBe('function');
+    // No connection pool, so every fetch goes through the checked lookup.
+    expect(captured.agent).toBe(false);
   });
 
   test('connects to an IPv6 literal without its brackets', async () => {

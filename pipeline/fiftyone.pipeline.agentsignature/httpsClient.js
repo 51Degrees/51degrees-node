@@ -138,6 +138,10 @@ function performGet (requestOptions, request, lookup) {
       path: `${url.pathname}${url.search}`,
       servername: hostname,
       lookup,
+      // No connection pool, so a kept-alive socket the host application opened
+      // to the same name and port cannot be reused in place of a fresh
+      // connection that goes through the checked lookup.
+      agent: false,
       timeout: requestOptions.timeout,
       headers: {
         Accept: requestOptions.accept,
