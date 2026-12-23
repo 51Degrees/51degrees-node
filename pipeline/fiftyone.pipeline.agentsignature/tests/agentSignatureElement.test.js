@@ -216,6 +216,25 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(statusOf(flowData)).toBe('Absent');
   });
 
+  test('a web-bot-auth signature in a mismatched pair still marks a crawler',
+    async () => {
+      // Signature-Input names two signatures and Signature names one, so the
+      // pair cannot be built and the request is Malformed. One of the two is a
+      // web-bot-auth signature whose label is in Signature, so it is a crawler.
+      const twoInput = INPUT('web-bot-auth') +
+        ', sig2=("@authority");created=1700000000;keyid="k2";tag="other"';
+      const flowData = await run(
+        {
+          'header.signature': SIGNATURE,
+          'header.signature-input': twoInput
+        },
+        [deviceElement(), new AgentSignatureElement()]
+      );
+      expect(statusOf(flowData)).toBe('Invalid');
+      expect(reasonOf(flowData)).toBe('Malformed');
+      expect(isCrawler(flowData)).toBe(true);
+    });
+
   test('a malformed Signature-Agent header still marks a crawler', async () => {
     // The request carries a web-bot-auth signature, so it is a crawler
     // whatever the outcome, even where the Signature-Agent header cannot be

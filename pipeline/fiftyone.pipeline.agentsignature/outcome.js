@@ -59,6 +59,14 @@ const C = require('./constants');
  */
 async function evaluate (context) {
   const outcome = newOutcome();
+  // IsCrawler is set whenever the request carries a signature tagged
+  // web-bot-auth whose label is in the Signature header, whatever the outcome
+  // of checking it, whatever the Signature-Agent header holds, and even where
+  // the two headers cannot be built into candidates to verify. So it is read
+  // leniently, first, before anything below that could return early.
+  outcome.webBotAuth = carriesWebBotAuthTag(
+    context.signatureText, context.inputText);
+
   const candidates = buildCandidates(context.signatureText, context.inputText);
   if (candidates === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
@@ -71,10 +79,6 @@ async function evaluate (context) {
   const tagged = candidates
     .filter((candidate) => candidate.tag === C.TAG_WEB_BOT_AUTH)
     .slice(0, C.MAXIMUM_SIGNATURES_CHECKED);
-  // IsCrawler is set whenever a request carries a tagged signature, whatever
-  // the outcome of checking it, and whatever the Signature-Agent header holds,
-  // so it is read before anything below that could return early.
-  outcome.webBotAuth = tagged.length > 0;
 
   let agents = null;
   if (context.agentHeader !== undefined) {
@@ -250,6 +254,36 @@ function buildCandidates (signatureText, inputText) {
     return null;
   }
   return built.value;
+}
+
+/**
+ * Whether the two headers carry a signature tagged web-bot-auth whose label is
+ * in the Signature header. This is a lighter test than building the candidates
+ * to verify, because the request is a crawler's whenever such a tag is present,
+ * even where the headers as a whole cannot be built, such as where a reverse
+ * proxy has added a signature the Signature header does not match.
+ *
+ * @param {string|undefined} signatureText The Signature header text.
+ * @param {string|undefined} inputText The Signature-Input header text.
+ * @returns {boolean} Whether a web-bot-auth signature is present.
+ */
+function carriesWebBotAuthTag (signatureText, inputText) {
+  if (typeof signatureText !== 'string' || typeof inputText !== 'string') {
+    return false;
+  }
+  const input = tryParseDictionary(inputText);
+  const signature = tryParseDictionary(signatureText);
+  if (!input.found || !signature.found) {
+    return false;
+  }
+  for (const entry of input.value.members) {
+    if (entry.value.isInnerList &&
+        entry.value.getStringParameter('tag') === C.TAG_WEB_BOT_AUTH &&
+        signature.value.tryGetValue(entry.key).found) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
