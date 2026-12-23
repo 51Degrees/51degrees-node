@@ -203,16 +203,25 @@ class AgentSignatureElement extends FlowElement {
       return undefined;
     };
 
+    // A signature header read as anything but a string, which a form parser or
+    // evidence added by hand could produce, is treated as absent, because the
+    // structured field parser reads a string, and the element never fails a
+    // request.
+    const readString = (key) => {
+      const value = read(key);
+      return typeof value === 'string' ? value : undefined;
+    };
+
     // Forwarded evidence stands in for a header a trusted service moved into
     // the query, used only where the caller trusts it.
     const useQuery = this.trustForwardedEvidence &&
-      (read(QUERY_KEYS.signature) !== undefined ||
-       read(QUERY_KEYS.input) !== undefined);
+      (readString(QUERY_KEYS.signature) !== undefined ||
+       readString(QUERY_KEYS.input) !== undefined);
     const keys = useQuery ? QUERY_KEYS : HEADER_KEYS;
     const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
 
-    const signatureText = read(keys.signature);
-    const inputText = read(keys.input);
+    const signatureText = readString(keys.signature);
+    const inputText = readString(keys.input);
 
     let outcome;
     if (signatureText === undefined && inputText === undefined) {
@@ -237,7 +246,7 @@ class AgentSignatureElement extends FlowElement {
       outcome = await evaluate({
         signatureText,
         inputText,
-        agentHeader: read(keys.agent),
+        agentHeader: readString(keys.agent),
         getEvidence: read,
         source,
         cache: this.cache,

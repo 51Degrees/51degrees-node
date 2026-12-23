@@ -168,6 +168,22 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(statusOf(flowData)).toBe('Absent');
   });
 
+  test('non-string signature evidence does not fail the request', async () => {
+    // A form parser or hand-added evidence could put a value of another type
+    // under a signature key, and reading it must not throw.
+    const flowData = await run(
+      {
+        'header.signature': ['one', 'two'],
+        'header.signature-input': 12345,
+        'header.signature-agent': { not: 'a string' }
+      },
+      [deviceElement(), new AgentSignatureElement()]
+    );
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Absent');
+    expect(isCrawler(flowData)).toBe(false);
+  });
+
   test('a signature with another tag leaves IsCrawler false', async () => {
     const flowData = await run(
       {
