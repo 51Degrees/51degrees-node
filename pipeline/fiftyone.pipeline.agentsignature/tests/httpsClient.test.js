@@ -167,6 +167,33 @@ describe('The HTTPS client', () => {
     await expect(client.get(GET)).rejects.toThrow();
   });
 
+  test('abandons a response that never finishes, after the total deadline',
+    async () => {
+      // A response that keeps the socket busy without ever ending would hold
+      // it past the timeout, since the socket timeout only measures idleness.
+      const dripRequest = (options, responseCallback) => {
+        const request = new EventEmitter();
+        request.end = () => {
+          process.nextTick(() => {
+            const response = new EventEmitter();
+            response.statusCode = 200;
+            response.headers = {};
+            responseCallback(response);
+            response.emit('data', Buffer.from('x'));
+            // The response never emits 'end'.
+          });
+        };
+        request.destroy = (error) => {
+          if (error) {
+            request.emit('error', error);
+          }
+        };
+        return request;
+      };
+      const client = createHttpsClient({ request: dripRequest });
+      await expect(client.get({ ...GET, timeout: 40 })).rejects.toThrow();
+    });
+
   test('rejects a connection failure', async () => {
     const client = createHttpsClient({
       request: fakeRequest({ errorOnRequest: 'ECONNREFUSED' })

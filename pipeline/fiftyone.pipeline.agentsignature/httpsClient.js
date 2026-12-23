@@ -116,9 +116,13 @@ function performGet (requestOptions, request, lookup) {
     }
     const limit = requestOptions.maxResponseBytes;
     let settled = false;
+    let deadlineTimer = null;
     const settle = (action, value) => {
       if (!settled) {
         settled = true;
+        if (deadlineTimer !== null) {
+          clearTimeout(deadlineTimer);
+        }
         action(value);
       }
     };
@@ -169,6 +173,13 @@ function performGet (requestOptions, request, lookup) {
     clientRequest.on('timeout', () => {
       clientRequest.destroy(new Error('the request timed out'));
     });
+    // The socket timeout above measures idleness only, so a response that
+    // keeps the socket busy without ending would hold it open. A total
+    // deadline destroys the request whatever it is doing, so a fetch cannot
+    // outlast its timeout and hold its slot in the cache.
+    deadlineTimer = setTimeout(() => {
+      clientRequest.destroy(new Error('the request timed out'));
+    }, requestOptions.timeout);
     clientRequest.end();
   });
 }
