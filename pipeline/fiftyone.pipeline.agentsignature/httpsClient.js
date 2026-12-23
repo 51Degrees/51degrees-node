@@ -45,7 +45,8 @@ const { isGloballyReachableAddress } = require('./addressSafety');
 function createHttpsClient (options = {}) {
   const request = options.request || https.request;
   const resolve = options.resolve ||
-    ((hostname, callback) => dns.lookup(hostname, { verbatim: true }, callback));
+    ((hostname, callback) =>
+      dns.lookup(hostname, { all: true, verbatim: true }, callback));
   const lookup = checkedLookup(resolve);
   return {
     get (requestOptions) {
@@ -55,26 +56,42 @@ function createHttpsClient (options = {}) {
 }
 
 /**
- * A DNS lookup that refuses an address the special-purpose registries mark as
- * not globally reachable. The request connects to the address this returns, so
- * the address checked is the address connected to.
+ * A DNS lookup that keeps only the resolved addresses the special-purpose
+ * registries mark as globally reachable, and refuses the fetch where none is.
+ * The request connects to one of the addresses this returns, so the address
+ * checked is the address connected to. Since Node turned on selecting the
+ * address family automatically, it calls a custom lookup with the `all` option
+ * and expects a list of address and family pairs, so this answers in that form
+ * when `all` is asked for, and with one address otherwise.
  *
- * @param {Function} resolve Resolves a host name to one address.
+ * @param {Function} resolve Resolves a host name, calling back with an error,
+ * or a list of address and family pairs.
  * @returns {Function} A lookup for the HTTPS request options.
  */
 function checkedLookup (resolve) {
   return (hostname, options, callback) => {
     const done = typeof options === 'function' ? options : callback;
-    resolve(hostname, (error, address, family) => {
+    const wantAll = typeof options === 'object' && options !== null &&
+      options.all === true;
+    resolve(hostname, (error, addresses) => {
       if (error) {
         done(error);
         return;
       }
-      if (!isGloballyReachableAddress(address)) {
+      const list = Array.isArray(addresses)
+        ? addresses
+        : [{ address: addresses, family: undefined }];
+      const safe = list.filter((entry) =>
+        isGloballyReachableAddress(entry.address));
+      if (safe.length === 0) {
         done(new Error('the address the host resolved to may not be fetched'));
         return;
       }
-      done(null, address, family);
+      if (wantAll) {
+        done(null, safe);
+      } else {
+        done(null, safe[0].address, safe[0].family);
+      }
     });
   };
 }

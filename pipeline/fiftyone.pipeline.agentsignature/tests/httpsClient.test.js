@@ -66,21 +66,40 @@ const GET = {
   maxResponseBytes: 100
 };
 
-describe('The checked DNS lookup', () => {
-  test('refuses an address that is not globally reachable', (done) => {
-    const lookup = checkedLookup((hostname, callback) =>
-      callback(null, '10.0.0.1', 4));
-    lookup('agent.example', {}, (error, address) => {
-      expect(error).toBeInstanceOf(Error);
-      expect(address).toBeUndefined();
-      done();
-    });
-  });
+// The resolver is asked for every address, so it answers with a list of
+// address and family pairs, as dns.lookup does with the all option.
+const resolvesTo = (...addresses) => (hostname, callback) =>
+  callback(null, addresses.map((address) => ({ address, family: 4 })));
 
-  test('passes a globally reachable address through', (done) => {
-    const lookup = checkedLookup((hostname, callback) =>
-      callback(null, '8.8.8.8', 4));
-    lookup('agent.example', {}, (error, address, family) => {
+describe('The checked DNS lookup', () => {
+  test('refuses when every resolved address is not globally reachable',
+    (done) => {
+      const lookup = checkedLookup(resolvesTo('10.0.0.1'));
+      lookup('agent.example', { all: true }, (error, addresses) => {
+        expect(error).toBeInstanceOf(Error);
+        expect(addresses).toBeUndefined();
+        done();
+      });
+    });
+
+  test('returns every globally reachable address when all are wanted',
+    (done) => {
+      // Node asks a custom lookup for every address since autoSelectFamily,
+      // and expects a list of address and family pairs in return.
+      const lookup = checkedLookup(resolvesTo('10.0.0.1', '8.8.8.8', '1.1.1.1'));
+      lookup('agent.example', { all: true }, (error, addresses) => {
+        expect(error).toBeNull();
+        expect(addresses).toEqual([
+          { address: '8.8.8.8', family: 4 },
+          { address: '1.1.1.1', family: 4 }
+        ]);
+        done();
+      });
+    });
+
+  test('returns one address where one is wanted', (done) => {
+    const lookup = checkedLookup(resolvesTo('8.8.8.8'));
+    lookup('agent.example', { all: false }, (error, address, family) => {
       expect(error).toBeNull();
       expect(address).toBe('8.8.8.8');
       expect(family).toBe(4);
@@ -91,11 +110,28 @@ describe('The checked DNS lookup', () => {
   test('passes a resolver failure through', (done) => {
     const lookup = checkedLookup((hostname, callback) =>
       callback(new Error('no such host')));
-    lookup('agent.example', {}, (error, address) => {
+    lookup('agent.example', { all: true }, (error, addresses) => {
       expect(error).toBeInstanceOf(Error);
-      expect(address).toBeUndefined();
+      expect(addresses).toBeUndefined();
       done();
     });
+  });
+});
+
+describe('The HTTPS client against the real request', () => {
+  test('refuses a host that resolves to a loopback address', async () => {
+    // This goes through the real https.request and the real resolver, so it
+    // catches a lookup that does not answer in the form Node expects. The host
+    // resolves to a loopback address, which is not globally reachable, so the
+    // fetch is refused rather than made.
+    const client = createHttpsClient();
+    await expect(client.get({
+      url: 'https://localhost/keys',
+      accept: 'application/json',
+      userAgent: 'test',
+      timeout: 2000,
+      maxResponseBytes: 1000
+    })).rejects.toThrow(/may not be fetched/);
   });
 });
 
