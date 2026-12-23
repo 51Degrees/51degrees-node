@@ -104,6 +104,45 @@ describe('RFC 9421 signature base', () => {
     expect(base).toBe('"@path": /\n"@signature-params": ("@path");created=1');
   });
 
+  test('an absent path cannot be resolved and fails the build', () => {
+    // The evidence carries no request path at all, which is not the same as an
+    // empty path, so the base cannot be built rather than being built for the
+    // root. A signature captured for one path could otherwise verify on any.
+    const base = buildSignatureBase(
+      candidate('sig1=("@path");created=1', SIGNATURE),
+      resolverFor({})
+    );
+    expect(base).toBeNull();
+  });
+
+  test('an absent query cannot be resolved and fails the build', () => {
+    const base = buildSignatureBase(
+      candidate('sig1=("@query");created=1', SIGNATURE),
+      resolverFor({})
+    );
+    expect(base).toBeNull();
+  });
+
+  test('a target uri with no path evidence fails the build', () => {
+    const base = buildSignatureBase(
+      candidate('sig1=("@target-uri");created=1', SIGNATURE),
+      resolverFor({
+        'header.host': 'example.com',
+        'header.protocol': 'https',
+        'server.request-query': ''
+      })
+    );
+    expect(base).toBeNull();
+  });
+
+  test('an empty query is the question mark alone', () => {
+    const base = buildSignatureBase(
+      candidate('sig1=("@query");created=1', SIGNATURE),
+      resolverFor({ 'server.request-query': '' })
+    );
+    expect(base).toBe('"@query": ?\n"@signature-params": ("@query");created=1');
+  });
+
   test('a covered component that cannot be resolved fails the build', () => {
     // A header the element does not accept is never read, so the base cannot be
     // built and the signature will be reported as ComponentUnavailable.

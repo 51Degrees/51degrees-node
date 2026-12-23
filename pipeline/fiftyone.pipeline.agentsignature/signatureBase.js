@@ -121,21 +121,41 @@ function componentResolver (get, source) {
         return method || null;
       }
       case '@path': {
+        // An absent path is not the same as an empty one: where the request
+        // path was never given, the base cannot be built, so a signature
+        // captured for one path does not verify on another. An empty path is
+        // the single slash, as RFC 9421 section 2.2.6 has it.
         const path = get(source.path);
-        return path || '/';
-      }
-      case '@query':
-        return '?' + (get(source.query) || '');
-      case '@target-uri': {
-        const scheme = get(source.protocol);
-        const authority = buildAuthority(get(source.host), scheme);
-        if (!scheme || authority === null) {
+        if (path === undefined || path === null) {
           return null;
         }
+        return path === '' ? '/' : path;
+      }
+      case '@query': {
+        // RFC 9421 section 2.2.7. A request with no query still has the
+        // question mark, but a request whose query was never given cannot be
+        // rebuilt.
+        const query = get(source.query);
+        if (query === undefined || query === null) {
+          return null;
+        }
+        return '?' + query;
+      }
+      case '@target-uri': {
+        // Every part has to be there, because an address missing its path or
+        // its query is a different address.
+        const scheme = get(source.protocol);
+        const authority = buildAuthority(get(source.host), scheme);
         const path = get(source.path);
         const query = get(source.query);
-        const uri = scheme.trim().toLowerCase() + '://' + authority + (path || '/');
-        return query ? uri + '?' + query : uri;
+        if (!scheme || authority === null ||
+            path === undefined || path === null ||
+            query === undefined || query === null) {
+          return null;
+        }
+        const uri = scheme.trim().toLowerCase() + '://' + authority +
+          (path === '' ? '/' : path);
+        return query === '' ? uri : uri + '?' + query;
       }
       default:
         return null;
