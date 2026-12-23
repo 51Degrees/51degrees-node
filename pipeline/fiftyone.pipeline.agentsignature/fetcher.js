@@ -305,7 +305,7 @@ class Fetcher {
     } catch (reason) {
       return [];
     }
-    if (response.status !== STATUS_OK) {
+    if (response.status !== STATUS_OK || wasRedirected(response, url)) {
       return [];
     }
     const body = this.readBody(response);

@@ -128,6 +128,20 @@ describe('Reading a registry of agent cards', () => {
       expect(urls).toEqual([CARD_URL]);
     });
 
+  test('fetchRegistry refuses a redirected response', async () => {
+    const redirected = {
+      get: async (request) => ({
+        status: 200,
+        url: 'https://elsewhere.example/cards',
+        headers: [['Content-Type', 'text/plain']],
+        body: Buffer.from(CARD_URL)
+      })
+    };
+    const fetcher = new Fetcher({ client: redirected, maxResponseBytes: 65536 });
+    expect(await fetcher.fetchRegistry(REGISTRY_URL, Date.now() + 1000))
+      .toEqual([]);
+  });
+
   test('fetchRegistry gives nothing for a missing or unsafe registry',
     async () => {
       const fetcher = new Fetcher({
