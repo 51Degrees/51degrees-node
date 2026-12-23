@@ -45,6 +45,7 @@ const { TAG_DIRECTORY } = require('./constants');
 // named directly may use in place of the directory media type.
 const STATUS_OK = 200;
 const JSON_MEDIA_TYPE = 'application/json';
+const TEXT_MEDIA_TYPE = 'text/plain';
 // The content digest member the response signature's body is checked against.
 const DIGEST_SHA_256 = 'sha-256';
 
@@ -280,6 +281,38 @@ class Fetcher {
       return null;
     }
     return parseAgentCard(body.toString('utf8'), url);
+  }
+
+  /**
+   * Read the addresses of the agent cards a registry lists. A registry is a
+   * plain text document, one address to a line, and is read only from an
+   * address that may be fetched and a 200 within the response limit. Nothing
+   * is thrown: anything that goes wrong gives no addresses, because a registry
+   * only adds description to a result that is already decided.
+   *
+   * @param {string} url The registry's address.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds since the Unix epoch.
+   * @returns {Promise<string[]>} The card addresses, or none.
+   */
+  async fetchRegistry (url, deadline) {
+    if (!isSafeUrl(url)) {
+      return [];
+    }
+    let response;
+    try {
+      response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
+    } catch (reason) {
+      return [];
+    }
+    if (response.status !== STATUS_OK) {
+      return [];
+    }
+    const body = this.readBody(response);
+    if (body === null) {
+      return [];
+    }
+    return parseRegistry(body.toString('utf8'));
   }
 
   async send (url, accept, deadline) {
@@ -561,9 +594,41 @@ function hasParameter (params, name) {
   return tryGetParameter(params, name).found;
 }
 
+/**
+ * The card addresses a registry lists. A registry is a plain text document,
+ * one address to a line. Everything after a '#' on a line is a comment, a line
+ * with no address is skipped, and only an address that may be fetched is kept,
+ * because a registry chooses the addresses the element then reads.
+ *
+ * @param {string} text The registry text.
+ * @returns {string[]} The card addresses.
+ */
+function parseRegistry (text) {
+  const result = [];
+  if (!text) {
+    return result;
+  }
+  for (const rawLine of text.split('\n')) {
+    let line = rawLine;
+    const comment = line.indexOf('#');
+    if (comment >= 0) {
+      line = line.substring(0, comment);
+    }
+    line = line.trim();
+    if (line.length === 0) {
+      continue;
+    }
+    if (isSafeUrl(line)) {
+      result.push(line);
+    }
+  }
+  return result;
+}
+
 module.exports = {
   Fetcher,
   succeeded,
   failed,
-  headerValue
+  headerValue,
+  parseRegistry
 };

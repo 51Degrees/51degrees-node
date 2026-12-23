@@ -53,6 +53,8 @@ const C = require('./constants');
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.findCardInRegistries] Finds a card describing the
+ * agent at a key address in a configured registry, or null where there is none.
  * @returns {Promise<object>} The outcome.
  */
 async function evaluate (context) {
@@ -184,8 +186,15 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   // reported whatever the later checks decide.
   outcome.directoryWasRead = true;
   outcome.purpose = directory.purpose;
-  if (entry.card !== null) {
-    applyCard(outcome, entry.card);
+  // The keys may come with an agent card, for a cimd member; otherwise a card
+  // describing this agent may be found in a configured registry, by the
+  // address the agent's keys are at.
+  let card = entry.card;
+  if (card === null && typeof context.findCardInRegistries === 'function') {
+    card = await context.findCardInRegistries(agent.keyUrl);
+  }
+  if (card !== null && card !== undefined) {
+    applyCard(outcome, card);
   }
 
   // 10. The directory must hold the key the signature names.

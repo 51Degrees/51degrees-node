@@ -31,6 +31,7 @@ const { evaluate } = require('./outcome');
 const { Fetcher } = require('./fetcher');
 const { DirectoryCache } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
+const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const C = require('./constants');
@@ -130,6 +131,25 @@ class AgentSignatureElement extends FlowElement {
     // where the element has a log to write to.
     this.reachabilityCheckUrl = options.reachabilityCheckUrl || null;
     this.reachabilityCheckDone = Promise.resolve();
+
+    // A registry of agent cards may be configured, each read only from an
+    // address that may be fetched, so an address that is not is dropped with a
+    // warning. The cards are loaded once, in the background, the first time one
+    // is wanted, because a card never changes whether a signature is valid.
+    const configured = Array.isArray(options.registries)
+      ? options.registries
+      : (options.registry ? [options.registry] : []);
+    this.registries = [];
+    this.ignoredRegistries = [];
+    for (const registry of configured) {
+      if (isSafeUrl(registry)) {
+        this.registries.push(registry);
+      } else {
+        this.ignoredRegistries.push(registry);
+      }
+    }
+    this._cardsByKeyUrl = null;
+
     this.registrationCallbacks.push(() => this.onRegistered());
 
     // Forwarded evidence is read only where the caller trusts it, because a
@@ -201,7 +221,8 @@ class AgentSignatureElement extends FlowElement {
         clockSkew: this.clockSkew,
         maxLifetime: this.maxLifetime,
         allowLegacySignatureAgent: this.allowLegacySignatureAgent,
-        allowInlineDirectory: this.allowInlineDirectory
+        allowInlineDirectory: this.allowInlineDirectory,
+        findCardInRegistries: (keyUrl) => this.findCardInRegistries(keyUrl)
       });
     }
 
@@ -245,6 +266,73 @@ class AgentSignatureElement extends FlowElement {
     }
     this._registered = true;
     this.startReachabilityCheck();
+    // The ignored registries are logged once the element has joined the
+    // pipeline and has a log to write to.
+    if (this.ignoredRegistries.length > 0) {
+      const ignored = this.ignoredRegistries;
+      queueMicrotask(() => {
+        for (const registry of ignored) {
+          this._log('warn', format(C.MESSAGE_REGISTRY_IGNORED, registry));
+        }
+      });
+    }
+  }
+
+  /**
+   * A card describing the agent whose keys are at `keyUrl`, from a configured
+   * registry, or null where there is none. The registries are read once, in
+   * the background; a request that arrives before that finishes waits at most
+   * the wait budget and then gets no card, because a card never changes whether
+   * a signature is valid.
+   *
+   * @param {string} keyUrl The address the agent's keys are at.
+   * @returns {Promise<object|null>} The card, or null where there is none.
+   */
+  async findCardInRegistries (keyUrl) {
+    if (this.registries.length === 0 || !keyUrl) {
+      return null;
+    }
+    if (this._cardsByKeyUrl === null) {
+      this._cardsByKeyUrl = this.loadCards();
+    }
+    const cards = await waitForCards(this._cardsByKeyUrl, this.waitBudget);
+    return cards === null ? null : (cards.get(keyUrl) || null);
+  }
+
+  /**
+   * Read every configured registry and the cards it lists, one after another,
+   * sharing one time limit, into a map from the address a card's keys are at to
+   * the card. A registry or card that cannot be read is skipped, because a card
+   * only adds description to a result that is already decided.
+   *
+   * @returns {Promise<Map<string, object>>} The cards, by key address.
+   */
+  async loadCards () {
+    const cards = new Map();
+    const deadline = this.clock() + this.fetchTimeout;
+    try {
+      for (const registry of this.registries) {
+        if (this.clock() >= deadline) {
+          break;
+        }
+        const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
+        for (const cardUrl of cardUrls) {
+          if (this.clock() >= deadline) {
+            break;
+          }
+          const card = await this.fetcher.fetchCard(cardUrl, deadline);
+          if (card !== null && card.jwksUri) {
+            cards.set(card.jwksUri, card);
+          }
+        }
+      }
+    } catch (error) {
+      this._log('warn', format(
+        C.MESSAGE_REGISTRY_FETCH_FAILED,
+        this.registries.join(', '),
+        error.message));
+    }
+    return cards;
   }
 
   /**
@@ -314,6 +402,36 @@ function format (template, ...values) {
   return template.replace(/\{(\d+)\}/g, (match, index) => {
     const value = values[Number(index)];
     return value === undefined ? match : String(value);
+  });
+}
+
+/**
+ * The cards the promise resolves to, or null where the wait budget runs out
+ * first. The load is not cancelled, so a later request reads the cards it goes
+ * on to produce. The load never rejects, but a rejection is treated as no
+ * cards all the same.
+ *
+ * @param {Promise<Map>} promise The load of the cards.
+ * @param {number} budgetMs The longest to wait, in milliseconds.
+ * @returns {Promise<Map|null>} The cards, or null where the wait ran out.
+ */
+function waitForCards (promise, budgetMs) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, budgetMs);
+    const finish = (value) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      }
+    };
+    promise.then((cards) => finish(cards), () => finish(null));
   });
 }
 
