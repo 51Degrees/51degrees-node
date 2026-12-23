@@ -1,0 +1,329 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { tryParseDictionary } = require('./structuredFieldParser');
+const { tryBuildCandidates } = require('./signatureInput');
+const { parseSignatureAgents } = require('./signatureAgent');
+const { findKey, isValidAt } = require('./keyDirectory');
+const { resolveAlgorithm, verify } = require('./verify');
+const {
+  buildSignatureBase,
+  componentResolver,
+  asciiBytes
+} = require('./signatureBase');
+const C = require('./constants');
+
+/**
+ * Work out what one request's Web Bot Auth signature proves. Returns a plain
+ * outcome object the element turns into its data. The element never fails a
+ * request, so every problem is reported through the status and the reason.
+ *
+ * @param {object} context Everything the checks read.
+ * @param {string|undefined} context.signatureText The Signature header.
+ * @param {string|undefined} context.inputText The Signature-Input header.
+ * @param {string|undefined} context.agentHeader The Signature-Agent header.
+ * @param {function} context.getEvidence Reads an evidence value by its key.
+ * @param {object} context.source The evidence source for the signature base,
+ * one of the signatureBase sources.
+ * @param {object} context.cache The directory cache, with `lookup`.
+ * @param {function} context.clock Reads the time in milliseconds.
+ * @param {number} context.clockSkew The tolerance on the times, in ms.
+ * @param {number} context.maxLifetime The longest a signature may be valid
+ * for, in ms, where zero is no limit.
+ * @param {boolean} context.allowLegacySignatureAgent Whether the bare quoted
+ * string Signature-Agent form is read.
+ * @param {boolean} context.allowInlineDirectory Whether an inline key set is
+ * accepted.
+ * @returns {Promise<object>} The outcome.
+ */
+async function evaluate (context) {
+  const outcome = newOutcome();
+  const candidates = buildCandidates(context.signatureText, context.inputText);
+  if (candidates === null) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+  }
+
+  let agents = null;
+  if (context.agentHeader !== undefined) {
+    agents = parseSignatureAgents(
+      context.agentHeader, context.allowLegacySignatureAgent);
+    if (agents === null) {
+      return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+    }
+    outcome.agent = agents.length > 0 ? agents[0].value : null;
+  }
+
+  // Every signature carrying the Web Bot Auth tag is checked, because the
+  // protocol draft has a verifier check each one and its reverse proxy case
+  // sends two. The first that verifies answers the request, and where none
+  // does the first tagged signature's outcome is reported.
+  const tagged = candidates
+    .filter((candidate) => candidate.tag === C.TAG_WEB_BOT_AUTH)
+    .slice(0, C.MAXIMUM_SIGNATURES_CHECKED);
+  // IsCrawler is set whenever a request carries a tagged signature, whatever
+  // the outcome of checking it.
+  outcome.webBotAuth = tagged.length > 0;
+
+  let firstTagged = null;
+  for (const candidate of tagged) {
+    const attempt = newOutcome();
+    attempt.webBotAuth = outcome.webBotAuth;
+    attempt.agent = outcome.agent;
+    const result = await evaluateCandidate(context, candidate, agents, attempt);
+    if (result.status === C.STATUS_VERIFIED) {
+      return result;
+    }
+    if (firstTagged === null) {
+      firstTagged = result;
+    }
+  }
+  if (firstTagged !== null) {
+    return firstTagged;
+  }
+  return fail(outcome, C.STATUS_INVALID, C.REASON_TAG_MISMATCH);
+}
+
+/**
+ * Take one signature through the checks, from its parameters to the check
+ * against the key the agent publishes. The numbered steps follow the .NET
+ * reference's decision tree in order.
+ */
+async function evaluateCandidate (context, candidate, agents, outcome) {
+  outcome.keyId = candidate.keyId;
+  outcome.nonce = candidate.nonce;
+  outcome.algorithm = candidate.algorithm;
+
+  // 1. A time outside the range the element can hold is not a time at all.
+  if (candidate.created !== null && fromUnixSeconds(candidate.created) === null) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+  }
+  if (candidate.expires !== null && fromUnixSeconds(candidate.expires) === null) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+  }
+  outcome.created = candidate.created;
+  outcome.expires = candidate.expires;
+
+  // 2. The created, expires and keyid parameters are all required.
+  const keyId = candidate.keyId;
+  if (candidate.created === null || candidate.expires === null ||
+      keyId === null || keyId === '') {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MISSING_PARAMETER);
+  }
+
+  // 3. The times must be within the clock skew, and no longer than the
+  // configured maximum lifetime.
+  const timeReason = checkTimes(context, candidate.created, candidate.expires);
+  if (timeReason !== null) {
+    return fail(outcome, C.STATUS_INVALID, timeReason);
+  }
+
+  // 4. The signature must cover a Signature-Agent member, or there is nowhere
+  // to fetch a key from.
+  const agent = findAgent(candidate, agents);
+  if (agent === null) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_NO_AGENT);
+  }
+  outcome.agent = agent.value;
+
+  // 5. A key set carried in the header is chosen by whoever sent the request,
+  // so it is accepted only where the element is set to.
+  if (agent.inlineDirectory !== null && !context.allowInlineDirectory) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_INLINE_DIRECTORY);
+  }
+
+  // 6. A signature covering neither @authority nor @target-uri could be
+  // replayed here from anywhere else.
+  if (!coversTheRequest(candidate)) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_UNBOUND_SIGNATURE);
+  }
+
+  // 7. The signature base must be rebuildable from the evidence held.
+  const resolve = componentResolver(context.getEvidence, context.source);
+  const base = buildSignatureBase(candidate, resolve);
+  if (base === null) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
+  }
+
+  // 8-9. Fetch the key directory, waiting for at most the wait budget.
+  const lookup = await context.cache.lookup(agent);
+  if (lookup.pending) {
+    return fail(outcome, C.STATUS_TIMEOUT, C.REASON_DIRECTORY_PENDING);
+  }
+  const entry = lookup.resolved;
+  if (!entry.isSuccess) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_DIRECTORY_UNAVAILABLE);
+  }
+  const directory = entry.directory;
+  // Once the directory has been read, what the agent publishes about itself is
+  // reported whatever the later checks decide.
+  outcome.directoryWasRead = true;
+  outcome.purpose = directory.purpose;
+
+  // 10. The directory must hold the key the signature names.
+  const key = findKey(directory, keyId);
+  if (key === null) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_UNKNOWN_KEY);
+  }
+
+  // 11. The key must have been valid when the signature was created.
+  if (!isValidAt(key, candidate.created)) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_KEY_EXPIRED);
+  }
+
+  // 12. The algorithm must be one the element verifies.
+  const algorithm = resolveAlgorithm(key, candidate.algorithm);
+  if (algorithm === null) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_UNSUPPORTED_ALGORITHM);
+  }
+  outcome.algorithm = algorithm;
+
+  // 13. The signature must check out against the key.
+  if (!verify(algorithm, asciiBytes(base), candidate.signature, jwkOf(key))) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_SIGNATURE_MISMATCH);
+  }
+
+  // 14. The signature is verified.
+  outcome.status = C.STATUS_VERIFIED;
+  outcome.reason = C.REASON_VERIFIED;
+  return outcome;
+}
+
+/**
+ * Build the candidates from the two headers, or null where either header is
+ * absent or unreadable, or no candidate is found.
+ */
+function buildCandidates (signatureText, inputText) {
+  if (signatureText === undefined || inputText === undefined) {
+    return null;
+  }
+  const input = tryParseDictionary(inputText);
+  const signature = tryParseDictionary(signatureText);
+  if (!input.found || !signature.found) {
+    return null;
+  }
+  const built = tryBuildCandidates(input.value, signature.value);
+  if (!built.found || built.value.length === 0) {
+    return null;
+  }
+  return built.value;
+}
+
+/**
+ * The reason the times rule a signature out, if they do.
+ */
+function checkTimes (context, created, expires) {
+  const now = context.clock();
+  const skew = context.clockSkew;
+  if (created * 1000 - skew > now) {
+    return C.REASON_NOT_YET_VALID;
+  }
+  if (expires * 1000 + skew < now) {
+    return C.REASON_EXPIRED;
+  }
+  if (context.maxLifetime > 0 &&
+      (expires - created) * 1000 > context.maxLifetime) {
+    return C.REASON_EXPIRED;
+  }
+  return null;
+}
+
+/**
+ * Whether the signature covers something that ties it to the request.
+ */
+function coversTheRequest (candidate) {
+  return candidate.coveredComponents.some((component) =>
+    component.value === '@authority' || component.value === '@target-uri');
+}
+
+/**
+ * The Signature-Agent member the signature covers, or null. A member the
+ * signature does not cover says nothing about the agent, because anyone can
+ * add a header to a request.
+ */
+function findAgent (candidate, agents) {
+  if (agents === null || agents.length === 0) {
+    return null;
+  }
+  const component = candidate.coveredComponents.find((item) =>
+    item.value === C.COMPONENT_SIGNATURE_AGENT);
+  if (component === undefined) {
+    return null;
+  }
+  const label = component.getStringParameter('key');
+  if (label === null) {
+    // The whole header is covered, so it has to name exactly one agent for
+    // there to be no doubt which one signed.
+    return agents.length === 1 ? agents[0] : null;
+  }
+  const match = agents.find((agent) => agent.label === label);
+  return match === undefined ? null : match;
+}
+
+/**
+ * The JWK the verifier imports, built from the directory key's members.
+ */
+function jwkOf (key) {
+  const jwk = { kty: key.kty };
+  if (key.crv !== null) jwk.crv = key.crv;
+  if (key.x !== null) jwk.x = key.x;
+  if (key.y !== null) jwk.y = key.y;
+  if (key.n !== null) jwk.n = key.n;
+  if (key.e !== null) jwk.e = key.e;
+  if (key.alg !== null) jwk.alg = key.alg;
+  return jwk;
+}
+
+/**
+ * A signature time, or null where it names a time outside the years 1 to 9999.
+ */
+function fromUnixSeconds (seconds) {
+  if (seconds < C.EARLIEST_UNIX_SECONDS || seconds > C.LATEST_UNIX_SECONDS) {
+    return null;
+  }
+  return seconds;
+}
+
+function newOutcome () {
+  return {
+    status: C.STATUS_INVALID,
+    reason: C.REASON_MALFORMED,
+    webBotAuth: false,
+    agent: null,
+    keyId: null,
+    algorithm: null,
+    created: null,
+    expires: null,
+    nonce: null,
+    purpose: null,
+    directoryWasRead: false
+  };
+}
+
+function fail (outcome, status, reason) {
+  outcome.status = status;
+  outcome.reason = reason;
+  return outcome;
+}
+
+module.exports = {
+  evaluate
+};

@@ -1,0 +1,242 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { evaluate } = require('../outcome');
+const { HEADER_SOURCE } = require('../signatureBase');
+const { parseDirectory } = require('../keyDirectory');
+const { succeeded, failed } = require('../fetcher');
+
+const KEYID = 'poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U';
+const AGENT_HEADER = 'agent1="https://agent.parity.test"';
+const SIGNATURE =
+  'sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:';
+const PARITY_INPUT =
+  'sig1=("@authority" "@method" "@path" "signature-agent";key="agent1");' +
+  'created=1735689600;expires=4889289600;' +
+  `keyid="${KEYID}";alg="ed25519";nonce="parity-nonce";tag="web-bot-auth"`;
+const PARITY_EVIDENCE = {
+  'header.host': 'example.com',
+  'header.protocol': 'https',
+  'server.request-method': 'GET',
+  'server.request-path': '/articles/rust',
+  'server.request-query': '',
+  'header.signature-agent': AGENT_HEADER
+};
+const PARITY_DIRECTORY =
+  '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
+  `"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}],"purpose":"parity"}`;
+
+const okCache = (json = PARITY_DIRECTORY) => ({
+  lookup: async () => ({ resolved: succeeded(parseDirectory(json), 0, null) })
+});
+
+function ctx (overrides) {
+  return {
+    signatureText: SIGNATURE,
+    inputText: PARITY_INPUT,
+    agentHeader: AGENT_HEADER,
+    getEvidence: (key) => PARITY_EVIDENCE[key],
+    source: HEADER_SOURCE,
+    cache: okCache(),
+    clock: () => 1735689600000 + 1000,
+    clockSkew: 60000,
+    maxLifetime: 0,
+    allowLegacySignatureAgent: true,
+    allowInlineDirectory: false,
+    ...overrides
+  };
+}
+
+// An input header built with the given covered components and parameters.
+function input (components, params) {
+  return `sig1=(${components});${params}`;
+}
+const VALID_PARAMS =
+  `created=1735689600;expires=4889289600;keyid="${KEYID}";` +
+  'alg="ed25519";tag="web-bot-auth"';
+
+describe('The verified path', () => {
+  test('a real parity signature verifies end to end', async () => {
+    const outcome = await evaluate(ctx());
+    expect(outcome.status).toBe('Verified');
+    expect(outcome.reason).toBe('Verified');
+    expect(outcome.webBotAuth).toBe(true);
+    expect(outcome.keyId).toBe(KEYID);
+    expect(outcome.agent).toBe('https://agent.parity.test');
+    expect(outcome.algorithm).toBe('ed25519');
+    expect(outcome.purpose).toBe('parity');
+    expect(outcome.created).toBe(1735689600);
+  });
+});
+
+describe('Malformed and tag outcomes', () => {
+  test('one header without the other is Malformed', async () => {
+    const outcome = await evaluate(ctx({ signatureText: undefined }));
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('Malformed');
+    expect(outcome.webBotAuth).toBe(false);
+  });
+
+  test('an unreadable Signature-Agent header is Malformed', async () => {
+    const outcome = await evaluate(ctx({ agentHeader: 'a=("https://x")' }));
+    expect(outcome.reason).toBe('Malformed');
+  });
+
+  test('no web-bot-auth tag is TagMismatch', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        `created=1735689600;expires=4889289600;keyid="${KEYID}";tag="other"`)
+    }));
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('TagMismatch');
+    expect(outcome.webBotAuth).toBe(false);
+  });
+});
+
+describe('Parameter and time outcomes', () => {
+  test('a missing keyid is MissingParameter', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        'created=1735689600;expires=4889289600;tag="web-bot-auth"')
+    }));
+    expect(outcome.reason).toBe('MissingParameter');
+    expect(outcome.webBotAuth).toBe(true);
+  });
+
+  test('a time outside the representable range is Malformed', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        `created=1;expires=999999999999;keyid="${KEYID}";tag="web-bot-auth"`)
+    }));
+    expect(outcome.reason).toBe('Malformed');
+  });
+
+  test('a signature created in the future is NotYetValid', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        `created=4000000000;expires=4889289600;keyid="${KEYID}";tag="web-bot-auth"`)
+    }));
+    expect(outcome.reason).toBe('NotYetValid');
+  });
+
+  test('an expired signature is Expired', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        `created=900000000;expires=1000000000;keyid="${KEYID}";tag="web-bot-auth"`)
+    }));
+    expect(outcome.reason).toBe('Expired');
+  });
+
+  test('a signature longer than the maximum lifetime is Expired', async () => {
+    const outcome = await evaluate(ctx({ maxLifetime: 1000 }));
+    expect(outcome.reason).toBe('Expired');
+  });
+});
+
+describe('Binding and agent outcomes', () => {
+  test('no covered Signature-Agent is NoAgent', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority"', VALID_PARAMS)
+    }));
+    expect(outcome.status).toBe('Unverified');
+    expect(outcome.reason).toBe('NoAgent');
+  });
+
+  test('a signature bound to nothing is UnboundSignature', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@method" "signature-agent";key="agent1"', VALID_PARAMS)
+    }));
+    expect(outcome.reason).toBe('UnboundSignature');
+  });
+
+  test('an inline directory that is not allowed is InlineDirectory', async () => {
+    const inline =
+      'a="data:application/http-message-signatures-directory+json;base64,e30="';
+    const outcome = await evaluate(ctx({
+      agentHeader: inline,
+      inputText: input('"@authority" "signature-agent"', VALID_PARAMS)
+    }));
+    expect(outcome.reason).toBe('InlineDirectory');
+  });
+
+  test('a covered component that cannot be rebuilt is ComponentUnavailable', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1" "x-custom"',
+        VALID_PARAMS)
+    }));
+    expect(outcome.reason).toBe('ComponentUnavailable');
+  });
+});
+
+describe('Directory and key outcomes', () => {
+  test('a directory still being fetched is Timeout', async () => {
+    const outcome = await evaluate(ctx({
+      cache: { lookup: async () => ({ pending: true }) }
+    }));
+    expect(outcome.status).toBe('Timeout');
+    expect(outcome.reason).toBe('DirectoryPending');
+  });
+
+  test('a directory that could not be fetched is DirectoryUnavailable', async () => {
+    const outcome = await evaluate(ctx({
+      cache: { lookup: async () => ({ resolved: failed(0, 'down') }) }
+    }));
+    expect(outcome.status).toBe('Unverified');
+    expect(outcome.reason).toBe('DirectoryUnavailable');
+  });
+
+  test('a key the directory does not hold is UnknownKey', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "@method" "@path" "signature-agent";key="agent1"',
+        'created=1735689600;expires=4889289600;keyid="withdrawn";' +
+        'alg="ed25519";tag="web-bot-auth"')
+    }));
+    expect(outcome.reason).toBe('UnknownKey');
+  });
+
+  test('a key not valid when the signature was created is KeyExpired', async () => {
+    const json =
+      '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
+      '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs","nbf":4000000000}]}';
+    const outcome = await evaluate(ctx({ cache: okCache(json) }));
+    expect(outcome.reason).toBe('KeyExpired');
+  });
+
+  test('an algorithm the element does not verify is UnsupportedAlgorithm', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "@method" "@path" "signature-agent";key="agent1"',
+        'created=1735689600;expires=4889289600;' +
+        `keyid="${KEYID}";alg="rsa-pss-sha512";tag="web-bot-auth"`)
+    }));
+    expect(outcome.status).toBe('Unverified');
+    expect(outcome.reason).toBe('UnsupportedAlgorithm');
+  });
+
+  test('a signature that does not check out is SignatureMismatch', async () => {
+    const outcome = await evaluate(ctx({
+      getEvidence: (key) =>
+        ({ ...PARITY_EVIDENCE, 'server.request-path': '/articles/other' })[key]
+    }));
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('SignatureMismatch');
+  });
+});

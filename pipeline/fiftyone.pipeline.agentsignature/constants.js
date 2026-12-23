@@ -1,0 +1,92 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+// The string values of the status and reason the element reports, which match
+// the .NET reference so a request reads the same in every language.
+module.exports = {
+  // The element data key, and the device data it shares.
+  ELEMENT_DATA_KEY: 'agent-signature',
+  DEVICE_DATA_KEY: 'device',
+  DEVICE_IS_CRAWLER: 'IsCrawler',
+
+  // The property names, which match the other language packages.
+  PROPERTY_STATUS: 'agentsignature',
+  PROPERTY_REASON: 'agentsignaturereason',
+  PROPERTY_AGENT: 'agentsignatureagent',
+  PROPERTY_KEY_ID: 'agentsignaturekeyid',
+  PROPERTY_ALGORITHM: 'agentsignaturealgorithm',
+  PROPERTY_CREATED: 'agentsignaturecreated',
+  PROPERTY_EXPIRES: 'agentsignatureexpires',
+  PROPERTY_NONCE: 'agentsignaturenonce',
+  PROPERTY_PURPOSE: 'agentsignaturepurpose',
+
+  // The status a request's signature reports.
+  STATUS_ABSENT: 'Absent',
+  STATUS_INVALID: 'Invalid',
+  STATUS_UNVERIFIED: 'Unverified',
+  STATUS_TIMEOUT: 'Timeout',
+  STATUS_VERIFIED: 'Verified',
+
+  // Why the status is what it is.
+  REASON_NO_SIGNATURE: 'NoSignature',
+  REASON_MALFORMED: 'Malformed',
+  REASON_TAG_MISMATCH: 'TagMismatch',
+  REASON_MISSING_PARAMETER: 'MissingParameter',
+  REASON_EXPIRED: 'Expired',
+  REASON_NOT_YET_VALID: 'NotYetValid',
+  REASON_NO_AGENT: 'NoAgent',
+  REASON_INLINE_DIRECTORY: 'InlineDirectory',
+  REASON_UNBOUND_SIGNATURE: 'UnboundSignature',
+  REASON_COMPONENT_UNAVAILABLE: 'ComponentUnavailable',
+  REASON_DIRECTORY_PENDING: 'DirectoryPending',
+  REASON_DIRECTORY_UNAVAILABLE: 'DirectoryUnavailable',
+  REASON_UNKNOWN_KEY: 'UnknownKey',
+  REASON_KEY_EXPIRED: 'KeyExpired',
+  REASON_UNSUPPORTED_ALGORITHM: 'UnsupportedAlgorithm',
+  REASON_SIGNATURE_MISMATCH: 'SignatureMismatch',
+  REASON_VERIFIED: 'Verified',
+
+  // The tag a Web Bot Auth request signature carries, and the covered
+  // component that names the agent.
+  TAG_WEB_BOT_AUTH: 'web-bot-auth',
+  COMPONENT_SIGNATURE_AGENT: 'signature-agent',
+
+  // The number of signatures carrying the Web Bot Auth tag one request checks.
+  // The protocol draft's reverse proxy case sends two, so three leaves room
+  // for a longer chain while holding the worst case to a few wait budgets.
+  MAXIMUM_SIGNATURES_CHECKED: 3,
+
+  // The range the created and expires times must fall in, being the seconds a
+  // four-digit year allows.
+  EARLIEST_UNIX_SECONDS: -62135596800,
+  LATEST_UNIX_SECONDS: 253402300799,
+
+  // The default periods, in milliseconds.
+  DEFAULT_CACHE_SIZE: 1000,
+  DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,
+  DEFAULT_NEGATIVE_CACHE_LIFETIME: 5 * 60 * 1000,
+  DEFAULT_WAIT_BUDGET: 350,
+  DEFAULT_FETCH_TIMEOUT: 5000,
+  DEFAULT_CLOCK_SKEW: 60 * 1000,
+  DEFAULT_MAX_LIFETIME: 0,
+  DEFAULT_MAX_RESPONSE_BYTES: 256 * 1024
+};
