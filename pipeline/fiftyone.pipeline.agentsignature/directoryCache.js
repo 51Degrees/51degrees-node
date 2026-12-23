@@ -1,0 +1,319 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { failed } = require('./fetcher');
+
+// No more than this many fetches run at once, because the sender chooses the
+// address and each fetch holds a connection.
+const MAXIMUM_FETCHES_RUNNING = 64;
+
+// The earliest time there is, which a fetch that could not even start is dated
+// to, so the entry counts as old at once and the next request tries again.
+const EARLIEST_TIME = -8640000000000000;
+
+/**
+ * A fetch of one directory that any number of requests can wait on for a
+ * limited time. The fetch carries on whether a waiter gives up or not, so the
+ * next request reads back the finished result.
+ */
+class Pending {
+  /**
+   * @param {Promise<object>} promise The fetch, resolving with a directory
+   * entry.
+   */
+  constructor (promise) {
+    this.settled = false;
+    this.value = null;
+    this.promise = promise.then((value) => {
+      if (!this.settled) {
+        this.settled = true;
+        this.value = value;
+      }
+      return this.value;
+    });
+  }
+
+  /**
+   * @returns {object|null} The result where it has settled, else null.
+   */
+  get () {
+    return this.settled ? this.value : null;
+  }
+
+  /**
+   * Wait for the result for at most `budget` milliseconds, returning null
+   * where it is still being worked out after that.
+   *
+   * @param {number} budget The wait budget in milliseconds.
+   * @returns {Promise<object|null>} The result, or null where it is not ready.
+   */
+  async wait (budget) {
+    if (this.settled) {
+      return this.value;
+    }
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(TIMED_OUT), budget);
+    });
+    try {
+      const result = await Promise.race([this.promise, timeout]);
+      return result === TIMED_OUT ? null : result;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
+
+const TIMED_OUT = Symbol('timed-out');
+
+/**
+ * The key directory cache. It is bounded, because a sender chooses the
+ * Signature-Agent value and could otherwise fill memory, and it ages entries
+ * itself so a stale directory keeps answering whilst a fresh copy is fetched.
+ * A failed fetch is remembered for the shorter negative lifetime, and keys
+ * already held answer for at most one further lifetime whilst refreshes keep
+ * failing, because taking a directory offline is how an agent withdraws a
+ * stolen key.
+ */
+class DirectoryCache {
+  /**
+   * @param {object} options The cache's dependencies.
+   * @param {object} options.fetcher The fetcher, with `fetch` and `readInline`.
+   * @param {function} [options.clock] Reads the time in milliseconds.
+   * @param {number} options.size The most directories held.
+   * @param {object} options.times The cache periods, all in milliseconds:
+   * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
+   * @param {number} [options.maxFetchesRunning] The most fetches run at once.
+   */
+  constructor (options) {
+    this.fetcher = options.fetcher;
+    this.clock = options.clock || (() => Date.now());
+    this.size = Math.max(1, options.size);
+    this.times = options.times;
+    this.maxFetchesRunning = options.maxFetchesRunning === undefined
+      ? MAXIMUM_FETCHES_RUNNING
+      : options.maxFetchesRunning;
+    // A Map keeps insertion order, so the least recently used slot is the
+    // first key, which is dropped when the cache is full.
+    this.slots = new Map();
+    this.running = 0;
+  }
+
+  /**
+   * Find the directory for an agent.
+   *
+   * @param {object} agent A Signature-Agent entry.
+   * @returns {Promise<{resolved: object}|{pending: true}>} The directory
+   * entry, or that the fetch had not finished when the wait budget ran out.
+   */
+  async lookup (agent) {
+    if (agent.inlineDirectory) {
+      // The agent carried the directory in the header, so there is nothing to
+      // fetch and nothing to cache.
+      return { resolved: this.fetcher.readInline(agent.value, agent.inlineDirectory) };
+    }
+    const slot = this.slot(agent.keyUrl || '', agent.agentType);
+    return slot.resolve(this.clock, this.times);
+  }
+
+  /**
+   * The slot for an address. The key carries the member type as well as the
+   * address, because what a fetch does with the address depends on the type,
+   * so a request naming another agent's address under the wrong type must not
+   * cache a failure that answers the real agent.
+   *
+   * @param {string} url The address.
+   * @param {string} agentType The member type.
+   * @returns {Slot} The slot.
+   */
+  slot (url, agentType) {
+    const key = `${agentType} ${url}`;
+    const existing = this.slots.get(key);
+    if (existing !== undefined) {
+      // Move it to the most recently used end.
+      this.slots.delete(key);
+      this.slots.set(key, existing);
+      return existing;
+    }
+    const slot = new Slot(() => this.load(url, agentType));
+    this.slots.set(key, slot);
+    while (this.slots.size > this.size) {
+      this.slots.delete(this.slots.keys().next().value);
+    }
+    return slot;
+  }
+
+  /**
+   * Fetch one directory, taking one of the places among the fetches allowed to
+   * run at once. A fetch that cannot start is a failure dated the earliest
+   * time there is, so the next request tries again.
+   *
+   * @param {string} url The address.
+   * @param {string} agentType The member type.
+   * @returns {Promise<object>} The directory entry.
+   */
+  async load (url, agentType) {
+    if (this.running >= this.maxFetchesRunning) {
+      return failed(EARLIEST_TIME,
+        `${this.maxFetchesRunning} fetches were already running`);
+    }
+    this.running++;
+    try {
+      const deadline = this.clock() + this.times.fetchTimeout;
+      return await this.fetcher.fetch(url, agentType, deadline);
+    } catch (error) {
+      return failed(this.clock(), 'the fetch did not complete');
+    } finally {
+      this.running--;
+    }
+  }
+}
+
+/**
+ * What the cache holds for one address: the latest fetch, and the last fetch
+ * that read the directory, which answers whilst a refresh runs or keeps
+ * failing.
+ */
+class Slot {
+  /**
+   * @param {function} load Starts a fetch, resolving with a directory entry.
+   */
+  constructor (load) {
+    this.load = load;
+    this.current = null;
+    this.lastSuccess = null;
+  }
+
+  async resolve (clock, times) {
+    const current = this.currentOrStart();
+    const entry = current.get();
+    if (entry === null) {
+      return this.wait(current, clock, times);
+    }
+    this.remember(entry);
+    const now = clock();
+    const limit = entry.isSuccess
+      ? shorter(times.lifetime, entry.maxAge)
+      : times.negativeLifetime;
+    if (now - entry.fetchedAt < limit) {
+      return { resolved: this.answer(entry, clock, times) };
+    }
+    this.startRefresh(current);
+    if (entry.isSuccess) {
+      // Answer from what is already known whilst the fresh copy is fetched. A
+      // directory that fails to resolve must not throw away a key already held.
+      return { resolved: entry };
+    }
+    const known = this.usableKnown(clock, times);
+    if (known !== null) {
+      return { resolved: known };
+    }
+    return this.wait(this.currentOrStart(), clock, times);
+  }
+
+  async wait (pending, clock, times) {
+    // Keys already held answer at once, which serves every request that
+    // arrives whilst a refresh of a stale directory runs.
+    const known = this.usableKnown(clock, times);
+    if (known !== null) {
+      return { resolved: known };
+    }
+    const entry = await pending.wait(times.waitBudget);
+    if (entry === null) {
+      return { pending: true };
+    }
+    this.remember(entry);
+    return { resolved: this.answer(entry, clock, times) };
+  }
+
+  answer (entry, clock, times) {
+    if (entry.isSuccess) {
+      return entry;
+    }
+    const known = this.usableKnown(clock, times);
+    return known !== null ? known : entry;
+  }
+
+  /**
+   * The keys last read, where they are less than two lifetimes old.
+   *
+   * @param {function} clock Reads the time in milliseconds.
+   * @param {object} times The cache periods.
+   * @returns {object|null} The last directory read, or null.
+   */
+  usableKnown (clock, times) {
+    const known = this.lastSuccess;
+    if (known === null) {
+      return null;
+    }
+    return clock() - known.fetchedAt < times.lifetime + times.lifetime
+      ? known
+      : null;
+  }
+
+  remember (entry) {
+    if (entry.isSuccess) {
+      this.lastSuccess = entry;
+    }
+  }
+
+  /**
+   * The current fetch, starting the first one where there is none.
+   *
+   * @returns {Pending} The current fetch.
+   */
+  currentOrStart () {
+    if (this.current === null) {
+      this.current = new Pending(this.load());
+    }
+    return this.current;
+  }
+
+  /**
+   * Start a fresh fetch in place of `observed`, unless another request already
+   * has.
+   *
+   * @param {Pending} observed The fetch seen to be stale.
+   */
+  startRefresh (observed) {
+    if (this.current === observed) {
+      this.current = new Pending(this.load());
+    }
+  }
+}
+
+/**
+ * The shorter of the configured lifetime and the response's max-age.
+ *
+ * @param {number} lifetime The configured lifetime in milliseconds.
+ * @param {number|null} maxAge The response max-age in milliseconds, or null.
+ * @returns {number} The shorter period.
+ */
+function shorter (lifetime, maxAge) {
+  return maxAge !== null && maxAge < lifetime ? maxAge : lifetime;
+}
+
+module.exports = {
+  DirectoryCache,
+  Pending,
+  MAXIMUM_FETCHES_RUNNING
+};

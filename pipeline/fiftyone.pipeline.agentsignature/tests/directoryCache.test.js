@@ -1,0 +1,196 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { DirectoryCache } = require('../directoryCache');
+const { succeeded, failed } = require('../fetcher');
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A directory agent entry that names an address to fetch.
+const AGENT = {
+  value: 'https://agent.example',
+  agentType: 'directory',
+  keyUrl: 'https://agent.example/.well-known/http-message-signatures-directory',
+  inlineDirectory: null
+};
+
+// A fetcher whose results and delays are planned per call. Each plan is a
+// function of the clock returning a directory entry, so its fetchedAt reflects
+// the time the fetch finishes.
+function fakeFetcher (clock) {
+  const self = {
+    fetchCalls: 0,
+    inlineCalls: 0,
+    plans: [],
+    defaultPlan: (c) => succeeded({ keys: [{ id: 'default' }] }, c(), null),
+    async fetch () {
+      self.fetchCalls++;
+      const plan = self.plans.shift() || { make: self.defaultPlan, delayMs: 0 };
+      if (plan.delayMs) {
+        await delay(plan.delayMs);
+      }
+      return plan.make(clock);
+    },
+    readInline () {
+      self.inlineCalls++;
+      return succeeded({ keys: [{ id: 'inline' }] }, clock(), null);
+    }
+  };
+  return self;
+}
+
+function newCache (fetcher, clock, overrides = {}) {
+  return new DirectoryCache({
+    fetcher,
+    clock,
+    size: 10,
+    times: {
+      lifetime: 1000,
+      negativeLifetime: 100,
+      waitBudget: 20,
+      fetchTimeout: 5000
+    },
+    ...overrides
+  });
+}
+
+describe('Looking up a directory', () => {
+  test('a fetch that finishes within the budget resolves', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const cache = newCache(fetcher, () => now);
+    const result = await cache.lookup(AGENT);
+    expect(result.resolved.isSuccess).toBe(true);
+    expect(result.resolved.directory.keys[0].id).toBe('default');
+    expect(fetcher.fetchCalls).toBe(1);
+  });
+
+  test('an inline directory resolves without any fetch', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const cache = newCache(fetcher, () => now);
+    const result = await cache.lookup({ ...AGENT, inlineDirectory: Buffer.from('{}') });
+    expect(result.resolved.directory.keys[0].id).toBe('inline');
+    expect(fetcher.fetchCalls).toBe(0);
+    expect(fetcher.inlineCalls).toBe(1);
+  });
+
+  test('a fetch slower than the budget reports pending, then resolves later', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    fetcher.plans.push({ make: (c) => succeeded({ keys: [{ id: 'slow' }] }, c(), null), delayMs: 80 });
+    const cache = newCache(fetcher, () => now);
+
+    const first = await cache.lookup(AGENT);
+    expect(first.pending).toBe(true);
+
+    await delay(120);
+    const second = await cache.lookup(AGENT);
+    expect(second.resolved.directory.keys[0].id).toBe('slow');
+    // The same in-flight fetch served both lookups.
+    expect(fetcher.fetchCalls).toBe(1);
+  });
+
+  test('a fresh directory is answered from the cache with no refetch', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const cache = newCache(fetcher, () => now);
+    await cache.lookup(AGENT);
+    now += 500; // Still within the 1000 ms lifetime.
+    const again = await cache.lookup(AGENT);
+    expect(again.resolved.isSuccess).toBe(true);
+    expect(fetcher.fetchCalls).toBe(1);
+  });
+});
+
+describe('Ageing and refreshing', () => {
+  test('a stale success answers at once and starts a refresh', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const first = succeeded({ keys: [{ id: 'first' }] }, 1000, null);
+    fetcher.plans.push({ make: () => first, delayMs: 0 });
+    fetcher.plans.push({ make: (c) => succeeded({ keys: [{ id: 'second' }] }, c(), null), delayMs: 0 });
+    const cache = newCache(fetcher, () => now);
+
+    await cache.lookup(AGENT);
+    now += 1500; // Past the 1000 ms lifetime.
+    const stale = await cache.lookup(AGENT);
+    expect(stale.resolved.directory.keys[0].id).toBe('first');
+    expect(fetcher.fetchCalls).toBe(2);
+
+    await delay(5);
+    const fresh = await cache.lookup(AGENT);
+    expect(fresh.resolved.directory.keys[0].id).toBe('second');
+    expect(fetcher.fetchCalls).toBe(2);
+  });
+
+  test('a failure is remembered for the negative lifetime, then refetched', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    fetcher.plans.push({ make: (c) => failed(c(), 'down'), delayMs: 0 });
+    fetcher.plans.push({ make: (c) => failed(c(), 'down again'), delayMs: 0 });
+    const cache = newCache(fetcher, () => now);
+
+    const first = await cache.lookup(AGENT);
+    expect(first.resolved.isSuccess).toBe(false);
+    expect(fetcher.fetchCalls).toBe(1);
+
+    now += 50; // Within the 100 ms negative lifetime.
+    await cache.lookup(AGENT);
+    expect(fetcher.fetchCalls).toBe(1);
+
+    now += 100; // Past the negative lifetime.
+    await cache.lookup(AGENT);
+    expect(fetcher.fetchCalls).toBe(2);
+  });
+
+  test('keys already held answer whilst a refresh keeps failing', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const good = succeeded({ keys: [{ id: 'good' }] }, 1000, null);
+    fetcher.plans.push({ make: () => good, delayMs: 0 });
+    fetcher.plans.push({ make: (c) => failed(c(), 'down'), delayMs: 0 });
+    const cache = newCache(fetcher, () => now);
+
+    await cache.lookup(AGENT); // Reads 'good'.
+    now += 1200; // Stale, but within two lifetimes of the success.
+    await cache.lookup(AGENT); // Returns stale success, starts a failing refresh.
+    await delay(5);
+
+    const held = await cache.lookup(AGENT);
+    // The current entry is now a fresh failure, but the known keys still answer.
+    expect(held.resolved.isSuccess).toBe(true);
+    expect(held.resolved.directory.keys[0].id).toBe('good');
+  });
+});
+
+describe('The running cap', () => {
+  test('a fetch that cannot start is a failure that is retried at once', async () => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    const cache = newCache(fetcher, () => now, { maxFetchesRunning: 0 });
+    const result = await cache.lookup(AGENT);
+    expect(result.resolved.isSuccess).toBe(false);
+    expect(result.resolved.failureReason).toMatch(/fetches were already running/);
+    expect(fetcher.fetchCalls).toBe(0);
+  });
+});
