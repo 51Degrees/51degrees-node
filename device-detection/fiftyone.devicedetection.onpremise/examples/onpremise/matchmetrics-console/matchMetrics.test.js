@@ -48,7 +48,7 @@ describe('Examples', () => {
     // A person reads this in a terminal, so the link has to be one they can
     // follow.
     expect(output.text).toContain(
-      'https://51degrees.com/documentation/4.5/_device_detection__hash.html?');
+      'https://51degrees.com/documentation/_device_detection__hash.html?');
     expect(output.text).not.toMatch(/^\/documentation\//m);
   });
 });
