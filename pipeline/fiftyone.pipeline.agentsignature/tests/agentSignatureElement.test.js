@@ -223,6 +223,26 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(new AgentSignatureElement().allowLegacySignatureAgent).toBe(true);
   });
 
+  test('a crawler from a parallel group warns and does not error the request',
+    async () => {
+      // The element can share the device data only when it runs in sequence
+      // after the device element. In a parallel group it cannot, which is a
+      // misconfiguration, so it warns once rather than failing every request.
+      const logs = [];
+      const pipeline = new core.PipelineBuilder({
+        addJavaScriptBuilder: false,
+        suppressProcessExceptions: true
+      }).add(deviceElement()).addParallel([new AgentSignatureElement()]).build();
+      pipeline.on('warn', (message) => logs.push(message));
+      const flowData = pipeline.createFlowData();
+      flowData.evidence.add('header.signature', SIGNATURE);
+      flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
+      await flowData.process();
+      expect(errorKeys(flowData)).toEqual([]);
+      expect(statusOf(flowData)).toBe('Invalid');
+      expect(logs.some((message) => /device/i.test(message))).toBe(true);
+    });
+
   test('with no device element the element runs, reports, and adds no error', async () => {
     const flowData = await run(
       {

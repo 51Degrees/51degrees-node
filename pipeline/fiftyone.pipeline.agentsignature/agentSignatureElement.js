@@ -251,10 +251,21 @@ class AgentSignatureElement extends FlowElement {
       // that expects device.iscrawler to carry a value reads true from it.
       // Where no device element added data, this is a no-op and no error, so a
       // pipeline without device detection still runs the element.
-      flowData.setValue(
-        C.DEVICE_DATA_KEY,
-        C.DEVICE_IS_CRAWLER,
-        new AspectPropertyValue(null, true));
+      try {
+        flowData.setValue(
+          C.DEVICE_DATA_KEY,
+          C.DEVICE_IS_CRAWLER,
+          new AspectPropertyValue(null, true));
+      } catch (error) {
+        // The element shares the device data only when it runs in sequence
+        // after the device element, not inside a parallel group with it.
+        // A misconfiguration is reported once rather than failing every
+        // signed request, and the signature status still stands.
+        if (!this._notSharedWarned) {
+          this._notSharedWarned = true;
+          this._log('warn', C.MESSAGE_NOT_AFTER_DEVICE);
+        }
+      }
     }
   }
 
