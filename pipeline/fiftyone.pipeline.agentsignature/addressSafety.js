@@ -163,6 +163,9 @@ function isGloballyReachableIpv6 (segments) {
   // 100::/64 discard only.
   if (first === 0x0100 && segments[1] === 0 &&
       segments[2] === 0 && segments[3] === 0) return false;
+  // 100:0:0:1::/64 dummy prefix.
+  if (first === 0x0100 && segments[1] === 0 &&
+      segments[2] === 0 && segments[3] === 0x0001) return false;
   // 2001::/23 protocol assignments, which holds Teredo and ORCHIDv2.
   if (first === 0x2001 && segments[1] <= 0x01ff) return false;
   // 2001:db8::/32 documentation.

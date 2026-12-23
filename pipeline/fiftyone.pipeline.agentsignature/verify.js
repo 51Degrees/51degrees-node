@@ -204,7 +204,7 @@ function verify (algorithm, base, signature, jwk) {
           saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
         }, signature);
       case ECDSA_P256_SHA256:
-        // RFC 9421 section 3.3.3: the signature is the raw r and s values,
+        // RFC 9421 section 3.3.4: the signature is the raw r and s values,
         // not the DER encoding node reads by default. The key must be an
         // EC key on the P-256 curve.
         if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') {

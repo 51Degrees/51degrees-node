@@ -19,7 +19,7 @@ Checking a signature needs outbound HTTPS, because the agent's keys are fetched 
 ## Options
 
 ```js
-const AgentSignatureElement = require('fiftyone.pipeline.agentsignature');
+const { AgentSignatureElement } = require('fiftyone.pipeline.agentsignature');
 
 const element = new AgentSignatureElement({
   trustForwardedEvidence: false,
@@ -32,6 +32,8 @@ const element = new AgentSignatureElement({
 ```
 
 `trustForwardedEvidence` reads the signature from the query evidence a trusted service moves there, and is off by default so a visitor cannot put a captured signature in the address bar. `allowLegacySignatureAgent` reads the bare quoted string form of the `Signature-Agent` header, and is on by default. `allowInlineDirectory` accepts a key set the request carries inline, and is off by default because the sender chooses it. `reachabilityCheckUrl` is an address fetched once at start up to log whether the keys can be reached. `registries` are addresses of registries of agent cards, each read only from a globally reachable HTTPS address. The periods and sizes of the directory cache, the clock skew, and the response limit can be set too; their defaults match the other 51Degrees packages. A host may supply its own HTTP client through `httpClient`.
+
+In a `51d.json` configuration the element is named by its module path, `fiftyone.pipeline.agentsignature/agentSignatureElement`, and the pipeline builds it with the settings above as its `elementParameters`.
 
 ## Installation
 
