@@ -51,6 +51,7 @@
     "Ignore": ["**/__tests__/**"],
     "ExcludePaths": ["pipeline/fiftyone.pipeline.agentsignature/tests/fixtures"],
     "DependsOn": ["fiftyone.pipeline.core"],
+    "FirstVersion": "1.0.0",
     "Publish": true
   },
   {
