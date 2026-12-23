@@ -240,3 +240,34 @@ describe('Directory and key outcomes', () => {
     expect(outcome.reason).toBe('SignatureMismatch');
   });
 });
+
+describe('Card properties', () => {
+  const CARD = {
+    clientName: 'Agent',
+    productToken: 'AgentBot',
+    clientId: 'https://agent.parity.test/card',
+    purpose: 'search'
+  };
+  const cardCache = (json, card) => ({
+    lookup: async () => ({ resolved: succeeded(parseDirectory(json), 0, null, card) })
+  });
+
+  test('a card fills the name, product token and card address', async () => {
+    const outcome = await evaluate(ctx({ cache: cardCache(PARITY_DIRECTORY, CARD) }));
+    expect(outcome.status).toBe('Verified');
+    expect(outcome.name).toBe('Agent');
+    expect(outcome.productToken).toBe('AgentBot');
+    expect(outcome.cardUrl).toBe('https://agent.parity.test/card');
+    // The directory gave a purpose, so the card's is not used.
+    expect(outcome.purpose).toBe('parity');
+  });
+
+  test('the card purpose is used where the directory gives none', async () => {
+    const noPurpose =
+      '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
+      '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}]}';
+    const outcome = await evaluate(ctx({ cache: cardCache(noPurpose, CARD) }));
+    expect(outcome.status).toBe('Verified');
+    expect(outcome.purpose).toBe('search');
+  });
+});

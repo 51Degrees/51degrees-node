@@ -141,7 +141,10 @@ class AgentSignatureElement extends FlowElement {
       [C.PROPERTY_CREATED]: { type: 'int', description: 'When the signature was created, in seconds since the Unix epoch.' },
       [C.PROPERTY_EXPIRES]: { type: 'int', description: 'When the signature expires, in seconds since the Unix epoch.' },
       [C.PROPERTY_NONCE]: { type: 'string', description: 'The nonce the signature named.' },
-      [C.PROPERTY_PURPOSE]: { type: 'string', description: 'What the agent says it uses fetched pages for.' }
+      [C.PROPERTY_PURPOSE]: { type: 'string', description: 'What the agent says it uses fetched pages for.' },
+      [C.PROPERTY_NAME]: { type: 'string', description: 'The agent name from the agent card.' },
+      [C.PROPERTY_PRODUCT_TOKEN]: { type: 'string', description: 'The robots.txt product token from the agent card.' },
+      [C.PROPERTY_CARD_URL]: { type: 'string', description: 'The address of the agent card.' }
     };
   }
 
@@ -171,7 +174,10 @@ class AgentSignatureElement extends FlowElement {
         created: null,
         expires: null,
         nonce: null,
-        purpose: null
+        purpose: null,
+        name: null,
+        productToken: null,
+        cardUrl: null
       };
     } else {
       outcome = await evaluate({
@@ -200,7 +206,10 @@ class AgentSignatureElement extends FlowElement {
         [C.PROPERTY_CREATED]: property(outcome.created),
         [C.PROPERTY_EXPIRES]: property(outcome.expires),
         [C.PROPERTY_NONCE]: property(outcome.nonce),
-        [C.PROPERTY_PURPOSE]: property(outcome.purpose)
+        [C.PROPERTY_PURPOSE]: property(outcome.purpose),
+        [C.PROPERTY_NAME]: property(outcome.name),
+        [C.PROPERTY_PRODUCT_TOKEN]: property(outcome.productToken),
+        [C.PROPERTY_CARD_URL]: property(outcome.cardUrl)
       }
     }));
 

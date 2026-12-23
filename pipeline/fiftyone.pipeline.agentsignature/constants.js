@@ -38,6 +38,9 @@ module.exports = {
   PROPERTY_EXPIRES: 'agentsignatureexpires',
   PROPERTY_NONCE: 'agentsignaturenonce',
   PROPERTY_PURPOSE: 'agentsignaturepurpose',
+  PROPERTY_NAME: 'agentsignaturename',
+  PROPERTY_PRODUCT_TOKEN: 'agentsignatureproducttoken',
+  PROPERTY_CARD_URL: 'agentsignaturecardurl',
 
   // The status a request's signature reports.
   STATUS_ABSENT: 'Absent',

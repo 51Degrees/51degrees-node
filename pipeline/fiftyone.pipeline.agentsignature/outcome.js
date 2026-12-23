@@ -184,6 +184,9 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   // reported whatever the later checks decide.
   outcome.directoryWasRead = true;
   outcome.purpose = directory.purpose;
+  if (entry.card !== null) {
+    applyCard(outcome, entry.card);
+  }
 
   // 10. The directory must hold the key the signature names.
   const key = findKey(directory, keyId);
@@ -331,8 +334,27 @@ function newOutcome () {
     expires: null,
     nonce: null,
     purpose: null,
+    name: null,
+    productToken: null,
+    cardUrl: null,
     directoryWasRead: false
   };
+}
+
+/**
+ * Fill the card properties from the agent card the keys came from, and the
+ * purpose where the directory did not give one.
+ *
+ * @param {object} outcome The outcome to fill.
+ * @param {object} card The agent card.
+ */
+function applyCard (outcome, card) {
+  outcome.name = card.clientName;
+  outcome.productToken = card.productToken;
+  outcome.cardUrl = card.clientId;
+  if (!outcome.purpose) {
+    outcome.purpose = card.purpose;
+  }
 }
 
 /**
