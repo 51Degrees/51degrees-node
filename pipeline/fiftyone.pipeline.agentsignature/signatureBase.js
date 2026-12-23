@@ -1,0 +1,228 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { tryParseDictionary } = require('./structuredFieldParser');
+const { serializeItem, serializeMember } = require('./structuredFieldSerializer');
+const { tryGetParameter, getStringParameter } = require('./structuredField');
+
+// The evidence keys each source reads for the derived components, per RFC 9421.
+// A header request names the two signature headers under `header`, and the
+// request line under `server`. A forwarded request a trusted service rewrote
+// names everything under `query`.
+const HEADER_SOURCE = {
+  prefix: 'header',
+  host: 'header.host',
+  protocol: 'header.protocol',
+  method: 'server.request-method',
+  path: 'server.request-path',
+  query: 'server.request-query'
+};
+
+const QUERY_SOURCE = {
+  prefix: 'query',
+  host: 'query.host',
+  protocol: 'query.protocol',
+  method: 'query.request-method',
+  path: 'query.request-path',
+  query: 'query.request-query'
+};
+
+// The only headers a covered component may name. A signature over any other
+// header cannot be rebuilt, so it is reported as unavailable rather than
+// trusted blind.
+const ACCEPTED_HEADERS = new Set([
+  'signature',
+  'signature-input',
+  'signature-agent',
+  'host',
+  'protocol'
+]);
+
+// Whether `params` holds a parameter of the given name.
+function hasParameter (params, name) {
+  return tryGetParameter(params || [], name).found;
+}
+
+// The authority a signature binds: the host without case or a default port.
+// The port is stripped only where it is the scheme's own default, and the port
+// separator is searched for after the last `]` so an IPv6 host keeps its colons.
+function buildAuthority (host, scheme) {
+  if (host === undefined || host === null) {
+    return null;
+  }
+  const lowered = host.trim().toLowerCase();
+  if (lowered === '') {
+    return null;
+  }
+  const defaultPort = (scheme || '').trim().toLowerCase() === 'http' ? ':80' : ':443';
+  const afterBracket = lowered.lastIndexOf(']');
+  const colon = lowered.indexOf(':', afterBracket + 1);
+  if (colon !== -1 && lowered.slice(colon) === defaultPort) {
+    return lowered.slice(0, colon);
+  }
+  return lowered;
+}
+
+/**
+ * Build a resolver that reads a covered component's value from the request
+ * evidence `get` reads, under `source`.
+ *
+ * @param {(key: string) => (string|undefined)} get Reads an evidence value.
+ * @param {object} source One of {@link HEADER_SOURCE} or {@link QUERY_SOURCE}.
+ * @returns {(component: import('./structuredField').SfItem) => (string|null)}
+ * A function that resolves a component to its value, or null where the value
+ * is not available, so the whole base cannot be built.
+ */
+function componentResolver (get, source) {
+  const derived = (name, params) => {
+    switch (name) {
+      case '@authority':
+        return buildAuthority(get(source.host), get(source.protocol));
+      case '@scheme': {
+        const scheme = get(source.protocol);
+        return scheme === undefined || scheme === null
+          ? null
+          : scheme.trim().toLowerCase();
+      }
+      case '@method': {
+        const method = get(source.method);
+        return method ? method : null;
+      }
+      case '@path': {
+        const path = get(source.path);
+        return path ? path : '/';
+      }
+      case '@query':
+        return '?' + (get(source.query) || '');
+      case '@target-uri': {
+        const scheme = get(source.protocol);
+        const authority = buildAuthority(get(source.host), scheme);
+        if (!scheme || authority === null) {
+          return null;
+        }
+        const path = get(source.path);
+        const query = get(source.query);
+        const uri = scheme.trim().toLowerCase() + '://' + authority + (path || '/');
+        return query ? uri + '?' + query : uri;
+      }
+      default:
+        return null;
+    }
+  };
+
+  const headerComponent = (name, params) => {
+    if (!ACCEPTED_HEADERS.has(name)) {
+      return null;
+    }
+    // The strict serialization, byte serialization and trailers forms are not
+    // supported, so a component that asks for one cannot be rebuilt.
+    if (hasParameter(params, 'sf') || hasParameter(params, 'bs') || hasParameter(params, 'tr')) {
+      return null;
+    }
+    const raw = get(source.prefix + '.' + name);
+    if (raw === undefined || raw === null) {
+      return null;
+    }
+    const keyLabel = getStringParameter(params, 'key');
+    if (keyLabel !== null) {
+      const parsed = tryParseDictionary(raw);
+      if (!parsed.found) {
+        return null;
+      }
+      const member = parsed.value.tryGetValue(keyLabel);
+      if (!member.found) {
+        return null;
+      }
+      return serializeMember(member.value);
+    }
+    return String(raw).trim();
+  };
+
+  return (component) => {
+    if (typeof component.value !== 'string') {
+      return null;
+    }
+    const params = component.parameters || [];
+    // A `;req` component signs the request a response answers, which this
+    // element never has, so it is never available.
+    if (hasParameter(params, 'req')) {
+      return null;
+    }
+    const name = component.value.toLowerCase();
+    return name.startsWith('@')
+      ? derived(name, params)
+      : headerComponent(name, params);
+  };
+}
+
+/**
+ * Build the RFC 9421 signature base for `candidate`, resolving each covered
+ * component through `resolve`.
+ *
+ * @param {import('./signatureInput').SignatureCandidate} candidate The
+ * signature whose base to build.
+ * @param {(component: import('./structuredField').SfItem) => (string|null)}
+ * resolve Resolves a covered component to its value.
+ * @returns {string|null} The signature base, or null where a component is
+ * repeated or cannot be resolved, so the signature is reported unavailable.
+ */
+function buildSignatureBase (candidate, resolve) {
+  const lines = [];
+  const seen = new Set();
+  for (const component of candidate.coveredComponents) {
+    if (typeof component.value !== 'string') {
+      return null;
+    }
+    const identifier = serializeItem(component);
+    if (seen.has(identifier)) {
+      return null;
+    }
+    seen.add(identifier);
+    const value = resolve(component);
+    if (value === null || value === undefined) {
+      return null;
+    }
+    lines.push(identifier + ': ' + value);
+  }
+  lines.push('"@signature-params": ' + candidate.signatureParams);
+  return lines.join('\n');
+}
+
+// The bytes a signature is checked over: the base as ASCII, with any character
+// above 127 mapped to a question mark, as the reference encoders do.
+function asciiBytes (base) {
+  const out = Buffer.alloc(base.length);
+  for (let i = 0; i < base.length; i++) {
+    const code = base.charCodeAt(i);
+    out[i] = code > 127 ? 0x3f : code;
+  }
+  return out;
+}
+
+module.exports = {
+  HEADER_SOURCE,
+  QUERY_SOURCE,
+  buildAuthority,
+  componentResolver,
+  buildSignatureBase,
+  asciiBytes
+};
