@@ -188,6 +188,50 @@ describe('ECDSA P-256 verification', () => {
   });
 });
 
+describe('The key type must match the algorithm', () => {
+  const base = Buffer.from('the bytes that were signed');
+
+  test('refuses an RSA key named by the Ed25519 algorithm', () => {
+    // crypto.verify(null, ...) checks an RSA key as PKCS#1, so an RSA key
+    // whose signature claims ed25519 must be refused by the key type, or it
+    // would be reported Verified under the wrong algorithm.
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const signature = crypto.sign('sha256', base, privateKey);
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('ed25519', base, signature, jwk)).toBe(false);
+  });
+
+  test('refuses an EC key named by the RSA-PSS algorithm', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const signature = crypto.sign('sha512', base,
+      { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(false);
+  });
+
+  test('refuses an RSA key named by the ECDSA algorithm', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const signature = crypto.sign('sha256', base, privateKey);
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('ecdsa-p256-sha256', base, signature, jwk)).toBe(false);
+  });
+
+  test('refuses an RSA key below 2048 bits', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('rsa', { modulusLength: 1536 });
+    const signature = crypto.sign('sha512', base, {
+      key: privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(false);
+  });
+});
+
 describe('RSA-PSS SHA-512 verification', () => {
   const base = Buffer.from('the bytes that were signed');
 

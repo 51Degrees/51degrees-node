@@ -148,6 +148,19 @@ function isSupported (algorithm) {
 }
 
 /**
+ * The size of an RSA key in bits, or zero where it cannot be read.
+ *
+ * @param {object} key The public key object.
+ * @returns {number} The modulus length in bits, or zero.
+ */
+function modulusLength (key) {
+  const details = key.asymmetricKeyDetails;
+  return details && typeof details.modulusLength === 'number'
+    ? details.modulusLength
+    : 0;
+}
+
+/**
  * Whether `signature` is a valid `algorithm` signature of `base` under `jwk`.
  * False for any failure, including a key that cannot be read, because a
  * signature that cannot be checked has not been checked.
@@ -171,10 +184,20 @@ function verify (algorithm, base, signature, jwk) {
   try {
     switch (algorithm) {
       case ED25519:
+        // crypto.verify with a null algorithm checks an RSA key as PKCS#1, so
+        // the key type is checked here: only an Ed25519 key verifies ed25519,
+        // or a signature could be reported Verified under the wrong algorithm.
+        if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519') {
+          return false;
+        }
         return crypto.verify(null, base, key, signature);
       case RSA_PSS_SHA512:
         // RFC 9421 section 3.3.1: SHA-512 for the hash and the MGF1, and a
-        // salt the length of the hash.
+        // salt the length of the hash. The key must be RSA, and at least 2048
+        // bits, as the other packages require.
+        if (jwk.kty !== 'RSA' || modulusLength(key) < 2048) {
+          return false;
+        }
         return crypto.verify('sha512', base, {
           key,
           padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
@@ -182,7 +205,11 @@ function verify (algorithm, base, signature, jwk) {
         }, signature);
       case ECDSA_P256_SHA256:
         // RFC 9421 section 3.3.3: the signature is the raw r and s values,
-        // not the DER encoding node reads by default.
+        // not the DER encoding node reads by default. The key must be an
+        // EC key on the P-256 curve.
+        if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') {
+          return false;
+        }
         return crypto.verify('sha256', base, {
           key,
           dsaEncoding: 'ieee-p1363'
