@@ -85,6 +85,13 @@ module.exports = {
   EARLIEST_UNIX_SECONDS: -62135596800,
   LATEST_UNIX_SECONDS: 253402300799,
 
+  // The log messages, which match the other language packages. The numbered
+  // placeholders are filled in when the message is logged.
+  MESSAGE_REACHABILITY_GOOD: "Agent signature verification reached the key directory at '{0}' at start up, so this deployment can fetch the keys agents publish.",
+  MESSAGE_REACHABILITY_BAD: "Agent signature verification could NOT reach the key directory at '{0}' at start up because {1}. Unless outbound HTTPS is opened for this deployment, every signed request will report the Unverified status with the DirectoryUnavailable reason, because no agent's keys can be fetched. Signature checking is effectively switched off until this is fixed.",
+  MESSAGE_REGISTRY_IGNORED: "The agent card registry at '{0}' is ignored. The element reads a registry only at an HTTPS address that carries no user information and is globally reachable. The signature status is unaffected.",
+  MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
+
   // The default periods, in milliseconds.
   DEFAULT_CACHE_SIZE: 1000,
   DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,

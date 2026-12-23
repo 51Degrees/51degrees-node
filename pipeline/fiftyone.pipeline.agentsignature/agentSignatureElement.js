@@ -31,6 +31,7 @@ const { evaluate } = require('./outcome');
 const { Fetcher } = require('./fetcher');
 const { DirectoryCache } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
+const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const C = require('./constants');
 
@@ -86,20 +87,29 @@ class AgentSignatureElement extends FlowElement {
     this.allowLegacySignatureAgent = options.allowLegacySignatureAgent === true;
     this.allowInlineDirectory = options.allowInlineDirectory === true;
     this.trustForwardedEvidence = options.trustForwardedEvidence === true;
+    this.waitBudget = options.waitBudget === undefined
+      ? C.DEFAULT_WAIT_BUDGET
+      : options.waitBudget;
+    this.fetchTimeout = options.fetchTimeout === undefined
+      ? C.DEFAULT_FETCH_TIMEOUT
+      : options.fetchTimeout;
+
+    // A host may supply its own client; otherwise the element uses one that
+    // fetches over HTTPS and connects only to a globally reachable address, so
+    // an element built from a configuration works. The fetcher is kept so the
+    // reachability check and any configured registry can use it directly.
+    this.fetcher = new Fetcher({
+      client: options.httpClient || createHttpsClient(),
+      clock: this.clock,
+      maxResponseBytes: options.maxResponseBytes === undefined
+        ? C.DEFAULT_MAX_RESPONSE_BYTES
+        : options.maxResponseBytes
+    });
 
     // A directory cache may be given in for testing; otherwise one is built
-    // over the given HTTP client, or a client that reaches nothing.
+    // over the fetcher.
     this.cache = options.cache || new DirectoryCache({
-      fetcher: new Fetcher({
-        // A host may supply its own client; otherwise the element uses one
-        // that fetches over HTTPS and connects only to a globally reachable
-        // address, so an element built from a configuration works.
-        client: options.httpClient || createHttpsClient(),
-        clock: this.clock,
-        maxResponseBytes: options.maxResponseBytes === undefined
-          ? C.DEFAULT_MAX_RESPONSE_BYTES
-          : options.maxResponseBytes
-      }),
+      fetcher: this.fetcher,
       clock: this.clock,
       size: options.cacheSize === undefined ? C.DEFAULT_CACHE_SIZE : options.cacheSize,
       times: {
@@ -109,14 +119,18 @@ class AgentSignatureElement extends FlowElement {
         negativeLifetime: options.negativeCacheLifetime === undefined
           ? C.DEFAULT_NEGATIVE_CACHE_LIFETIME
           : options.negativeCacheLifetime,
-        waitBudget: options.waitBudget === undefined
-          ? C.DEFAULT_WAIT_BUDGET
-          : options.waitBudget,
-        fetchTimeout: options.fetchTimeout === undefined
-          ? C.DEFAULT_FETCH_TIMEOUT
-          : options.fetchTimeout
+        waitBudget: this.waitBudget,
+        fetchTimeout: this.fetchTimeout
       }
     });
+
+    // Where an address to check has been configured, it is fetched once in the
+    // background when the element joins a pipeline, so the log says plainly
+    // whether this deployment can reach the keys agents publish. A pipeline is
+    // where the element has a log to write to.
+    this.reachabilityCheckUrl = options.reachabilityCheckUrl || null;
+    this.reachabilityCheckDone = Promise.resolve();
+    this.registrationCallbacks.push(() => this.onRegistered());
 
     // Forwarded evidence is read only where the caller trusts it, because a
     // web integration turns query string parameters into evidence under the
@@ -220,6 +234,49 @@ class AgentSignatureElement extends FlowElement {
         new AspectPropertyValue(null, true));
     }
   }
+
+  /**
+   * Called when the element joins a pipeline. Starts the reachability check,
+   * once, now that the element has a log to write to.
+   */
+  onRegistered () {
+    if (this._registered) {
+      return;
+    }
+    this._registered = true;
+    this.startReachabilityCheck();
+  }
+
+  /**
+   * Where an address to check has been configured, fetch it once in the
+   * background and say in the log whether this deployment can reach an agent's
+   * keys. Nothing is awaited and nothing is thrown, because an element that
+   * reached the network while joining a pipeline would hold up a site starting
+   * when the network was down. The outcome changes nothing a request sees.
+   */
+  startReachabilityCheck () {
+    const url = this.reachabilityCheckUrl;
+    if (!url) {
+      return;
+    }
+    this.reachabilityCheckDone = (async () => {
+      const deadline = this.clock() + this.fetchTimeout;
+      let entry;
+      try {
+        entry = await this.fetcher.fetch(url, AGENT_TYPE_DIRECTORY, deadline);
+      } catch (error) {
+        this._log('error', format(C.MESSAGE_REACHABILITY_BAD, url, error.message));
+        return;
+      }
+      if (entry.isSuccess) {
+        this._log('info', format(C.MESSAGE_REACHABILITY_GOOD, url));
+      } else {
+        this._log('error', format(
+          C.MESSAGE_REACHABILITY_BAD, url,
+          entry.failureReason || 'no reason was given'));
+      }
+    })();
+  }
 }
 
 /**
@@ -243,6 +300,21 @@ function sourceKeys (baseSource, headerKeys) {
     baseSource.path,
     baseSource.query
   ];
+}
+
+/**
+ * A message with its numbered placeholders, {0}, {1} and so on, replaced by the
+ * given values, as the other language packages format their log messages.
+ *
+ * @param {string} template The message template.
+ * @param {...*} values The values to put in place of the placeholders.
+ * @returns {string} The formatted message.
+ */
+function format (template, ...values) {
+  return template.replace(/\{(\d+)\}/g, (match, index) => {
+    const value = values[Number(index)];
+    return value === undefined ? match : String(value);
+  });
 }
 
 // Exported as the class itself, so a configuration can name the element by its
