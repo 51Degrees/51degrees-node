@@ -244,6 +244,6 @@ function sourceKeys (baseSource, headerKeys) {
   ];
 }
 
-module.exports = {
-  AgentSignatureElement
-};
+// Exported as the class itself, so a configuration can name the element by its
+// module path and the pipeline builds it with new, as the other elements are.
+module.exports = AgentSignatureElement;

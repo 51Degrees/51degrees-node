@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 const core = require('fiftyone.pipeline.core');
-const { AgentSignatureElement } = require('../agentSignatureElement');
+const AgentSignatureElement = require('../agentSignatureElement');
 const corpus = require('./fixtures/agent-signature-parity.json');
 
 // The directories the parity program serves in place of the network. The slow

@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 const index = require('../index');
-const { AgentSignatureElement } = require('../agentSignatureElement');
+const AgentSignatureElement = require('../agentSignatureElement');
 
 describe('The package entry point', () => {
   test('exports the agent signature element', () => {

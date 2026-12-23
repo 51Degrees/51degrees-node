@@ -20,7 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { AgentSignatureElement } = require('./agentSignatureElement');
+const AgentSignatureElement = require('./agentSignatureElement');
 const constants = require('./constants');
 
 module.exports = {

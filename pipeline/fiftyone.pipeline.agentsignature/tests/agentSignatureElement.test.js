@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 const core = require('fiftyone.pipeline.core');
-const { AgentSignatureElement } = require('../agentSignatureElement');
+const AgentSignatureElement = require('../agentSignatureElement');
 const { parseDirectory } = require('../keyDirectory');
 const { succeeded } = require('../fetcher');
 
