@@ -200,6 +200,29 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(statusOf(flowData)).toBe('Absent');
   });
 
+  test('a malformed Signature-Agent header still marks a crawler', async () => {
+    // The request carries a web-bot-auth signature, so it is a crawler
+    // whatever the outcome, even where the Signature-Agent header cannot be
+    // read and the signature is reported Malformed.
+    const flowData = await run(
+      {
+        'header.signature': SIGNATURE,
+        'header.signature-input': INPUT('web-bot-auth'),
+        'header.signature-agent': 'agent1="http://insecure.example"'
+      },
+      [deviceElement(), new AgentSignatureElement()]
+    );
+    expect(isCrawler(flowData)).toBe(true);
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('Malformed');
+  });
+
+  test('the legacy Signature-Agent form is read by default', () => {
+    // The .NET package reads the bare quoted string form by default, so this
+    // package does too, for the same rule in every language.
+    expect(new AgentSignatureElement().allowLegacySignatureAgent).toBe(true);
+  });
+
   test('with no device element the element runs, reports, and adds no error', async () => {
     const flowData = await run(
       {

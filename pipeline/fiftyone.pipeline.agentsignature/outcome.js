@@ -64,6 +64,18 @@ async function evaluate (context) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
   }
 
+  // Every signature carrying the Web Bot Auth tag is checked, because the
+  // protocol draft has a verifier check each one and its reverse proxy case
+  // sends two. The first that verifies answers the request, and where none
+  // does the first tagged signature's outcome is reported.
+  const tagged = candidates
+    .filter((candidate) => candidate.tag === C.TAG_WEB_BOT_AUTH)
+    .slice(0, C.MAXIMUM_SIGNATURES_CHECKED);
+  // IsCrawler is set whenever a request carries a tagged signature, whatever
+  // the outcome of checking it, and whatever the Signature-Agent header holds,
+  // so it is read before anything below that could return early.
+  outcome.webBotAuth = tagged.length > 0;
+
   let agents = null;
   if (context.agentHeader !== undefined) {
     agents = parseSignatureAgents(
@@ -73,17 +85,6 @@ async function evaluate (context) {
     }
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
-
-  // Every signature carrying the Web Bot Auth tag is checked, because the
-  // protocol draft has a verifier check each one and its reverse proxy case
-  // sends two. The first that verifies answers the request, and where none
-  // does the first tagged signature's outcome is reported.
-  const tagged = candidates
-    .filter((candidate) => candidate.tag === C.TAG_WEB_BOT_AUTH)
-    .slice(0, C.MAXIMUM_SIGNATURES_CHECKED);
-  // IsCrawler is set whenever a request carries a tagged signature, whatever
-  // the outcome of checking it.
-  outcome.webBotAuth = tagged.length > 0;
 
   let firstTagged = null;
   for (const candidate of tagged) {

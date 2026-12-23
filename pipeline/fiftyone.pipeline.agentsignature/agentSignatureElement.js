@@ -85,7 +85,9 @@ class AgentSignatureElement extends FlowElement {
     this.maxLifetime = options.maxLifetime === undefined
       ? C.DEFAULT_MAX_LIFETIME
       : options.maxLifetime;
-    this.allowLegacySignatureAgent = options.allowLegacySignatureAgent === true;
+    // The bare quoted string Signature-Agent form is read by default, as the
+    // .NET package reads it, so the rule is the same in every language.
+    this.allowLegacySignatureAgent = options.allowLegacySignatureAgent !== false;
     this.allowInlineDirectory = options.allowInlineDirectory === true;
     this.trustForwardedEvidence = options.trustForwardedEvidence === true;
     this.waitBudget = options.waitBudget === undefined
