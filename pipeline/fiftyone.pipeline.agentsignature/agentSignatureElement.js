@@ -54,8 +54,13 @@ const NO_NETWORK_CLIENT = {
   }
 };
 
-// A property value holding `value`, or holding nothing where `value` is null or
-// undefined so a reader gets the no-value message rather than a false reading.
+/**
+ * A property value holding `value`, or holding nothing where `value` is null or
+ * undefined so a reader gets the no-value message rather than a false reading.
+ *
+ * @param {*} value The value to wrap, or null or undefined for no value.
+ * @returns {AspectPropertyValue} The wrapped property value.
+ */
 function property (value) {
   if (value === null || value === undefined) {
     return new AspectPropertyValue('The signature carried no such value.');
@@ -80,9 +85,11 @@ class AgentSignatureElement extends FlowElement {
 
     this.clock = options.clock || (() => Date.now());
     this.clockSkew = options.clockSkew === undefined
-      ? C.DEFAULT_CLOCK_SKEW : options.clockSkew;
+      ? C.DEFAULT_CLOCK_SKEW
+      : options.clockSkew;
     this.maxLifetime = options.maxLifetime === undefined
-      ? C.DEFAULT_MAX_LIFETIME : options.maxLifetime;
+      ? C.DEFAULT_MAX_LIFETIME
+      : options.maxLifetime;
     this.allowLegacySignatureAgent = options.allowLegacySignatureAgent === true;
     this.allowInlineDirectory = options.allowInlineDirectory === true;
     this.trustForwardedEvidence = options.trustForwardedEvidence === true;
@@ -94,19 +101,24 @@ class AgentSignatureElement extends FlowElement {
         client: options.httpClient || NO_NETWORK_CLIENT,
         clock: this.clock,
         maxResponseBytes: options.maxResponseBytes === undefined
-          ? C.DEFAULT_MAX_RESPONSE_BYTES : options.maxResponseBytes
+          ? C.DEFAULT_MAX_RESPONSE_BYTES
+          : options.maxResponseBytes
       }),
       clock: this.clock,
       size: options.cacheSize === undefined ? C.DEFAULT_CACHE_SIZE : options.cacheSize,
       times: {
         lifetime: options.cacheLifetime === undefined
-          ? C.DEFAULT_CACHE_LIFETIME : options.cacheLifetime,
+          ? C.DEFAULT_CACHE_LIFETIME
+          : options.cacheLifetime,
         negativeLifetime: options.negativeCacheLifetime === undefined
-          ? C.DEFAULT_NEGATIVE_CACHE_LIFETIME : options.negativeCacheLifetime,
+          ? C.DEFAULT_NEGATIVE_CACHE_LIFETIME
+          : options.negativeCacheLifetime,
         waitBudget: options.waitBudget === undefined
-          ? C.DEFAULT_WAIT_BUDGET : options.waitBudget,
+          ? C.DEFAULT_WAIT_BUDGET
+          : options.waitBudget,
         fetchTimeout: options.fetchTimeout === undefined
-          ? C.DEFAULT_FETCH_TIMEOUT : options.fetchTimeout
+          ? C.DEFAULT_FETCH_TIMEOUT
+          : options.fetchTimeout
       }
     });
 
@@ -153,8 +165,13 @@ class AgentSignatureElement extends FlowElement {
         status: C.STATUS_ABSENT,
         reason: C.REASON_NO_SIGNATURE,
         webBotAuth: false,
-        agent: null, keyId: null, algorithm: null,
-        created: null, expires: null, nonce: null, purpose: null
+        agent: null,
+        keyId: null,
+        algorithm: null,
+        created: null,
+        expires: null,
+        nonce: null,
+        purpose: null
       };
     } else {
       outcome = await evaluate({
@@ -198,6 +215,12 @@ class AgentSignatureElement extends FlowElement {
 /**
  * The eight evidence keys for one source: its three signature headers, and the
  * host, protocol and request line the signature base is built from.
+ *
+ * @param {object} baseSource The source's host, protocol and request-line
+ *   evidence keys.
+ * @param {object} headerKeys The source's signature, input and agent header
+ *   keys.
+ * @returns {Array} The eight evidence keys for the source.
  */
 function sourceKeys (baseSource, headerKeys) {
   return [

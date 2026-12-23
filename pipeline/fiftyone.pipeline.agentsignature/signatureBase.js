@@ -57,14 +57,27 @@ const ACCEPTED_HEADERS = new Set([
   'protocol'
 ]);
 
-// Whether `params` holds a parameter of the given name.
+/**
+ * Whether `params` holds a parameter of the given name.
+ *
+ * @param {Array} params The parameters to search, or null for none.
+ * @param {string} name The parameter name to look for.
+ * @returns {boolean} True where a parameter of that name is present.
+ */
 function hasParameter (params, name) {
   return tryGetParameter(params || [], name).found;
 }
 
-// The authority a signature binds: the host without case or a default port.
-// The port is stripped only where it is the scheme's own default, and the port
-// separator is searched for after the last `]` so an IPv6 host keeps its colons.
+/**
+ * The authority a signature binds: the host without case or a default port.
+ * The port is stripped only where it is the scheme's own default, and the port
+ * separator is searched for after the last `]` so an IPv6 host keeps its
+ * colons.
+ *
+ * @param {string} host The host, optionally with a port.
+ * @param {string} scheme The URL scheme, used to find the default port.
+ * @returns {string|null} The authority, or null where the host is absent.
+ */
 function buildAuthority (host, scheme) {
   if (host === undefined || host === null) {
     return null;
@@ -105,11 +118,11 @@ function componentResolver (get, source) {
       }
       case '@method': {
         const method = get(source.method);
-        return method ? method : null;
+        return method || null;
       }
       case '@path': {
         const path = get(source.path);
-        return path ? path : '/';
+        return path || '/';
       }
       case '@query':
         return '?' + (get(source.query) || '');
@@ -180,8 +193,7 @@ function componentResolver (get, source) {
  *
  * @param {import('./signatureInput').SignatureCandidate} candidate The
  * signature whose base to build.
- * @param {(component: import('./structuredField').SfItem) => (string|null)}
- * resolve Resolves a covered component to its value.
+ * @param {Function} resolve Resolves a covered component to its value.
  * @returns {string|null} The signature base, or null where a component is
  * repeated or cannot be resolved, so the signature is reported unavailable.
  */
@@ -207,8 +219,13 @@ function buildSignatureBase (candidate, resolve) {
   return lines.join('\n');
 }
 
-// The bytes a signature is checked over: the base as ASCII, with any character
-// above 127 mapped to a question mark, as the reference encoders do.
+/**
+ * The bytes a signature is checked over: the base as ASCII, with any character
+ * above 127 mapped to a question mark, as the reference encoders do.
+ *
+ * @param {string} base The signature base.
+ * @returns {Buffer} The ASCII bytes of the base.
+ */
 function asciiBytes (base) {
   const out = Buffer.alloc(base.length);
   for (let i = 0; i < base.length; i++) {

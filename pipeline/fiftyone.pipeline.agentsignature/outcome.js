@@ -41,11 +41,11 @@ const C = require('./constants');
  * @param {string|undefined} context.signatureText The Signature header.
  * @param {string|undefined} context.inputText The Signature-Input header.
  * @param {string|undefined} context.agentHeader The Signature-Agent header.
- * @param {function} context.getEvidence Reads an evidence value by its key.
+ * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
  * @param {object} context.cache The directory cache, with `lookup`.
- * @param {function} context.clock Reads the time in milliseconds.
+ * @param {Function} context.clock Reads the time in milliseconds.
  * @param {number} context.clockSkew The tolerance on the times, in ms.
  * @param {number} context.maxLifetime The longest a signature may be valid
  * for, in ms, where zero is no limit.
@@ -106,6 +106,13 @@ async function evaluate (context) {
  * Take one signature through the checks, from its parameters to the check
  * against the key the agent publishes. The numbered steps follow the .NET
  * reference's decision tree in order.
+ *
+ * @param {object} context The evaluation context, with evidence, cache, clock
+ * and settings.
+ * @param {object} candidate The signature candidate to check.
+ * @param {Array} agents The Signature-Agent members the request carries.
+ * @param {object} outcome The outcome being filled in and returned.
+ * @returns {Promise<object>} The outcome, with its status and reason set.
  */
 async function evaluateCandidate (context, candidate, agents, outcome) {
   outcome.keyId = candidate.keyId;
@@ -210,6 +217,10 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
 /**
  * Build the candidates from the two headers, or null where either header is
  * absent or unreadable, or no candidate is found.
+ *
+ * @param {string} signatureText The Signature header text.
+ * @param {string} inputText The Signature-Input header text.
+ * @returns {Array|null} The candidates, or null where none can be built.
  */
 function buildCandidates (signatureText, inputText) {
   if (signatureText === undefined || inputText === undefined) {
@@ -229,6 +240,11 @@ function buildCandidates (signatureText, inputText) {
 
 /**
  * The reason the times rule a signature out, if they do.
+ *
+ * @param {object} context The evaluation context, with the clock and settings.
+ * @param {number} created The created time in Unix seconds.
+ * @param {number} expires The expires time in Unix seconds.
+ * @returns {string|null} The reason the times rule the signature out, or null.
  */
 function checkTimes (context, created, expires) {
   const now = context.clock();
@@ -248,6 +264,9 @@ function checkTimes (context, created, expires) {
 
 /**
  * Whether the signature covers something that ties it to the request.
+ *
+ * @param {object} candidate The signature candidate.
+ * @returns {boolean} True where the signature is tied to the request.
  */
 function coversTheRequest (candidate) {
   return candidate.coveredComponents.some((component) =>
@@ -258,6 +277,10 @@ function coversTheRequest (candidate) {
  * The Signature-Agent member the signature covers, or null. A member the
  * signature does not cover says nothing about the agent, because anyone can
  * add a header to a request.
+ *
+ * @param {object} candidate The signature candidate.
+ * @param {Array} agents The Signature-Agent members the request carries.
+ * @returns {object|null} The matching agent, or null where none is covered.
  */
 function findAgent (candidate, agents) {
   if (agents === null || agents.length === 0) {
@@ -280,6 +303,9 @@ function findAgent (candidate, agents) {
 
 /**
  * The JWK the verifier imports, built from the directory key's members.
+ *
+ * @param {object} key The directory key.
+ * @returns {object} The JWK built from the key's members.
  */
 function jwkOf (key) {
   const jwk = { kty: key.kty };
@@ -294,6 +320,9 @@ function jwkOf (key) {
 
 /**
  * A signature time, or null where it names a time outside the years 1 to 9999.
+ *
+ * @param {number} seconds The signature time in Unix seconds.
+ * @returns {number|null} The time, or null where it is out of range.
  */
 function fromUnixSeconds (seconds) {
   if (seconds < C.EARLIEST_UNIX_SECONDS || seconds > C.LATEST_UNIX_SECONDS) {
@@ -302,6 +331,11 @@ function fromUnixSeconds (seconds) {
   return seconds;
 }
 
+/**
+ * A fresh outcome, starting as Invalid and malformed until a check sets it.
+ *
+ * @returns {object} The initial outcome.
+ */
 function newOutcome () {
   return {
     status: C.STATUS_INVALID,
@@ -318,6 +352,14 @@ function newOutcome () {
   };
 }
 
+/**
+ * Set the outcome's status and reason and return it.
+ *
+ * @param {object} outcome The outcome to set.
+ * @param {string} status The status to record.
+ * @param {string} reason The reason to record.
+ * @returns {object} The outcome.
+ */
 function fail (outcome, status, reason) {
   outcome.status = status;
   outcome.reason = reason;

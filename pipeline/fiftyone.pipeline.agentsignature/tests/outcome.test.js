@@ -43,13 +43,13 @@ const PARITY_EVIDENCE = {
 };
 const PARITY_DIRECTORY =
   '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
-  `"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}],"purpose":"parity"}`;
+  '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}],"purpose":"parity"}';
 
 const okCache = (json = PARITY_DIRECTORY) => ({
   lookup: async () => ({ resolved: succeeded(parseDirectory(json), 0, null) })
 });
 
-function ctx (overrides) {
+const ctx = (overrides) => {
   return {
     signatureText: SIGNATURE,
     inputText: PARITY_INPUT,
@@ -64,12 +64,12 @@ function ctx (overrides) {
     allowInlineDirectory: false,
     ...overrides
   };
-}
+};
 
 // An input header built with the given covered components and parameters.
-function input (components, params) {
+const input = (components, params) => {
   return `sig1=(${components});${params}`;
-}
+};
 const VALID_PARAMS =
   `created=1735689600;expires=4889289600;keyid="${KEYID}";` +
   'alg="ed25519";tag="web-bot-auth"';

@@ -36,7 +36,7 @@ const AGENT = {
 // A fetcher whose results and delays are planned per call. Each plan is a
 // function of the clock returning a directory entry, so its fetchedAt reflects
 // the time the fetch finishes.
-function fakeFetcher (clock) {
+const fakeFetcher = (clock) => {
   const self = {
     fetchCalls: 0,
     inlineCalls: 0,
@@ -56,9 +56,9 @@ function fakeFetcher (clock) {
     }
   };
   return self;
-}
+};
 
-function newCache (fetcher, clock, overrides = {}) {
+const newCache = (fetcher, clock, overrides = {}) => {
   return new DirectoryCache({
     fetcher,
     clock,
@@ -71,11 +71,11 @@ function newCache (fetcher, clock, overrides = {}) {
     },
     ...overrides
   });
-}
+};
 
 describe('Looking up a directory', () => {
   test('a fetch that finishes within the budget resolves', async () => {
-    let now = 1000;
+    const now = 1000;
     const fetcher = fakeFetcher(() => now);
     const cache = newCache(fetcher, () => now);
     const result = await cache.lookup(AGENT);
@@ -85,7 +85,7 @@ describe('Looking up a directory', () => {
   });
 
   test('an inline directory resolves without any fetch', async () => {
-    let now = 1000;
+    const now = 1000;
     const fetcher = fakeFetcher(() => now);
     const cache = newCache(fetcher, () => now);
     const result = await cache.lookup({ ...AGENT, inlineDirectory: Buffer.from('{}') });
@@ -95,7 +95,7 @@ describe('Looking up a directory', () => {
   });
 
   test('a fetch slower than the budget reports pending, then resolves later', async () => {
-    let now = 1000;
+    const now = 1000;
     const fetcher = fakeFetcher(() => now);
     fetcher.plans.push({ make: (c) => succeeded({ keys: [{ id: 'slow' }] }, c(), null), delayMs: 80 });
     const cache = newCache(fetcher, () => now);
@@ -185,7 +185,7 @@ describe('Ageing and refreshing', () => {
 
 describe('The running cap', () => {
   test('a fetch that cannot start is a failure that is retried at once', async () => {
-    let now = 1000;
+    const now = 1000;
     const fetcher = fakeFetcher(() => now);
     const cache = newCache(fetcher, () => now, { maxFetchesRunning: 0 });
     const result = await cache.lookup(AGENT);

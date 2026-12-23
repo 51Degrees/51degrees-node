@@ -54,10 +54,27 @@ function directoryEntry (directory, fetchedAt, failureReason, maxAge) {
   };
 }
 
+/**
+ * A successful directory entry holding the directory that was read.
+ *
+ * @param {object} directory The directory that was read.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @returns {object} The entry.
+ */
 function succeeded (directory, fetchedAt, maxAge) {
   return directoryEntry(directory, fetchedAt, null, maxAge);
 }
 
+/**
+ * A failed directory entry holding the reason the fetch did not complete.
+ *
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {string} reason Why the fetch failed.
+ * @returns {object} The entry.
+ */
 function failed (fetchedAt, reason) {
   return directoryEntry(null, fetchedAt, reason, null);
 }
@@ -104,10 +121,12 @@ function headerValue (response, name) {
  */
 class Fetcher {
   /**
+   * Builds the fetcher from its HTTP client and limits.
+   *
    * @param {object} options The fetcher's dependencies.
-   * @param {{ get: function }} options.client The HTTP client, whose `get`
+   * @param {{get: Function}} options.client The HTTP client, whose `get`
    * takes a request and resolves with a response or rejects with a reason.
-   * @param {function} [options.clock] Reads the time in milliseconds since the
+   * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
@@ -304,6 +323,13 @@ function maxAge (response) {
   return null;
 }
 
+/**
+ * The message for a failure reason, whether it is an Error, a string, or
+ * neither.
+ *
+ * @param {*} reason The failure reason.
+ * @returns {string} The message describing the reason.
+ */
 function reasonText (reason) {
   if (reason instanceof Error) {
     return reason.message;

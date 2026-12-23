@@ -222,11 +222,25 @@ function percentDecode (text) {
   return Buffer.from(bytes);
 }
 
+/**
+ * Whether `text` begins with `prefix`, matched without regard to case.
+ *
+ * @param {string} text The text to test.
+ * @param {string} prefix The prefix to look for.
+ * @returns {boolean} True where `text` begins with `prefix`.
+ */
 function startsWithIgnoreCase (text, prefix) {
   return text.length >= prefix.length &&
     text.substring(0, prefix.length).toLowerCase() === prefix.toLowerCase();
 }
 
+/**
+ * Whether `text` ends with `suffix`, matched without regard to case.
+ *
+ * @param {string} text The text to test.
+ * @param {string} suffix The suffix to look for.
+ * @returns {boolean} True where `text` ends with `suffix`.
+ */
 function endsWithIgnoreCase (text, suffix) {
   return text.length >= suffix.length &&
     text.substring(text.length - suffix.length).toLowerCase() === suffix.toLowerCase();

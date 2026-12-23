@@ -29,9 +29,14 @@ const MILLISECOND_THRESHOLD = 100000000000;
 const EARLIEST_UNIX_SECONDS = -62135596800;
 const LATEST_UNIX_SECONDS = 253402300799;
 
-// Read a JWK time, which a directory may give as seconds or milliseconds, and as
-// a JSON number or a string. A time outside the range a four-digit year allows
-// is dropped rather than trusted.
+/**
+ * Read a JWK time, which a directory may give as seconds or milliseconds, and
+ * as a JSON number or a string. A time outside the range a four-digit year
+ * allows is dropped rather than trusted.
+ *
+ * @param {*} value The JWK time value.
+ * @returns {number|null} The time in seconds, or null where it is unreadable.
+ */
 function readTime (value) {
   if (value === undefined || value === null) {
     return null;
@@ -59,7 +64,12 @@ function readTime (value) {
 
 const stringOrNull = (value) => (typeof value === 'string' ? value : null);
 
-// Read one key. A key must name its type, so a member that does not is dropped.
+/**
+ * Read one key. A key must name its type, so a member that does not is dropped.
+ *
+ * @param {*} source The key member from the directory.
+ * @returns {object|null} The key, or null where it cannot be read.
+ */
 function parseKey (source) {
   if (source === null || typeof source !== 'object') {
     return null;

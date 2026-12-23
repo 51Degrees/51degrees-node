@@ -47,6 +47,7 @@ const {
 
 /**
  * Parse a field value as an RFC 8941 dictionary.
+ *
  * @param {string} input The field value.
  * @returns {{ found: boolean, value: SfDictionary }} Whether the whole field
  * value was read and the dictionary parsed.
@@ -116,6 +117,7 @@ function tryParseDictionary (input) {
 /**
  * Parse a field value as a single RFC 8941 item. The bare quoted string form
  * of the 'Signature-Agent' header needs this.
+ *
  * @param {string} input The field value.
  * @returns {{ found: boolean, value: SfItem }} Whether the whole field value
  * was read and the item parsed.
@@ -137,6 +139,13 @@ function tryParseItem (input) {
   return item;
 }
 
+/**
+ * Parse one dictionary member value, an inner list with its parameters or a
+ * single item.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseMemberValue (state) {
   const input = state.input;
   const start = state.position;
@@ -172,6 +181,13 @@ function tryParseMemberValue (state) {
   };
 }
 
+/**
+ * Parse an inner list, the parenthesised items, with the opening bracket at
+ * the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseInnerList (state) {
   const input = state.input;
   if (state.position >= input.length || input[state.position] !== '(') {
@@ -202,6 +218,13 @@ function tryParseInnerList (state) {
   }
 }
 
+/**
+ * Parse one item at the position, its bare value with the parameters that
+ * follow.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseItemAt (state) {
   const start = state.position;
   const value = tryParseBareItem(state);
@@ -221,6 +244,13 @@ function tryParseItemAt (state) {
   };
 }
 
+/**
+ * Parse the parameters that follow an item or member, a repeated key keeping
+ * the last value.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseParameters (state) {
   const input = state.input;
   const list = [];
@@ -261,6 +291,12 @@ function tryParseParameters (state) {
   return { found: true, value: list };
 }
 
+/**
+ * Parse a key, as a parameter name or a dictionary member key.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseKey (state) {
   const input = state.input;
   if (state.position >= input.length) {
@@ -288,6 +324,12 @@ function tryParseKey (state) {
   return { found: true, value: input.substring(start, state.position) };
 }
 
+/**
+ * Parse one bare value, dispatching on the character at the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseBareItem (state) {
   const input = state.input;
   if (state.position >= input.length) {
@@ -312,6 +354,12 @@ function tryParseBareItem (state) {
   return notFound();
 }
 
+/**
+ * Parse a quoted string, with the opening quote at the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseString (state) {
   const input = state.input;
   // Skip the opening quote.
@@ -344,6 +392,13 @@ function tryParseString (state) {
   return notFound();
 }
 
+/**
+ * Parse a byte sequence, the base64 between two colons, with the opening colon
+ * at the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseByteSequence (state) {
   const input = state.input;
   // Skip the opening colon.
@@ -389,6 +444,12 @@ function tryParseByteSequence (state) {
   return { found: true, value: decoded };
 }
 
+/**
+ * Parse a boolean, with the question mark at the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseBoolean (state) {
   const input = state.input;
   // Skip the question mark.
@@ -409,6 +470,13 @@ function tryParseBoolean (state) {
   return { found: true, value };
 }
 
+/**
+ * Parse a number, returning an SfDecimal where it carries a fraction and a
+ * plain number otherwise.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseNumber (state) {
   const input = state.input;
   const start = state.position;
@@ -472,6 +540,12 @@ function tryParseNumber (state) {
   return { found: true, value: isDecimal ? new SfDecimal(number) : number };
 }
 
+/**
+ * Parse a token, with the first token character at the position.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ * @returns {object} The parse result, with `found` and `value`.
+ */
 function tryParseToken (state) {
   const input = state.input;
   const start = state.position;
@@ -486,6 +560,12 @@ function tryParseToken (state) {
   };
 }
 
+/**
+ * Whether the character may appear in a token.
+ *
+ * @param {string} value The character to test.
+ * @returns {boolean} True where the character may appear in a token.
+ */
 function isTokenCharacter (value) {
   if (isAlpha(value) || isDigit(value)) {
     return true;
@@ -514,6 +594,11 @@ function isTokenCharacter (value) {
   }
 }
 
+/**
+ * Advance the position past any spaces.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ */
 function skipSpaces (state) {
   while (state.position < state.input.length &&
     state.input[state.position] === ' ') {
@@ -521,6 +606,11 @@ function skipSpaces (state) {
   }
 }
 
+/**
+ * Advance the position past any spaces and tabs.
+ *
+ * @param {object} state The parse state, with `input` and `position`.
+ */
 function skipOptionalWhitespace (state) {
   while (state.position < state.input.length &&
     (state.input[state.position] === ' ' ||
@@ -529,6 +619,12 @@ function skipOptionalWhitespace (state) {
   }
 }
 
+/**
+ * Whether the character is in the base64 alphabet, including the padding.
+ *
+ * @param {string} value The character to test.
+ * @returns {boolean} True where the character is in the base64 alphabet.
+ */
 function isBase64Character (value) {
   return isAlpha(value) ||
     isDigit(value) ||
@@ -537,14 +633,32 @@ function isBase64Character (value) {
     value === '=';
 }
 
+/**
+ * Whether the character is a lower-case letter.
+ *
+ * @param {string} value The character to test.
+ * @returns {boolean} True where the character is a lower-case letter.
+ */
 function isLowerAlpha (value) {
   return value >= 'a' && value <= 'z';
 }
 
+/**
+ * Whether the character is a letter.
+ *
+ * @param {string} value The character to test.
+ * @returns {boolean} True where the character is a letter.
+ */
 function isAlpha (value) {
   return (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
 }
 
+/**
+ * Whether the character is a digit.
+ *
+ * @param {string} value The character to test.
+ * @returns {boolean} True where the character is a digit.
+ */
 function isDigit (value) {
   return value >= '0' && value <= '9';
 }
@@ -554,6 +668,7 @@ function isDigit (value) {
  * in the base64 alphabet. Node's Buffer.from with 'base64' does not fail on
  * bad input, so the decoded bytes are re-encoded and compared with what was
  * read to confirm the string was genuine base64.
+ *
  * @param {string} encoded The padded base64 string.
  * @returns {Buffer|null} The bytes, or null when the string is not base64.
  */
@@ -565,6 +680,11 @@ function decodeBase64 (encoded) {
   return decoded;
 }
 
+/**
+ * A result meaning nothing was parsed.
+ *
+ * @returns {object} A result with `found` false and `value` null.
+ */
 function notFound () {
   return { found: false, value: null };
 }

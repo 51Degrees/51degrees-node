@@ -42,6 +42,7 @@ const { SfToken, SfDecimal } = require('./structuredField');
  * component covered with the 'key' parameter. A member written without a
  * value serialises as '?1' here even though the dictionary form writes it as
  * the bare key.
+ *
  * @param {import('./structuredField').SfMember} member The member.
  * @returns {string} The member value as text.
  */
@@ -55,6 +56,7 @@ function serializeMember (member) {
  * Serialise one item with its parameters, as RFC 8941 section 4.1.3
  * describes. RFC 9421 section 2.5 writes each covered component identifier in
  * this form.
+ *
  * @param {import('./structuredField').SfItem} item The item.
  * @returns {string} The item as text.
  */
@@ -64,6 +66,12 @@ function serializeItem (item) {
   return parts.join('');
 }
 
+/**
+ * Serialise one dictionary member, whether a single item or an inner list.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {object} member The member to serialise.
+ */
 function appendMember (parts, member) {
   if (member.isInnerList) {
     appendInnerList(parts, member.innerList, member.parameters);
@@ -72,6 +80,12 @@ function appendMember (parts, member) {
   }
 }
 
+/**
+ * Serialise one item's bare value followed by its parameters.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {object} item The item to serialise.
+ */
 function appendItem (parts, item) {
   appendBareValue(parts, item.value);
   appendParameters(parts, item.parameters);
@@ -81,6 +95,10 @@ function appendItem (parts, item) {
  * Serialise an inner list, as RFC 8941 section 4.1.1.1 describes, being the
  * items separated by single spaces inside parentheses, followed by the
  * parameters of the list itself.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {Array} items The items of the inner list.
+ * @param {Array} parameters The parameters of the inner list.
  */
 function appendInnerList (parts, items, parameters) {
   parts.push('(');
@@ -98,6 +116,9 @@ function appendInnerList (parts, items, parameters) {
  * Serialise parameters, as RFC 8941 section 4.1.1.2 describes. There are no
  * spaces, and a parameter whose value is the boolean true is written as its
  * key alone.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {Array} parameters The parameters to serialise, or null for none.
  */
 function appendParameters (parts, parameters) {
   if (parameters === null || parameters === undefined) {
@@ -114,6 +135,13 @@ function appendParameters (parts, parameters) {
   }
 }
 
+/**
+ * Serialise one bare value by its type, throwing where the type cannot be
+ * carried by a structured field.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {*} value The bare value to serialise.
+ */
 function appendBareValue (parts, value) {
   if (typeof value === 'string') {
     appendString(parts, value);
@@ -147,6 +175,9 @@ function appendBareValue (parts, value) {
  * Serialise an integer, as RFC 8941 section 4.1.4 describes. The range check
  * matters because a JavaScript number can hold values a structured field
  * cannot, although the parser never reads a number that large.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {number} value The integer value.
  */
 function appendInteger (parts, value) {
   if (value < -999999999999999 || value > 999999999999999) {
@@ -161,6 +192,9 @@ function appendInteger (parts, value) {
  * rounded to three places, taking the even digit when the value sits exactly
  * half way, and the fraction is written without trailing zeros but never
  * empty, so 1.200 becomes '1.2' and 1.000 becomes '1.0'.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {number} value The decimal value.
  */
 function appendDecimal (parts, value) {
   const rounded = roundHalfToEven(value, 3);
@@ -184,6 +218,7 @@ function appendDecimal (parts, value) {
 /**
  * Round to the given number of decimal places, taking the even digit when
  * the value sits exactly half way, as RFC 8941 section 4.1.5 requires.
+ *
  * @param {number} value The value.
  * @param {number} places The number of decimal places.
  * @returns {number} The rounded value.
@@ -209,6 +244,9 @@ function roundHalfToEven (value, places) {
  * backslash and the double quote are escaped, and a character outside the
  * printable ASCII range cannot be carried at all, although the parser never
  * reads one.
+ *
+ * @param {Array} parts The text parts to append to.
+ * @param {string} value The string value.
  */
 function appendString (parts, value) {
   parts.push('"');

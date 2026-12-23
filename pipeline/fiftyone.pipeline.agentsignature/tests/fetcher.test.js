@@ -32,7 +32,7 @@ const DIRECTORY_JSON =
 
 // A client that answers one canned response, or rejects with one reason, and
 // records the request it was given.
-function clientReturning (response) {
+const clientReturning = (response) => {
   const calls = [];
   return {
     calls,
@@ -41,13 +41,13 @@ function clientReturning (response) {
       return Promise.resolve(response);
     }
   };
-}
+};
 
-function clientRejecting (reason) {
+const clientRejecting = (reason) => {
   return { get () { return Promise.reject(reason); } };
-}
+};
 
-function directoryResponse (overrides) {
+const directoryResponse = (overrides) => {
   return {
     status: 200,
     url: URL_DIRECTORY,
@@ -55,11 +55,11 @@ function directoryResponse (overrides) {
     body: Buffer.from(DIRECTORY_JSON),
     ...overrides
   };
-}
+};
 
-function newFetcher (client, maxResponseBytes = 262144) {
+const newFetcher = (client, maxResponseBytes = 262144) => {
   return new Fetcher({ client, clock: () => 1000, maxResponseBytes });
-}
+};
 
 describe('Fetching a key directory', () => {
   test('reads a directory from a 200 with the directory media type', async () => {

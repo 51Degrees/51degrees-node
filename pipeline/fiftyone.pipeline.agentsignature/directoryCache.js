@@ -37,6 +37,8 @@ const EARLIEST_TIME = -8640000000000000;
  */
 class Pending {
   /**
+   * Wraps a fetch and records its result the first time it settles.
+   *
    * @param {Promise<object>} promise The fetch, resolving with a directory
    * entry.
    */
@@ -53,6 +55,8 @@ class Pending {
   }
 
   /**
+   * Reads the settled result without waiting.
+   *
    * @returns {object|null} The result where it has settled, else null.
    */
   get () {
@@ -96,9 +100,11 @@ const TIMED_OUT = Symbol('timed-out');
  */
 class DirectoryCache {
   /**
+   * Builds the cache from its dependencies and cache periods.
+   *
    * @param {object} options The cache's dependencies.
    * @param {object} options.fetcher The fetcher, with `fetch` and `readInline`.
-   * @param {function} [options.clock] Reads the time in milliseconds.
+   * @param {Function} [options.clock] Reads the time in milliseconds.
    * @param {number} options.size The most directories held.
    * @param {object} options.times The cache periods, all in milliseconds:
    * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -195,7 +201,9 @@ class DirectoryCache {
  */
 class Slot {
   /**
-   * @param {function} load Starts a fetch, resolving with a directory entry.
+   * Holds the loader used to start a fetch for this address.
+   *
+   * @param {Function} load Starts a fetch, resolving with a directory entry.
    */
   constructor (load) {
     this.load = load;
@@ -256,7 +264,7 @@ class Slot {
   /**
    * The keys last read, where they are less than two lifetimes old.
    *
-   * @param {function} clock Reads the time in milliseconds.
+   * @param {Function} clock Reads the time in milliseconds.
    * @param {object} times The cache periods.
    * @returns {object|null} The last directory read, or null.
    */

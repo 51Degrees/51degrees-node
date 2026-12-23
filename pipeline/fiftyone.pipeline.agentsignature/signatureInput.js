@@ -30,6 +30,7 @@ const { serializeMember } = require('./structuredFieldSerializer');
 class SignatureCandidate {
   /**
    * Construct a candidate from the two parsed header members.
+   *
    * @param {string} label The label the two members share, for example
    * 'sig1'.
    * @param {import('./structuredField').SfMember} input The 'Signature-Input'
@@ -73,6 +74,7 @@ class SignatureCandidate {
  * Build the list of signatures the request offers, being every label that
  * appears in both headers with an inner list of covered components and a byte
  * sequence signature.
+ *
  * @param {import('./structuredField').SfDictionary} input The parsed
  * 'Signature-Input' header.
  * @param {import('./structuredField').SfDictionary} signature The parsed

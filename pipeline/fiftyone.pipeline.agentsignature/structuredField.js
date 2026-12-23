@@ -34,6 +34,8 @@
  */
 class SfToken {
   /**
+   * Build a token from its characters.
+   *
    * @param {string} value The characters of the token, without any quoting.
    */
   constructor (value) {
@@ -41,6 +43,8 @@ class SfToken {
   }
 
   /**
+   * The token as text.
+   *
    * @returns {string} The characters of the token.
    */
   toString () {
@@ -57,6 +61,8 @@ class SfToken {
  */
 class SfDecimal {
   /**
+   * Build a decimal from its value.
+   *
    * @param {number} value The decimal value.
    */
   constructor (value) {
@@ -64,6 +70,8 @@ class SfDecimal {
   }
 
   /**
+   * The decimal as text.
+   *
    * @returns {string} The decimal value as text.
    */
   toString () {
@@ -77,6 +85,8 @@ class SfDecimal {
  */
 class SfParameter {
   /**
+   * Build a parameter from its name and value.
+   *
    * @param {string} name The parameter name, which RFC 8941 requires to be
    * lower case.
    * @param {*} value The parameter value. A parameter written without a value
@@ -90,6 +100,7 @@ class SfParameter {
 
 /**
  * Find the value of the named parameter in a list of parameters.
+ *
  * @param {SfParameter[]} parameters The parameters to search.
  * @param {string} name The parameter name.
  * @returns {{ found: boolean, value: * }} Whether the parameter was present
@@ -109,6 +120,7 @@ function tryGetParameter (parameters, name) {
 /**
  * Read the named parameter as text, whether it was written as a quoted string
  * or as a token.
+ *
  * @param {SfParameter[]} parameters The parameters to search.
  * @param {string} name The parameter name.
  * @returns {string|null} The parameter value, or null when the parameter was
@@ -133,6 +145,8 @@ function getStringParameter (parameters, name) {
  */
 class SfItem {
   /**
+   * Build an item from its bare value, parameters and raw text.
+   *
    * @param {*} value The bare value. One of a string, an {@link SfToken}, a
    * number, a Node Buffer or a boolean.
    * @param {SfParameter[]} parameters The parameters on this item, in the
@@ -149,6 +163,8 @@ class SfItem {
   }
 
   /**
+   * Read the named parameter.
+   *
    * @param {string} name The parameter name.
    * @returns {{ found: boolean, value: * }} Whether the parameter was present
    * and the value found.
@@ -158,6 +174,8 @@ class SfItem {
   }
 
   /**
+   * Read the named parameter as text.
+   *
    * @param {string} name The parameter name.
    * @returns {string|null} The parameter value as text, or null when it was
    * absent or held a value that is neither a string nor a token.
@@ -177,6 +195,7 @@ class SfMember {
    * list. When {@link innerList} is given the member holds the inner list and
    * the parameters written after the closing bracket, otherwise it holds the
    * single item and that item's parameters.
+   *
    * @param {object} fields The member fields.
    * @param {SfItem} [fields.item] The single item.
    * @param {SfItem[]} [fields.innerList] The items of the inner list.
@@ -201,6 +220,8 @@ class SfMember {
   }
 
   /**
+   * Read the named parameter.
+   *
    * @param {string} name The parameter name.
    * @returns {{ found: boolean, value: * }} Whether the parameter was present
    * and the value found.
@@ -210,6 +231,8 @@ class SfMember {
   }
 
   /**
+   * Read the named parameter as text.
+   *
    * @param {string} name The parameter name.
    * @returns {string|null} The parameter value as text, or null when it was
    * absent or held a value that is neither a string nor a token.
@@ -220,6 +243,7 @@ class SfMember {
 
   /**
    * Read the named parameter as a whole number.
+   *
    * @param {string} name The parameter name.
    * @returns {{ found: boolean, value: number }} Whether the parameter was
    * present and held a whole number, and the value found.
@@ -243,12 +267,15 @@ class SfDictionary {
     /**
      * The members in the order they were written, each an entry with a key
      * and an {@link SfMember} value.
+     *
      * @type {Array<{ key: string, value: SfMember }>}
      */
     this.members = [];
   }
 
   /**
+   * The number of members.
+   *
    * @returns {number} The number of members.
    */
   get count () {
@@ -258,6 +285,7 @@ class SfDictionary {
   /**
    * Add a member. RFC 8941 says a repeated key keeps the last value, so an
    * existing member with the same key is replaced.
+   *
    * @param {string} key The member key.
    * @param {SfMember} member The member value.
    */
@@ -273,6 +301,7 @@ class SfDictionary {
 
   /**
    * Find the member with the given key.
+   *
    * @param {string} key The member key.
    * @returns {{ found: boolean, value: SfMember }} Whether a member with that
    * key was present and the member found.
