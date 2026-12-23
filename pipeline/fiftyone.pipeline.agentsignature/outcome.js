@@ -209,15 +209,16 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_KEY_EXPIRED);
   }
 
-  // 12. The algorithm must be one the element verifies.
+  // 12. The algorithm must be one the element verifies. The resolved name is
+  // reported whether it is supported or not.
   const algorithm = resolveAlgorithm(key, candidate.algorithm);
-  if (algorithm === null) {
+  outcome.algorithm = algorithm.name;
+  if (!algorithm.supported) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_UNSUPPORTED_ALGORITHM);
   }
-  outcome.algorithm = algorithm;
 
   // 13. The signature must check out against the key.
-  if (!verify(algorithm, asciiBytes(base), candidate.signature, keyToJwk(key))) {
+  if (!verify(algorithm.name, asciiBytes(base), candidate.signature, keyToJwk(key))) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_SIGNATURE_MISMATCH);
   }
 

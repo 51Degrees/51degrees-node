@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
 const { tryParseDictionary } = require('../structuredFieldParser');
 const { tryBuildCandidates } = require('../signatureInput');
 const {
@@ -83,22 +84,55 @@ describe('JWK thumbprint', () => {
     })).toBe(TEST_KEY_THUMBPRINT);
   });
 
-  test('a key that is not an OKP key has no thumbprint', () => {
-    expect(jwkThumbprint({ kty: 'RSA', n: 'x', e: 'AQAB' })).toBeNull();
+  test('an EC key has a thumbprint over crv, kty, x and y', () => {
+    const jwk = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' })
+      .publicKey.export({ format: 'jwk' });
+    expect(typeof jwkThumbprint(jwk)).toBe('string');
+    expect(jwkThumbprint(jwk).length).toBeGreaterThan(0);
+  });
+
+  test('an RSA key has a thumbprint over e, kty and n', () => {
+    expect(typeof jwkThumbprint({ kty: 'RSA', n: 'x', e: 'AQAB' })).toBe('string');
+  });
+
+  test('a key of an unknown type has no thumbprint', () => {
+    expect(jwkThumbprint({ kty: 'oct', k: 'x' })).toBeNull();
   });
 });
 
 describe('Algorithm resolution', () => {
-  test('an Ed25519 key resolves to ed25519', () => {
-    expect(resolveAlgorithm(TEST_KEY, null)).toBe('ed25519');
+  test('an Ed25519 key resolves to ed25519, supported', () => {
+    expect(resolveAlgorithm(TEST_KEY, null))
+      .toEqual({ name: 'ed25519', supported: true });
   });
 
   test('an Ed25519 key with a matching signature algorithm resolves', () => {
-    expect(resolveAlgorithm(TEST_KEY, 'ed25519')).toBe('ed25519');
+    expect(resolveAlgorithm(TEST_KEY, 'ed25519'))
+      .toEqual({ name: 'ed25519', supported: true });
   });
 
-  test('an Ed25519 key with a conflicting signature algorithm is unsupported', () => {
-    expect(resolveAlgorithm(TEST_KEY, 'rsa-pss-sha512')).toBeNull();
+  test('a key and a signature that disagree are unsupported', () => {
+    // The resolved name is still reported, so a reader sees what the signature
+    // asked for.
+    expect(resolveAlgorithm(TEST_KEY, 'rsa-pss-sha512'))
+      .toEqual({ name: 'rsa-pss-sha512', supported: false });
+  });
+
+  test('an EC P-256 key resolves to ecdsa-p256-sha256', () => {
+    expect(resolveAlgorithm({ kty: 'EC', crv: 'P-256' }, null))
+      .toEqual({ name: 'ecdsa-p256-sha256', supported: true });
+  });
+
+  test('an RSA key needs the signature to name the algorithm', () => {
+    expect(resolveAlgorithm({ kty: 'RSA', n: 'x', e: 'AQAB' }, null))
+      .toEqual({ name: 'RSA', supported: false });
+    expect(resolveAlgorithm({ kty: 'RSA', n: 'x', e: 'AQAB' }, 'rsa-pss-sha512'))
+      .toEqual({ name: 'rsa-pss-sha512', supported: true });
+  });
+
+  test('a JOSE algorithm name maps to the registry name', () => {
+    expect(resolveAlgorithm({ kty: 'OKP', crv: 'Ed25519', alg: 'EdDSA' }, null).name)
+      .toBe('ed25519');
   });
 });
 
@@ -128,5 +162,46 @@ describe('Ed25519 verification', () => {
       x: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE'
     };
     expect(verify('ed25519', parityBase(), candidate.signature, other)).toBe(false);
+  });
+});
+
+describe('ECDSA P-256 verification', () => {
+  const base = Buffer.from('the bytes that were signed');
+
+  test('verifies a P-256 signature made over the raw r and s values', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const signature = crypto.sign('sha256', base,
+      { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('ecdsa-p256-sha256', base, signature, jwk)).toBe(true);
+    expect(verify('ecdsa-p256-sha256', Buffer.from('other'), signature, jwk))
+      .toBe(false);
+  });
+
+  test('rejects a DER encoded signature, which RFC 9421 does not use', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const der = crypto.sign('sha256', base, { key: privateKey });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('ecdsa-p256-sha256', base, der, jwk)).toBe(false);
+  });
+});
+
+describe('RSA-PSS SHA-512 verification', () => {
+  const base = Buffer.from('the bytes that were signed');
+
+  test('verifies an RSA-PSS SHA-512 signature', () => {
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const signature = crypto.sign('sha512', base, {
+      key: privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(true);
+    expect(verify('rsa-pss-sha512', Buffer.from('other'), signature, jwk))
+      .toBe(false);
   });
 });

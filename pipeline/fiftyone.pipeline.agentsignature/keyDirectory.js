@@ -90,7 +90,7 @@ function parseKey (source) {
     notBefore: readTime(source.nbf),
     expires: readTime(source.exp)
   };
-  key.thumbprint = jwkThumbprint({ kty: key.kty, crv: key.crv, x: key.x }) || '';
+  key.thumbprint = jwkThumbprint(keyToJwk(key)) || '';
   return key;
 }
 

@@ -501,8 +501,8 @@ function verifyResponseSignature (url, response, body, directory) {
   }
   const jwk = keyToJwk(key);
   const algorithm = resolveAlgorithm(jwk, candidate.algorithm);
-  if (algorithm === null ||
-      !verify(algorithm, asciiBytes(base), candidate.signature, jwk)) {
+  if (!algorithm.supported ||
+      !verify(algorithm.name, asciiBytes(base), candidate.signature, jwk)) {
     return 'the response signature did not check out';
   }
   return null;

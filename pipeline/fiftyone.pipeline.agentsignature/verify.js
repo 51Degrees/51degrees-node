@@ -22,64 +22,135 @@
 
 const crypto = require('crypto');
 
-// The algorithm an Ed25519 key signs with. Web Bot Auth signs with Ed25519,
-// which the key names through its curve. The signer may also name the algorithm
-// in the signature; where it names a different one the signature cannot be
-// trusted, so the algorithm is unsupported.
+// The three algorithms this element verifies, by their RFC 9421 registry
+// names, as the .NET package names them. Web Bot Auth signs with Ed25519; the
+// other two are verified for parity with the other packages.
 const ED25519 = 'ed25519';
+const RSA_PSS_SHA512 = 'rsa-pss-sha512';
+const ECDSA_P256_SHA256 = 'ecdsa-p256-sha256';
+const HMAC_SHA256 = 'hmac-sha256';
 
 /**
  * The RFC 7638 thumbprint of a JWK, which a signature's `keyid` may name in
- * place of the key's own `kid`. Only the OKP keys Web Bot Auth uses have one
- * here; any other key type returns null.
+ * place of the key's own `kid`. The OKP, EC and RSA key types each have their
+ * own required members; any other type returns null.
  *
  * @param {object} jwk The key.
  * @returns {string|null} The base64url SHA-256 of the key's canonical form, or
- * null where the key is not an OKP key.
+ * null where the key type has no thumbprint here.
  */
 function jwkThumbprint (jwk) {
-  if (jwk === null || typeof jwk !== 'object' || jwk.kty !== 'OKP') {
-    return null;
-  }
-  if (typeof jwk.crv !== 'string' || typeof jwk.x !== 'string') {
+  if (jwk === null || typeof jwk !== 'object') {
     return null;
   }
   // The required members only, in lexicographic order, with no whitespace, as
-  // RFC 7638 section 3.2 sets out.
-  const canonical = JSON.stringify({ crv: jwk.crv, kty: 'OKP', x: jwk.x });
+  // RFC 7638 section 3.2 sets out, which differ by key type.
+  let canonical;
+  if (jwk.kty === 'OKP') {
+    if (typeof jwk.crv !== 'string' || typeof jwk.x !== 'string') {
+      return null;
+    }
+    canonical = JSON.stringify({ crv: jwk.crv, kty: 'OKP', x: jwk.x });
+  } else if (jwk.kty === 'EC') {
+    if (typeof jwk.crv !== 'string' || typeof jwk.x !== 'string' ||
+        typeof jwk.y !== 'string') {
+      return null;
+    }
+    canonical = JSON.stringify({ crv: jwk.crv, kty: 'EC', x: jwk.x, y: jwk.y });
+  } else if (jwk.kty === 'RSA') {
+    if (typeof jwk.e !== 'string' || typeof jwk.n !== 'string') {
+      return null;
+    }
+    canonical = JSON.stringify({ e: jwk.e, kty: 'RSA', n: jwk.n });
+  } else {
+    return null;
+  }
   return crypto.createHash('sha256').update(canonical, 'utf8').digest('base64url');
 }
 
 /**
- * The algorithm the key verifies with, or null where it is one this element
- * does not support or the signature names a different one.
+ * The algorithm a key names, by its RFC 9421 registry name, or null where the
+ * key does not settle one on its own. A key may name a JOSE algorithm, which
+ * RFC 7518 and RFC 8037 register under different names, or name its type and
+ * curve. An RSA key on its own does not say which RSA algorithm it is for, so
+ * the signature has to.
  *
- * @param {object} jwk The key.
+ * @param {object} key The key.
+ * @returns {string|null} The algorithm name, or null where the key names none.
+ */
+function algorithmOfKey (key) {
+  if (typeof key.alg === 'string' && key.alg !== '') {
+    switch (key.alg.toUpperCase()) {
+      case 'EDDSA': return ED25519;
+      case 'PS512': return RSA_PSS_SHA512;
+      case 'ES256': return ECDSA_P256_SHA256;
+      case 'HS256': return HMAC_SHA256;
+      default: return key.alg.toLowerCase();
+    }
+  }
+  switch (key.kty) {
+    case 'OKP':
+      return key.crv === 'Ed25519'
+        ? ED25519
+        : (typeof key.crv === 'string' ? key.crv.toLowerCase() : null);
+    case 'EC':
+      return key.crv === 'P-256'
+        ? ECDSA_P256_SHA256
+        : (typeof key.crv === 'string' ? key.crv.toLowerCase() : null);
+    case 'oct':
+      return HMAC_SHA256;
+    default:
+      return null;
+  }
+}
+
+/**
+ * The algorithm the signature is checked with, and whether this element
+ * supports it. The key and the signature may each name an algorithm; where
+ * both do and they differ there is nothing safe to check with, and where
+ * neither does the algorithm is unknown.
+ *
+ * @param {object} key The key, as a directory key or a JWK.
  * @param {string|null} signatureAlgorithm The `alg` the signature named, or
  * null where it named none.
- * @returns {string|null} The algorithm name, or null where it is unsupported.
+ * @returns {{name: string, supported: boolean}} The algorithm name to report,
+ * and whether it is verified.
  */
-function resolveAlgorithm (jwk, signatureAlgorithm) {
-  if (jwk === null || typeof jwk !== 'object') {
-    return null;
+function resolveAlgorithm (key, signatureAlgorithm) {
+  if (key === null || typeof key !== 'object') {
+    return { name: '', supported: false };
   }
-  // Ed25519 is the one algorithm Web Bot Auth requires. The key names it through
-  // its OKP curve, or a JOSE key may name it as EdDSA.
-  const isEd25519 = (jwk.kty === 'OKP' && jwk.crv === 'Ed25519') ||
-    jwk.alg === 'EdDSA' || jwk.alg === 'ed25519';
-  if (!isEd25519) {
-    return null;
+  const fromKey = algorithmOfKey(key);
+  const fromSignature = (signatureAlgorithm === null ||
+    signatureAlgorithm === undefined || signatureAlgorithm === '')
+    ? null
+    : signatureAlgorithm.toLowerCase();
+  if (fromKey !== null && fromSignature !== null && fromKey !== fromSignature) {
+    return { name: fromSignature, supported: false };
   }
-  if (signatureAlgorithm !== null &&
-      signatureAlgorithm !== undefined &&
-      signatureAlgorithm !== ED25519) {
-    return null;
+  const chosen = fromSignature !== null ? fromSignature : fromKey;
+  if (chosen === null) {
+    return { name: key.alg || key.kty || '', supported: false };
   }
-  return ED25519;
+  return { name: chosen, supported: isSupported(chosen) };
+}
+
+/**
+ * Whether this element verifies signatures made with the named algorithm.
+ *
+ * @param {string} algorithm The RFC 9421 registry name.
+ * @returns {boolean} True when the algorithm is one of the three.
+ */
+function isSupported (algorithm) {
+  return algorithm === ED25519 ||
+    algorithm === RSA_PSS_SHA512 ||
+    algorithm === ECDSA_P256_SHA256;
 }
 
 /**
  * Whether `signature` is a valid `algorithm` signature of `base` under `jwk`.
+ * False for any failure, including a key that cannot be read, because a
+ * signature that cannot be checked has not been checked.
  *
  * @param {string} algorithm The algorithm from {@link resolveAlgorithm}.
  * @param {Buffer} base The signature base bytes.
@@ -88,7 +159,7 @@ function resolveAlgorithm (jwk, signatureAlgorithm) {
  * @returns {boolean} Whether the signature verifies.
  */
 function verify (algorithm, base, signature, jwk) {
-  if (algorithm !== ED25519) {
+  if (jwk === null || typeof jwk !== 'object') {
     return false;
   }
   let key;
@@ -98,7 +169,27 @@ function verify (algorithm, base, signature, jwk) {
     return false;
   }
   try {
-    return crypto.verify(null, base, key, signature);
+    switch (algorithm) {
+      case ED25519:
+        return crypto.verify(null, base, key, signature);
+      case RSA_PSS_SHA512:
+        // RFC 9421 section 3.3.1: SHA-512 for the hash and the MGF1, and a
+        // salt the length of the hash.
+        return crypto.verify('sha512', base, {
+          key,
+          padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+        }, signature);
+      case ECDSA_P256_SHA256:
+        // RFC 9421 section 3.3.3: the signature is the raw r and s values,
+        // not the DER encoding node reads by default.
+        return crypto.verify('sha256', base, {
+          key,
+          dsaEncoding: 'ieee-p1363'
+        }, signature);
+      default:
+        return false;
+    }
   } catch (error) {
     return false;
   }
