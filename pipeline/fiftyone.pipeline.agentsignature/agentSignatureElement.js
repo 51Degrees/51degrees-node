@@ -49,6 +49,10 @@ const QUERY_KEYS = {
   agent: 'query.signature-agent'
 };
 
+// The evidence key of the web request view, which carries the request method,
+// path and query that Evidence.add does not surface on their own.
+const HTTP_REQUEST_VIEW = 'server.http-request';
+
 /**
  * A property value holding `value`, or holding nothing where `value` is null or
  * undefined so a reader gets the no-value message rather than a false reading.
@@ -181,16 +185,34 @@ class AgentSignatureElement extends FlowElement {
   }
 
   async processInternal (flowData) {
+    // A real request made through Evidence.addFromRequest carries the method,
+    // path and query on the request view, not where evidence get reads them
+    // directly, so a value absent there is looked for on the view, under the
+    // same key. Without this a signature covering the request line could never
+    // be rebuilt from a real request.
+    const requestView = flowData.evidence.get(HTTP_REQUEST_VIEW);
+    const read = (key) => {
+      const value = flowData.evidence.get(key);
+      if (value !== undefined) {
+        return value;
+      }
+      if (requestView !== null && typeof requestView === 'object' &&
+          Object.prototype.hasOwnProperty.call(requestView, key)) {
+        return requestView[key];
+      }
+      return undefined;
+    };
+
     // Forwarded evidence stands in for a header a trusted service moved into
     // the query, used only where the caller trusts it.
     const useQuery = this.trustForwardedEvidence &&
-      (flowData.evidence.get(QUERY_KEYS.signature) !== undefined ||
-       flowData.evidence.get(QUERY_KEYS.input) !== undefined);
+      (read(QUERY_KEYS.signature) !== undefined ||
+       read(QUERY_KEYS.input) !== undefined);
     const keys = useQuery ? QUERY_KEYS : HEADER_KEYS;
     const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
 
-    const signatureText = flowData.evidence.get(keys.signature);
-    const inputText = flowData.evidence.get(keys.input);
+    const signatureText = read(keys.signature);
+    const inputText = read(keys.input);
 
     let outcome;
     if (signatureText === undefined && inputText === undefined) {
@@ -215,8 +237,8 @@ class AgentSignatureElement extends FlowElement {
       outcome = await evaluate({
         signatureText,
         inputText,
-        agentHeader: flowData.evidence.get(keys.agent),
-        getEvidence: (key) => flowData.evidence.get(key),
+        agentHeader: read(keys.agent),
+        getEvidence: read,
         source,
         cache: this.cache,
         clock: this.clock,

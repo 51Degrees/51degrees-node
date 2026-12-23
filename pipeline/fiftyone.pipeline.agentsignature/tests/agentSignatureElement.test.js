@@ -274,6 +274,34 @@ describe('Agent signature element verifies a real signature', () => {
     expect(propertyOf(flowData, 'agentsignaturepurpose')).toBe('parity');
   });
 
+  test('reads the request line from the request view, as a real request gives it',
+    async () => {
+      // A real request made through Evidence.addFromRequest carries the method,
+      // path and query on the server.http-request view, not as evidence get
+      // reads directly, so the element must read them from the view or a
+      // signature covering them is never rebuildable.
+      const element = new AgentSignatureElement({
+        cache: parityCache(),
+        clock: () => 1735689600000 + 1000
+      });
+      const flowData = build(deviceElement(), element).createFlowData();
+      flowData.evidence.addFromRequest({
+        method: 'GET',
+        url: '/articles/rust',
+        connection: { encrypted: true },
+        headers: {
+          signature: PARITY_SIGNATURE,
+          'signature-input': PARITY_INPUT,
+          'signature-agent': 'agent1="https://agent.parity.test"',
+          host: 'example.com'
+        }
+      });
+      await flowData.process();
+      expect(errorKeys(flowData)).toEqual([]);
+      expect(statusOf(flowData)).toBe('Verified');
+      expect(isCrawler(flowData)).toBe(true);
+    });
+
   test('without a reachable directory a real signature is Unverified', async () => {
     const element = new AgentSignatureElement({
       // A client that reaches nothing stands in for a deployment with no
