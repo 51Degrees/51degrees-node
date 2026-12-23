@@ -280,22 +280,26 @@ class AgentSignatureElement extends FlowElement {
     if (outcome.webBotAuth) {
       // The value is wrapped as device detection wraps its own, so a reader
       // that expects device.iscrawler to carry a value reads true from it.
-      // Where no device element added data, this is a no-op and no error, so a
-      // pipeline without device detection still runs the element.
+      let shared = false;
       try {
-        flowData.setValue(
+        shared = flowData.setValue(
           C.DEVICE_DATA_KEY,
           C.DEVICE_IS_CRAWLER,
           new AspectPropertyValue(null, true));
       } catch (error) {
-        // The element shares the device data only when it runs in sequence
-        // after the device element, not inside a parallel group with it.
-        // A misconfiguration is reported once rather than failing every
-        // signed request, and the signature status still stands.
-        if (!this._notSharedWarned) {
-          this._notSharedWarned = true;
-          this._log('warn', C.MESSAGE_NOT_AFTER_DEVICE);
-        }
+        // A parallel group member cannot write the shared data and throws.
+        shared = false;
+      }
+      // Where the value could not be shared but a device element is in the
+      // pipeline, the element is misplaced: it runs before the device element
+      // or in a parallel group with it. It is reported once, rather than
+      // failing the request or leaving IsCrawler silently never set, and the
+      // signature status still stands. Where there is no device element the
+      // write is a no-op, which a pipeline without device detection expects.
+      if (shared === false && hasDeviceElement(flowData) &&
+          !this._notSharedWarned) {
+        this._notSharedWarned = true;
+        this._log('warn', C.MESSAGE_NOT_AFTER_DEVICE);
       }
     }
   }
@@ -432,6 +436,20 @@ function sourceKeys (baseSource, headerKeys) {
     baseSource.path,
     baseSource.query
   ];
+}
+
+/**
+ * Whether the pipeline holds a device element, whose data this element shares.
+ * This tells a write that did not land because the device data was not there
+ * apart from one that did nothing because there is no device element at all.
+ *
+ * @param {FlowData} flowData The flow data being processed.
+ * @returns {boolean} Whether a device element is in the pipeline.
+ */
+function hasDeviceElement (flowData) {
+  const elements = flowData.pipeline && flowData.pipeline.flowElements;
+  return elements !== undefined && elements !== null &&
+    elements[C.DEVICE_DATA_KEY] !== undefined;
 }
 
 /**

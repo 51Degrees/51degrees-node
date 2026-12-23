@@ -258,6 +258,26 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(new AgentSignatureElement().allowLegacySignatureAgent).toBe(true);
   });
 
+  test('an element before device detection warns it could not mark a crawler',
+    async () => {
+      // Placed before the device element, the element cannot share the device
+      // data, which would otherwise leave IsCrawler silently never set. It
+      // warns, as it does for a parallel group, because a device element is in
+      // the pipeline but the data was not there to write.
+      const logs = [];
+      const pipeline = new core.PipelineBuilder({
+        addJavaScriptBuilder: false,
+        suppressProcessExceptions: true
+      }).add(new AgentSignatureElement()).add(deviceElement()).build();
+      pipeline.on('warn', (message) => logs.push(message));
+      const flowData = pipeline.createFlowData();
+      flowData.evidence.add('header.signature', SIGNATURE);
+      flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
+      await flowData.process();
+      expect(errorKeys(flowData)).toEqual([]);
+      expect(logs.some((message) => /device/i.test(message))).toBe(true);
+    });
+
   test('a crawler from a parallel group warns and does not error the request',
     async () => {
       // The element can share the device data only when it runs in sequence
