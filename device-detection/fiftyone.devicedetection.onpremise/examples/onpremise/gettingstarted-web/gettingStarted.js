@@ -58,7 +58,7 @@
  * and reads any value it hands to other work into its own variables first.
  *
  * Results can also be accessed in client-side code by using the `fod` object. See the
- * [JavaScriptBuilderElement](/documentation/4.5/apis/pipeline-node/class_java_script_builder_element.html)
+ * [JavaScriptBuilderElement](/documentation/apis/pipeline-node/class_java_script_builder_element.html)
  * for details on available settings such as changing the `fod` name.
  * ```
  * window.onload = function () {
