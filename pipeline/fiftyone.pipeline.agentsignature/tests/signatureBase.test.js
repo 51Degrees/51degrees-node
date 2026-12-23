@@ -169,6 +169,32 @@ describe('RFC 9421 signature base', () => {
     expect(base).toBeNull();
   });
 
+  test('non-string evidence leaves the component unavailable, not an error',
+    () => {
+      // Evidence is normally strings, but a host could add a value of another
+      // type, and reading it must not fail the request.
+      for (const input of [
+        'sig1=("@authority");created=1',
+        'sig1=("@scheme");created=1',
+        'sig1=("@method");created=1',
+        'sig1=("@path");created=1',
+        'sig1=("@query");created=1',
+        'sig1=("@target-uri");created=1'
+      ]) {
+        const base = buildSignatureBase(
+          candidate(input, SIGNATURE),
+          resolverFor({
+            'header.host': 12345,
+            'header.protocol': { scheme: 'https' },
+            'server.request-method': 7,
+            'server.request-path': ['/a'],
+            'server.request-query': 9
+          })
+        );
+        expect(base).toBeNull();
+      }
+    });
+
   test('non-ASCII characters map to a question mark in the signed bytes', () => {
     const bytes = asciiBytes('aéb');
     expect(Array.from(bytes)).toEqual([0x61, 0x3f, 0x62]);

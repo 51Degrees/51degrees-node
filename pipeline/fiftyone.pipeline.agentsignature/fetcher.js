@@ -138,8 +138,8 @@ function headerValue (response, name) {
  * A directory response that carries its own signature under the directory tag
  * is checked against the key the signature names in the body. A response with
  * no signature is accepted, because the directory draft only recommends
- * signing one. The agent card and registry forms, and the cimd member type,
- * are not yet read here and are deferred.
+ * signing one. A cimd member is read as an agent card and the keys it points
+ * to, and a registry of cards is read one address to a line.
  */
 class Fetcher {
   /**

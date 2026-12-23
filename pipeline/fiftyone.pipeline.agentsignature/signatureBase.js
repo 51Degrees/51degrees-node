@@ -79,14 +79,15 @@ function hasParameter (params, name) {
  * @returns {string|null} The authority, or null where the host is absent.
  */
 function buildAuthority (host, scheme) {
-  if (host === undefined || host === null) {
+  if (typeof host !== 'string') {
     return null;
   }
   const lowered = host.trim().toLowerCase();
   if (lowered === '') {
     return null;
   }
-  const defaultPort = (scheme || '').trim().toLowerCase() === 'http' ? ':80' : ':443';
+  const schemeText = typeof scheme === 'string' ? scheme : '';
+  const defaultPort = schemeText.trim().toLowerCase() === 'http' ? ':80' : ':443';
   const afterBracket = lowered.lastIndexOf(']');
   const colon = lowered.indexOf(':', afterBracket + 1);
   if (colon !== -1 && lowered.slice(colon) === defaultPort) {
@@ -112,13 +113,11 @@ function componentResolver (get, source) {
         return buildAuthority(get(source.host), get(source.protocol));
       case '@scheme': {
         const scheme = get(source.protocol);
-        return scheme === undefined || scheme === null
-          ? null
-          : scheme.trim().toLowerCase();
+        return typeof scheme === 'string' ? scheme.trim().toLowerCase() : null;
       }
       case '@method': {
         const method = get(source.method);
-        return method || null;
+        return typeof method === 'string' && method !== '' ? method : null;
       }
       case '@path': {
         // An absent path is not the same as an empty one: where the request
@@ -126,7 +125,7 @@ function componentResolver (get, source) {
         // captured for one path does not verify on another. An empty path is
         // the single slash, as RFC 9421 section 2.2.6 has it.
         const path = get(source.path);
-        if (path === undefined || path === null) {
+        if (typeof path !== 'string') {
           return null;
         }
         return path === '' ? '/' : path;
@@ -136,7 +135,7 @@ function componentResolver (get, source) {
         // question mark, but a request whose query was never given cannot be
         // rebuilt.
         const query = get(source.query);
-        if (query === undefined || query === null) {
+        if (typeof query !== 'string') {
           return null;
         }
         return '?' + query;
@@ -148,9 +147,8 @@ function componentResolver (get, source) {
         const authority = buildAuthority(get(source.host), scheme);
         const path = get(source.path);
         const query = get(source.query);
-        if (!scheme || authority === null ||
-            path === undefined || path === null ||
-            query === undefined || query === null) {
+        if (typeof scheme !== 'string' || authority === null ||
+            typeof path !== 'string' || typeof query !== 'string') {
           return null;
         }
         const uri = scheme.trim().toLowerCase() + '://' + authority +
