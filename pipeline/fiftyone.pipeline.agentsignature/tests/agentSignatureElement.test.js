@@ -312,6 +312,44 @@ describe('Agent signature element sets IsCrawler', () => {
   });
 });
 
+describe('Agent signature element validates its options', () => {
+  test('numeric options given as strings are coerced to numbers', () => {
+    // A configuration read from text can give a number as a string, which must
+    // not be used as it is: a string clock skew would disable the expiry check.
+    const element = new AgentSignatureElement({
+      clockSkew: '1000',
+      fetchTimeout: '50',
+      waitBudget: '20'
+    });
+    expect(element.clockSkew).toBe(1000);
+    expect(element.fetchTimeout).toBe(50);
+    expect(element.waitBudget).toBe(20);
+  });
+
+  test('an unreadable or negative numeric option uses the default', () => {
+    const element = new AgentSignatureElement({
+      clockSkew: 'not a number',
+      fetchTimeout: -5
+    });
+    expect(element.clockSkew).toBe(60000);
+    expect(element.fetchTimeout).toBe(5000);
+  });
+
+  test('a single registry given as a string is read', () => {
+    const element = new AgentSignatureElement({
+      registries: 'https://registry.example/cards'
+    });
+    expect(element.registries).toEqual(['https://registry.example/cards']);
+  });
+
+  test('a flag given as a string is read', () => {
+    expect(new AgentSignatureElement({ allowLegacySignatureAgent: 'false' })
+      .allowLegacySignatureAgent).toBe(false);
+    expect(new AgentSignatureElement({ allowInlineDirectory: 'true' })
+      .allowInlineDirectory).toBe(true);
+  });
+});
+
 describe('Agent signature element verifies a real signature', () => {
   test('the parity signature reports Verified and marks a crawler', async () => {
     const element = new AgentSignatureElement({

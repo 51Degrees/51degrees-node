@@ -83,23 +83,20 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
-    this.clockSkew = options.clockSkew === undefined
-      ? C.DEFAULT_CLOCK_SKEW
-      : options.clockSkew;
-    this.maxLifetime = options.maxLifetime === undefined
-      ? C.DEFAULT_MAX_LIFETIME
-      : options.maxLifetime;
+    // A configuration read from text may give a number as a string or a flag
+    // as a string, so each is read for its type and an unreadable value takes
+    // the default rather than being used as it is: a string clock skew used as
+    // it is would disable the expiry check.
+    this.clockSkew = numberOr(options.clockSkew, C.DEFAULT_CLOCK_SKEW);
+    this.maxLifetime = numberOr(options.maxLifetime, C.DEFAULT_MAX_LIFETIME);
     // The bare quoted string Signature-Agent form is read by default, as the
     // .NET package reads it, so the rule is the same in every language.
-    this.allowLegacySignatureAgent = options.allowLegacySignatureAgent !== false;
-    this.allowInlineDirectory = options.allowInlineDirectory === true;
-    this.trustForwardedEvidence = options.trustForwardedEvidence === true;
-    this.waitBudget = options.waitBudget === undefined
-      ? C.DEFAULT_WAIT_BUDGET
-      : options.waitBudget;
-    this.fetchTimeout = options.fetchTimeout === undefined
-      ? C.DEFAULT_FETCH_TIMEOUT
-      : options.fetchTimeout;
+    this.allowLegacySignatureAgent =
+      boolOr(options.allowLegacySignatureAgent, true);
+    this.allowInlineDirectory = boolOr(options.allowInlineDirectory, false);
+    this.trustForwardedEvidence = boolOr(options.trustForwardedEvidence, false);
+    this.waitBudget = numberOr(options.waitBudget, C.DEFAULT_WAIT_BUDGET);
+    this.fetchTimeout = numberOr(options.fetchTimeout, C.DEFAULT_FETCH_TIMEOUT);
 
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
@@ -108,9 +105,8 @@ class AgentSignatureElement extends FlowElement {
     this.fetcher = new Fetcher({
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
-      maxResponseBytes: options.maxResponseBytes === undefined
-        ? C.DEFAULT_MAX_RESPONSE_BYTES
-        : options.maxResponseBytes
+      maxResponseBytes: numberOr(
+        options.maxResponseBytes, C.DEFAULT_MAX_RESPONSE_BYTES)
     });
 
     // A directory cache may be given in for testing; otherwise one is built
@@ -118,14 +114,11 @@ class AgentSignatureElement extends FlowElement {
     this.cache = options.cache || new DirectoryCache({
       fetcher: this.fetcher,
       clock: this.clock,
-      size: options.cacheSize === undefined ? C.DEFAULT_CACHE_SIZE : options.cacheSize,
+      size: numberOr(options.cacheSize, C.DEFAULT_CACHE_SIZE),
       times: {
-        lifetime: options.cacheLifetime === undefined
-          ? C.DEFAULT_CACHE_LIFETIME
-          : options.cacheLifetime,
-        negativeLifetime: options.negativeCacheLifetime === undefined
-          ? C.DEFAULT_NEGATIVE_CACHE_LIFETIME
-          : options.negativeCacheLifetime,
+        lifetime: numberOr(options.cacheLifetime, C.DEFAULT_CACHE_LIFETIME),
+        negativeLifetime: numberOr(
+          options.negativeCacheLifetime, C.DEFAULT_NEGATIVE_CACHE_LIFETIME),
         waitBudget: this.waitBudget,
         fetchTimeout: this.fetchTimeout
       }
@@ -144,7 +137,9 @@ class AgentSignatureElement extends FlowElement {
     // is wanted, because a card never changes whether a signature is valid.
     const configured = Array.isArray(options.registries)
       ? options.registries
-      : (options.registry ? [options.registry] : []);
+      : (typeof options.registries === 'string'
+          ? [options.registries]
+          : (options.registry ? [options.registry] : []));
     this.registries = [];
     this.ignoredRegistries = [];
     for (const registry of configured) {
@@ -436,6 +431,47 @@ function sourceKeys (baseSource, headerKeys) {
     baseSource.path,
     baseSource.query
   ];
+}
+
+/**
+ * A non-negative number read from the option, coercing a numeric string, or the
+ * fallback where the value is not a non-negative finite number. A configuration
+ * read from text may give a number as a string, which must not be used as it is.
+ *
+ * @param {*} value The option value.
+ * @param {number} fallback The default where the value cannot be read.
+ * @returns {number} The number, or the fallback.
+ */
+function numberOr (value, fallback) {
+  const number = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+  return Number.isFinite(number) && number >= 0 ? number : fallback;
+}
+
+/**
+ * A boolean read from the option, reading the strings 'true' and 'false' a
+ * configuration from text may give, or the fallback where the value is neither
+ * a boolean nor one of those strings.
+ *
+ * @param {*} value The option value.
+ * @param {boolean} fallback The default where the value cannot be read.
+ * @returns {boolean} The boolean, or the fallback.
+ */
+function boolOr (value, fallback) {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true') {
+      return true;
+    }
+    if (lower === 'false') {
+      return false;
+    }
+  }
+  return fallback;
 }
 
 /**
