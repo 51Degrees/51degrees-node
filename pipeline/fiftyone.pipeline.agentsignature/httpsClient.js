@@ -127,12 +127,16 @@ function performGet (requestOptions, request, lookup) {
       }
     };
 
+    // An IPv6 literal keeps its brackets in the host name, which do not
+    // resolve, so the connection and the server name drop them, while the Host
+    // header keeps them as HTTP requires.
+    const hostname = url.hostname.replace(/^\[|\]$/g, '');
     const clientRequest = request({
       method: 'GET',
-      hostname: url.hostname,
+      hostname,
       port: url.port === '' ? 443 : url.port,
       path: `${url.pathname}${url.search}`,
-      servername: url.hostname,
+      servername: hostname,
       lookup,
       timeout: requestOptions.timeout,
       headers: {

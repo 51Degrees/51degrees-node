@@ -115,7 +115,10 @@ describe('Addresses the registries mark not globally reachable', () => {
       'https://[100::1]/keys', // 100::/64 discard only
       'https://[2001:db8::1]/keys', // 2001:db8::/32 documentation
       'https://[2001::1]/keys', // 2001::/23 protocol assignments
-      'https://[ff02::1]/keys' // ff00::/8 multicast
+      'https://[ff02::1]/keys', // ff00::/8 multicast
+      'https://[64:ff9b:1::1]/keys', // 64:ff9b:1::/48 local-use translation
+      'https://[3fff::1]/keys', // 3fff::/20 documentation
+      'https://[5f00::1]/keys' // 5f00::/16 segment routing
     ]) {
       expect(isSafeUrl(url)).toBe(false);
     }

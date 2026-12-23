@@ -238,4 +238,25 @@ describe('The HTTPS client', () => {
     expect(captured.headers.Host).toBe('agent.example:8443');
     expect(typeof captured.lookup).toBe('function');
   });
+
+  test('connects to an IPv6 literal without its brackets', async () => {
+    let captured;
+    const client = createHttpsClient({
+      request: fakeRequest({
+        chunks: [Buffer.from('x')],
+        capture: (options) => { captured = options; }
+      })
+    });
+    await client.get({
+      url: 'https://[2606:4700::1111]/keys',
+      accept: 'application/json',
+      userAgent: 'test',
+      timeout: 1000,
+      maxResponseBytes: 100
+    });
+    // The connection address drops the brackets, which otherwise fail to
+    // resolve, while the Host header keeps them as HTTP requires.
+    expect(captured.hostname).toBe('2606:4700::1111');
+    expect(captured.headers.Host).toBe('[2606:4700::1111]');
+  });
 });

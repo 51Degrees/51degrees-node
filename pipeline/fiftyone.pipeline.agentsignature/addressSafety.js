@@ -167,6 +167,15 @@ function isGloballyReachableIpv6 (segments) {
   if (first === 0x2001 && segments[1] <= 0x01ff) return false;
   // 2001:db8::/32 documentation.
   if (first === 0x2001 && segments[1] === 0x0db8) return false;
+  // 64:ff9b:1::/48, the translation prefix for local use, which embeds an IPv4
+  // address at a position that depends on the prefix, so the whole range is
+  // refused rather than unwrapped.
+  if (first === 0x0064 && segments[1] === 0xff9b &&
+      segments[2] === 0x0001) return false;
+  // 3fff::/20 documentation.
+  if (first === 0x3fff && (segments[1] & 0xf000) === 0) return false;
+  // 5f00::/16 segment routing.
+  if (first === 0x5f00) return false;
   return true;
 }
 
