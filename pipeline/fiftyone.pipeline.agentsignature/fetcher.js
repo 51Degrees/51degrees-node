@@ -24,8 +24,10 @@ const crypto = require('crypto');
 
 const { isSafeUrl } = require('./addressSafety');
 const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
+const { parseAgentCard } = require('./agentCard');
 const {
   AGENT_TYPE_JWKS_URI,
+  AGENT_TYPE_CIMD,
   DIRECTORY_MEDIA_TYPE
 } = require('./signatureAgent');
 const { tryParseDictionary } = require('./structuredFieldParser');
@@ -56,14 +58,17 @@ const DIGEST_SHA_256 = 'sha-256';
  * Unix epoch, which the cache ages the entry from.
  * @param {string|null} failureReason Why the fetch failed, or null on success.
  * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @param {object|null} card The agent card the keys came from, for a cimd
+ * member, or null.
  * @returns {object} The entry.
  */
-function directoryEntry (directory, fetchedAt, failureReason, maxAge) {
+function directoryEntry (directory, fetchedAt, failureReason, maxAge, card) {
   return {
     directory,
     fetchedAt,
     failureReason,
     maxAge,
+    card: card || null,
     isSuccess: directory !== null
   };
 }
@@ -75,10 +80,11 @@ function directoryEntry (directory, fetchedAt, failureReason, maxAge) {
  * @param {number} fetchedAt When the fetch finished, in milliseconds since the
  * Unix epoch.
  * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @param {object} [card] The agent card the keys came from, for a cimd member.
  * @returns {object} The entry.
  */
-function succeeded (directory, fetchedAt, maxAge) {
-  return directoryEntry(directory, fetchedAt, null, maxAge);
+function succeeded (directory, fetchedAt, maxAge, card) {
+  return directoryEntry(directory, fetchedAt, null, maxAge, card || null);
 }
 
 /**
@@ -169,6 +175,9 @@ class Fetcher {
     if (!isSafeUrl(url)) {
       return this.failed(url, 'the address may not be fetched');
     }
+    if (agentType === AGENT_TYPE_CIMD) {
+      return this.fetchCardAndKeys(url, deadline);
+    }
     return this.fetchDirectory(url, agentType, deadline);
   }
 
@@ -186,7 +195,7 @@ class Fetcher {
       : succeeded(directory, this.clock(), null);
   }
 
-  async fetchDirectory (url, agentType, deadline) {
+  async fetchDirectory (url, agentType, deadline, card) {
     let response;
     try {
       response = await this.send(url, DIRECTORY_MEDIA_TYPE, deadline);
@@ -217,7 +226,60 @@ class Fetcher {
     if (reason !== null) {
       return this.failed(url, reason);
     }
-    return succeeded(directory, this.clock(), maxAge(response));
+    return succeeded(directory, this.clock(), maxAge(response), card || null);
+  }
+
+  /**
+   * Fetch an agent card and the keys it points to, for a cimd member. The card
+   * may carry its keys inline, or name an address they are fetched from, which
+   * is checked as the member's own address was.
+   *
+   * @param {string} url The agent card's address.
+   * @param {number} deadline The time the fetch is abandoned at.
+   * @returns {Promise<object>} The directory entry, carrying the card.
+   */
+  async fetchCardAndKeys (url, deadline) {
+    const card = await this.fetchCard(url, deadline);
+    if (card === null) {
+      return this.failed(url, 'the agent card could not be read');
+    }
+    if (card.jwks !== null) {
+      return succeeded(card.jwks, this.clock(), null, card);
+    }
+    if (card.jwksUri === null || card.jwksUri === '') {
+      return this.failed(url, 'the agent card names no keys');
+    }
+    // The card was fetched because of a header the sender wrote, so the address
+    // it names is checked as the header's own is.
+    if (!isSafeUrl(card.jwksUri)) {
+      return this.failed(url, 'the agent card names an address that may not be fetched');
+    }
+    return this.fetchDirectory(card.jwksUri, AGENT_TYPE_JWKS_URI, deadline, card);
+  }
+
+  /**
+   * Fetch an agent card, or null where it cannot be read. A card is read only
+   * from a 200 that was not redirected and is within the response limit.
+   *
+   * @param {string} url The agent card's address.
+   * @param {number} deadline The time the fetch is abandoned at.
+   * @returns {Promise<object|null>} The card, or null where it cannot be read.
+   */
+  async fetchCard (url, deadline) {
+    let response;
+    try {
+      response = await this.send(url, JSON_MEDIA_TYPE, deadline);
+    } catch (reason) {
+      return null;
+    }
+    if (response.status !== STATUS_OK || wasRedirected(response, url)) {
+      return null;
+    }
+    const body = this.readBody(response);
+    if (body === null) {
+      return null;
+    }
+    return parseAgentCard(body.toString('utf8'), url);
   }
 
   async send (url, accept, deadline) {
