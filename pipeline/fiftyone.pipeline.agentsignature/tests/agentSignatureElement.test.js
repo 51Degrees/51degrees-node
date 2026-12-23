@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const core = require('fiftyone.pipeline.core');
+const { AspectDataDictionary } = require('fiftyone.pipeline.engines');
 const AgentSignatureElement = require('../agentSignatureElement');
 const { parseDirectory } = require('../keyDirectory');
 const { succeeded } = require('../fetcher');
@@ -67,6 +68,19 @@ const deviceElement = () => new core.FlowElement({
     flowData.setElementData(new core.ElementDataDictionary({
       flowElement: this,
       contents: { IsCrawler: new core.AspectPropertyValue(null, false) }
+    }));
+  }
+});
+
+// A device element whose data is held in AspectData, as on-premise and cloud
+// device detection hold theirs, so the shared write is proven on the kind of
+// data it reaches in production, not only on the core dictionary stand-in.
+const aspectDeviceElement = () => new core.FlowElement({
+  dataKey: 'device',
+  processInternal: function (flowData) {
+    flowData.setElementData(new AspectDataDictionary({
+      flowElement: this,
+      contents: { iscrawler: new core.AspectPropertyValue(null, false) }
     }));
   }
 });
@@ -126,6 +140,23 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(statusOf(flowData)).toBe('Invalid');
     expect(reasonOf(flowData)).toBe('MissingParameter');
   });
+
+  test('a crawler is marked on AspectData device data, as in production',
+    async () => {
+      const flowData = await run(
+        {
+          'header.signature': SIGNATURE,
+          'header.signature-input': INPUT('web-bot-auth')
+        },
+        [aspectDeviceElement(), new AgentSignatureElement()]
+      );
+      expect(errorKeys(flowData)).toEqual([]);
+      const value = flowData.get('device').get('iscrawler');
+      // The write is read back through AspectData.get, wrapped as device
+      // detection wraps its own values.
+      expect(value.hasValue).toBe(true);
+      expect(value.value).toBe(true);
+    });
 
   test('no signature headers leave IsCrawler false and report Absent', async () => {
     const flowData = await run(

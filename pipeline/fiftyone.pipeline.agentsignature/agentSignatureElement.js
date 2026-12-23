@@ -214,9 +214,14 @@ class AgentSignatureElement extends FlowElement {
     }));
 
     if (outcome.webBotAuth) {
+      // The value is wrapped as device detection wraps its own, so a reader
+      // that expects device.iscrawler to carry a value reads true from it.
       // Where no device element added data, this is a no-op and no error, so a
       // pipeline without device detection still runs the element.
-      flowData.setValue(C.DEVICE_DATA_KEY, C.DEVICE_IS_CRAWLER, true);
+      flowData.setValue(
+        C.DEVICE_DATA_KEY,
+        C.DEVICE_IS_CRAWLER,
+        new AspectPropertyValue(null, true));
     }
   }
 }

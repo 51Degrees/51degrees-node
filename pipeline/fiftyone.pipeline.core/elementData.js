@@ -37,6 +37,10 @@ const noLazyProperties = Object.freeze({});
 // and the one instance is shared until a flow element sets a value.
 const noOverrides = Object.freeze(new Map());
 
+// The result of looking for an override where there is none, shared so a read
+// of data with no overrides allocates nothing and compares no names.
+const NO_OVERRIDE = Object.freeze({ found: false, value: undefined });
+
 // The lazy properties of the data, by name in lower case, or undefined.
 const lazyProperties = (data) =>
   data._lazy === noLazyProperties ? undefined : data._lazy;
@@ -379,6 +383,27 @@ class ElementData {
   }
 
   /**
+   * The value a sharing flow element has set for the key through setValue, if
+   * there is one, with the names compared ignoring case. Classes that override
+   * get, such as AspectData, call this first so a shared value is read in place
+   * of their own. Where no value has been set this returns a shared result and
+   * allocates nothing, so a read of data with no overrides is unchanged.
+   *
+   * @param {string} key the property key
+   * @returns {{found: boolean, value: *}} whether a value is set, and the value
+   */
+  overrideEntry (key) {
+    const overrides = this._overrides;
+    if (overrides !== noOverrides && typeof key === 'string') {
+      const lower = key.toLowerCase();
+      if (overrides.has(lower)) {
+        return { found: true, value: overrides.get(lower) };
+      }
+    }
+    return NO_OVERRIDE;
+  }
+
+  /**
    * Internal get method for elementData to retrieve an element from it
    * called via the elementData's get method
    * This method is overriden by classes inheriting from elementData
@@ -416,14 +441,10 @@ class ElementData {
   get (key) {
     // A value a flow element that shares this data has set, such as
     // IsCrawler from the agent signature element, is read in place of the
-    // value this data would otherwise give. The names are compared ignoring
-    // case, as property names are.
-    if (typeof key === 'string') {
-      const overrides = this._overrides;
-      const lower = key.toLowerCase();
-      if (overrides.has(lower)) {
-        return overrides.get(lower);
-      }
+    // value this data would otherwise give.
+    const override = this.overrideEntry(key);
+    if (override.found) {
+      return override.value;
     }
     const lazy = lazyEntry(this, key);
     if (lazy !== undefined) {
