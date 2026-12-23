@@ -30,6 +30,7 @@ const {
 const { evaluate } = require('./outcome');
 const { Fetcher } = require('./fetcher');
 const { DirectoryCache } = require('./directoryCache');
+const { createHttpsClient } = require('./httpsClient');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const C = require('./constants');
 
@@ -44,14 +45,6 @@ const QUERY_KEYS = {
   signature: 'query.signature',
   input: 'query.signature-input',
   agent: 'query.signature-agent'
-};
-
-// A client that reaches nothing, used where the element was given none, so a
-// signed request reports Unverified rather than the element failing to build.
-const NO_NETWORK_CLIENT = {
-  get () {
-    return Promise.reject(new Error('no HTTP client was configured'));
-  }
 };
 
 /**
@@ -98,7 +91,10 @@ class AgentSignatureElement extends FlowElement {
     // over the given HTTP client, or a client that reaches nothing.
     this.cache = options.cache || new DirectoryCache({
       fetcher: new Fetcher({
-        client: options.httpClient || NO_NETWORK_CLIENT,
+        // A host may supply its own client; otherwise the element uses one
+        // that fetches over HTTPS and connects only to a globally reachable
+        // address, so an element built from a configuration works.
+        client: options.httpClient || createHttpsClient(),
         clock: this.clock,
         maxResponseBytes: options.maxResponseBytes === undefined
           ? C.DEFAULT_MAX_RESPONSE_BYTES

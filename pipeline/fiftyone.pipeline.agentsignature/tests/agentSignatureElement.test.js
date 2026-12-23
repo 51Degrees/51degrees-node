@@ -233,6 +233,9 @@ describe('Agent signature element verifies a real signature', () => {
 
   test('without a reachable directory a real signature is Unverified', async () => {
     const element = new AgentSignatureElement({
+      // A client that reaches nothing stands in for a deployment with no
+      // outbound access, so the test needs no network of its own.
+      httpClient: { get: () => Promise.reject(new Error('no network')) },
       clock: () => 1735689600000 + 1000,
       waitBudget: 20,
       fetchTimeout: 50
