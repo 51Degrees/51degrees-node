@@ -23,7 +23,7 @@
 const { tryParseDictionary } = require('./structuredFieldParser');
 const { tryBuildCandidates } = require('./signatureInput');
 const { parseSignatureAgents } = require('./signatureAgent');
-const { findKey, isValidAt } = require('./keyDirectory');
+const { findKey, isValidAt, keyToJwk } = require('./keyDirectory');
 const { resolveAlgorithm, verify } = require('./verify');
 const {
   buildSignatureBase,
@@ -204,7 +204,7 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   outcome.algorithm = algorithm;
 
   // 13. The signature must check out against the key.
-  if (!verify(algorithm, asciiBytes(base), candidate.signature, jwkOf(key))) {
+  if (!verify(algorithm, asciiBytes(base), candidate.signature, keyToJwk(key))) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_SIGNATURE_MISMATCH);
   }
 
@@ -299,23 +299,6 @@ function findAgent (candidate, agents) {
   }
   const match = agents.find((agent) => agent.label === label);
   return match === undefined ? null : match;
-}
-
-/**
- * The JWK the verifier imports, built from the directory key's members.
- *
- * @param {object} key The directory key.
- * @returns {object} The JWK built from the key's members.
- */
-function jwkOf (key) {
-  const jwk = { kty: key.kty };
-  if (key.crv !== null) jwk.crv = key.crv;
-  if (key.x !== null) jwk.x = key.x;
-  if (key.y !== null) jwk.y = key.y;
-  if (key.n !== null) jwk.n = key.n;
-  if (key.e !== null) jwk.e = key.e;
-  if (key.alg !== null) jwk.alg = key.alg;
-  return jwk;
 }
 
 /**

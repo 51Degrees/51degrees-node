@@ -68,6 +68,8 @@ module.exports = {
   // The tag a Web Bot Auth request signature carries, and the covered
   // component that names the agent.
   TAG_WEB_BOT_AUTH: 'web-bot-auth',
+  // The tag the signature over a key directory response carries.
+  TAG_DIRECTORY: 'http-message-signatures-directory',
   COMPONENT_SIGNATURE_AGENT: 'signature-agent',
 
   // The number of signatures carrying the Web Bot Auth tag one request checks.

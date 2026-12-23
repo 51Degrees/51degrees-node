@@ -158,8 +158,27 @@ function isValidAt (key, seconds) {
   return true;
 }
 
+/**
+ * The JWK the verifier imports, built from a directory key's members, leaving
+ * out the members the key did not carry.
+ *
+ * @param {object} key A key from {@link parseDirectory}.
+ * @returns {object} The JWK built from the key's members.
+ */
+function keyToJwk (key) {
+  const jwk = { kty: key.kty };
+  if (key.crv !== null) jwk.crv = key.crv;
+  if (key.x !== null) jwk.x = key.x;
+  if (key.y !== null) jwk.y = key.y;
+  if (key.n !== null) jwk.n = key.n;
+  if (key.e !== null) jwk.e = key.e;
+  if (key.alg !== null) jwk.alg = key.alg;
+  return jwk;
+}
+
 module.exports = {
   parseDirectory,
   findKey,
-  isValidAt
+  isValidAt,
+  keyToJwk
 };

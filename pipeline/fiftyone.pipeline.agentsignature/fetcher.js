@@ -20,17 +20,31 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
+
 const { isSafeUrl } = require('./addressSafety');
-const { parseDirectory } = require('./keyDirectory');
+const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
 const {
   AGENT_TYPE_JWKS_URI,
   DIRECTORY_MEDIA_TYPE
 } = require('./signatureAgent');
+const { tryParseDictionary } = require('./structuredFieldParser');
+const { tryGetParameter } = require('./structuredField');
+const { tryBuildCandidates } = require('./signatureInput');
+const {
+  buildSignatureBase,
+  buildAuthority,
+  asciiBytes
+} = require('./signatureBase');
+const { resolveAlgorithm, verify } = require('./verify');
+const { TAG_DIRECTORY } = require('./constants');
 
 // The status a directory response must have, and the media type a set of keys
 // named directly may use in place of the directory media type.
 const STATUS_OK = 200;
 const JSON_MEDIA_TYPE = 'application/json';
+// The content digest member the response signature's body is checked against.
+const DIGEST_SHA_256 = 'sha-256';
 
 /**
  * What one fetch of a key directory found. A successful entry holds the
@@ -114,10 +128,11 @@ function headerValue (response, name) {
  * response before it is used. The HTTP client is given in, so the element is
  * tested without a network and a host supplies its own client.
  *
- * The directory response signature, the agent card and registry forms, and the
- * cimd member type are not yet read here; a cimd member and a registry are
- * deferred, and a directory response carrying its own signature is accepted on
- * its transport, which the directory draft only recommends signing.
+ * A directory response that carries its own signature under the directory tag
+ * is checked against the key the signature names in the body. A response with
+ * no signature is accepted, because the directory draft only recommends
+ * signing one. The agent card and registry forms, and the cimd member type,
+ * are not yet read here and are deferred.
  */
 class Fetcher {
   /**
@@ -197,6 +212,10 @@ class Fetcher {
     const directory = parseDirectory(body.toString('utf8'));
     if (directory === null) {
       return this.failed(url, 'the directory could not be read');
+    }
+    const reason = verifyResponseSignature(url, response, body, directory);
+    if (reason !== null) {
+      return this.failed(url, reason);
     }
     return succeeded(directory, this.clock(), maxAge(response));
   }
@@ -335,6 +354,149 @@ function reasonText (reason) {
     return reason.message;
   }
   return typeof reason === 'string' ? reason : 'the fetch did not complete';
+}
+
+/**
+ * Check the signature a key directory response carries under the directory
+ * tag, with the key in the body its keyid names. A response with no signature
+ * headers is accepted, because the directory draft only recommends them, and
+ * one signed under another tag says nothing about the directory.
+ *
+ * @param {string} url The address the directory was fetched from.
+ * @param {object} response The response.
+ * @param {Buffer} body The response body.
+ * @param {object} directory The directory read from the body.
+ * @returns {string|null} The reason the signature is not acceptable, or null
+ * where the response is accepted.
+ */
+function verifyResponseSignature (url, response, body, directory) {
+  const signatureHeader = headerValue(response, 'signature');
+  const inputHeader = headerValue(response, 'signature-input');
+  if (signatureHeader === null && inputHeader === null) {
+    return null;
+  }
+  if (signatureHeader === null || inputHeader === null) {
+    return 'the response signature headers were incomplete';
+  }
+  const input = tryParseDictionary(inputHeader);
+  const signature = tryParseDictionary(signatureHeader);
+  if (!input.found || !signature.found) {
+    return 'the response signature headers could not be read';
+  }
+  const built = tryBuildCandidates(input.value, signature.value);
+  if (!built.found) {
+    return 'the response signature headers could not be read';
+  }
+  const candidate = built.value.find((item) => item.tag === TAG_DIRECTORY);
+  if (candidate === undefined) {
+    return null;
+  }
+  const digestHeader = headerValue(response, 'content-digest');
+  if (digestHeader !== null && !digestMatches(digestHeader, body)) {
+    return 'the content digest did not match the body';
+  }
+  const base = buildSignatureBase(
+    candidate, responseResolver(response, requestAuthority(url)));
+  if (base === null) {
+    return 'a covered component of the response signature could not be rebuilt';
+  }
+  const key = findKey(directory, candidate.keyId || '');
+  if (key === null) {
+    return 'the response signature named a key the directory does not hold';
+  }
+  const jwk = keyToJwk(key);
+  const algorithm = resolveAlgorithm(jwk, candidate.algorithm);
+  if (algorithm === null ||
+      !verify(algorithm, asciiBytes(base), candidate.signature, jwk)) {
+    return 'the response signature did not check out';
+  }
+  return null;
+}
+
+/**
+ * A resolver for the covered components of a key directory response signature.
+ * The directory draft has the response cover the authority of the request,
+ * written with ;req, and otherwise covers its own response headers.
+ *
+ * @param {object} response The response.
+ * @param {string|null} authority The authority of the request.
+ * @returns {Function} A function resolving a covered component to its value.
+ */
+function responseResolver (response, authority) {
+  return (component) => {
+    if (typeof component.value !== 'string') {
+      return null;
+    }
+    const params = component.parameters || [];
+    const name = component.value;
+    if (name === '@authority') {
+      return hasParameter(params, 'req') ? authority : null;
+    }
+    // A request header or any other derived component is not carried back here.
+    if (name.startsWith('@') || hasParameter(params, 'req')) {
+      return null;
+    }
+    const value = headerValue(response, name);
+    return value === null ? null : value.trim();
+  };
+}
+
+/**
+ * Whether a Content-Digest header's sha-256 member matches the body. Only
+ * SHA-256 is checked, because that is what the directory draft uses, and a
+ * digest of any other kind is not evidence against the response.
+ *
+ * @param {string} header The Content-Digest header value.
+ * @param {Buffer} body The response body.
+ * @returns {boolean} Whether the digest matches, or carries no sha-256 member.
+ */
+function digestMatches (header, body) {
+  const dictionary = tryParseDictionary(header);
+  if (!dictionary.found) {
+    return false;
+  }
+  const member = dictionary.value.tryGetValue(DIGEST_SHA_256);
+  if (!member.found || member.value.isInnerList ||
+      !Buffer.isBuffer(member.value.item.value)) {
+    return true;
+  }
+  const actual = crypto.createHash('sha256').update(body).digest();
+  return Buffer.compare(member.value.item.value, actual) === 0;
+}
+
+/**
+ * The authority of the request that fetched the directory, which its response
+ * signature covers with ;req.
+ *
+ * @param {string} url The address fetched.
+ * @returns {string|null} The authority, or null where the address cannot be
+ * read.
+ */
+function requestAuthority (url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    return null;
+  }
+  if (parsed.hostname === '') {
+    return null;
+  }
+  const authority = parsed.port === ''
+    ? parsed.hostname
+    : `${parsed.hostname}:${parsed.port}`;
+  return buildAuthority(authority, parsed.protocol.replace(':', ''));
+}
+
+/**
+ * Whether the parameters hold one of the given name.
+ *
+ * @param {Array} params The parameters.
+ * @param {string} name The parameter name.
+ * @returns {boolean} Whether a parameter of that name is present.
+ */
+function hasParameter (params, name) {
+  return tryGetParameter(params, name).found;
 }
 
 module.exports = {
