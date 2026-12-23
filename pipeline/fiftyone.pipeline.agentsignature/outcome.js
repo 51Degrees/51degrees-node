@@ -189,7 +189,6 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   const directory = entry.directory;
   // Once the directory has been read, what the agent publishes about itself is
   // reported whatever the later checks decide.
-  outcome.directoryWasRead = true;
   outcome.purpose = directory.purpose;
   // The keys may come with an agent card, for a cimd member; otherwise a card
   // describing this agent may be found in a configured registry, by the
@@ -381,8 +380,7 @@ function newOutcome () {
     purpose: null,
     name: null,
     productToken: null,
-    cardUrl: null,
-    directoryWasRead: false
+    cardUrl: null
   };
 }
 
