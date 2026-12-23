@@ -42,13 +42,31 @@ function isSafeUrl (url) {
   }
   if (host.startsWith('[') && host.endsWith(']')) {
     const segments = parseIpv6(host.substring(1, host.length - 1));
-    return segments === null ? false : !isPrivateIpv6(segments);
+    return segments === null ? false : isGloballyReachableIpv6(segments);
   }
   if (net.isIPv4(host)) {
-    return !isPrivateIpv4(host.split('.').map((octet) => Number(octet)));
+    return isGloballyReachableIpv4(host.split('.').map((octet) => Number(octet)));
   }
-  // A domain name, which is resolved by the client when the fetch is made.
+  // A domain name, which the client resolves when the fetch is made. The
+  // address it resolves to is checked then, with isGloballyReachableAddress.
   return true;
+}
+
+/**
+ * Whether a resolved address may be connected to. The client checks the
+ * address a name resolves to, which is the address it then connects to, so a
+ * name cannot resolve to one address for the check and another for the fetch.
+ *
+ * @param {string} address The IPv4 or IPv6 address, written plainly with no
+ * surrounding brackets, as a resolver returns it.
+ * @returns {boolean} Whether the address is globally reachable.
+ */
+function isGloballyReachableAddress (address) {
+  if (net.isIPv4(address)) {
+    return isGloballyReachableIpv4(address.split('.').map((octet) => Number(octet)));
+  }
+  const segments = parseIpv6(address);
+  return segments === null ? false : isGloballyReachableIpv6(segments);
 }
 
 /**
@@ -88,57 +106,119 @@ function parseHttpsWithoutUserInfo (url) {
 }
 
 /**
- * Loopback, private, link local, carrier grade and the unspecified address.
+ * Whether an IPv4 address is globally reachable, which it is unless it falls in
+ * a range the IANA IPv4 Special-Purpose Address Registry marks as not globally
+ * reachable (RFC 6890), or is a multicast or reserved address. Those are the
+ * ranges that only appear inside a network, or name no single host, so a key
+ * directory is never fetched from one.
  *
  * @param {number[]} octets The four octets of the IPv4 address.
- * @returns {boolean} Whether the address is one that only appears inside a
- * network.
+ * @returns {boolean} Whether the address is globally reachable.
  */
-function isPrivateIpv4 (octets) {
-  const [first, second, third, fourth] = octets;
-  return (first === 0 && second === 0 && third === 0 && fourth === 0) ||
-    first === 10 ||
-    first === 127 ||
-    (first === 172 && second >= 16 && second <= 31) ||
-    (first === 192 && second === 168) ||
-    (first === 169 && second === 254) ||
-    (first === 100 && second >= 64 && second <= 127);
+function isGloballyReachableIpv4 (octets) {
+  const [a, b, c] = octets;
+  if (a === 0) return false; // 0.0.0.0/8 this network
+  if (a === 10) return false; // 10.0.0.0/8 private
+  if (a === 100 && b >= 64 && b <= 127) return false; // 100.64.0.0/10 shared
+  if (a === 127) return false; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return false; // 169.254.0.0/16 link local
+  if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12 private
+  if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 protocol
+  if (a === 192 && b === 0 && c === 2) return false; // 192.0.2.0/24 documentation
+  if (a === 192 && b === 168) return false; // 192.168.0.0/16 private
+  if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15 benchmarking
+  if (a === 198 && b === 51 && c === 100) return false; // 198.51.100.0/24 documentation
+  if (a === 203 && b === 0 && c === 113) return false; // 203.0.113.0/24 documentation
+  if (a >= 224 && a <= 239) return false; // 224.0.0.0/4 multicast
+  if (a >= 240) return false; // 240.0.0.0/4 reserved, and the broadcast address
+  return true;
 }
 
 /**
- * Loopback, the unspecified address, link local, site local, unique local, and
- * an IPv4 address mapped into IPv6, which is checked as the IPv4 address it
- * carries.
+ * Whether an IPv6 address is globally reachable, which it is unless it falls in
+ * a range the IANA IPv6 Special-Purpose Address Registry marks as not globally
+ * reachable (RFC 6890), or is a multicast address. An address that embeds an
+ * IPv4 address, whether mapped, translated, 6to4 or compatible, is checked as
+ * the IPv4 address it carries, because that is the address connected to, so an
+ * internal IPv4 destination cannot be smuggled past the check.
  *
  * @param {number[]} segments The eight 16-bit segments of the IPv6 address.
- * @returns {boolean} Whether the address is one that only appears inside a
- * network.
+ * @returns {boolean} Whether the address is globally reachable.
  */
-function isPrivateIpv6 (segments) {
+function isGloballyReachableIpv6 (segments) {
+  const embedded = embeddedIpv4(segments);
+  if (embedded !== null) {
+    return isGloballyReachableIpv4(embedded);
+  }
   const first = segments[0];
-  // The loopback address ::1 and the unspecified address ::.
+  // The unspecified address :: and the loopback address ::1.
   if (segments.every((segment) => segment === 0) ||
       (segments.slice(0, 7).every((segment) => segment === 0) && segments[7] === 1)) {
-    return true;
+    return false;
   }
-  // fe80::/10 is link local, fec0::/10 is site local and fc00::/7 is held
-  // back for use inside one network.
-  if ((first & 0xffc0) === 0xfe80 ||
-      (first & 0xffc0) === 0xfec0 ||
-      (first & 0xfe00) === 0xfc00) {
-    return true;
+  if ((first & 0xff00) === 0xff00) return false; // ff00::/8 multicast
+  if ((first & 0xffc0) === 0xfe80) return false; // fe80::/10 link local
+  if ((first & 0xffc0) === 0xfec0) return false; // fec0::/10 site local
+  if ((first & 0xfe00) === 0xfc00) return false; // fc00::/7 unique local
+  // 100::/64 discard only.
+  if (first === 0x0100 && segments[1] === 0 &&
+      segments[2] === 0 && segments[3] === 0) return false;
+  // 2001::/23 protocol assignments, which holds Teredo and ORCHIDv2.
+  if (first === 0x2001 && segments[1] <= 0x01ff) return false;
+  // 2001:db8::/32 documentation.
+  if (first === 0x2001 && segments[1] === 0x0db8) return false;
+  return true;
+}
+
+/**
+ * The four octets of the IPv4 address an IPv6 address embeds, or null where it
+ * embeds none. An IPv4-mapped (::ffff:0:0/96), translated (64:ff9b::/96),
+ * 6to4 (2002::/16) or IPv4-compatible (::/96) address each carries an IPv4
+ * address, which is the address connected to.
+ *
+ * @param {number[]} segments The eight 16-bit segments of the IPv6 address.
+ * @returns {number[]|null} The four octets, or null where none is embedded.
+ */
+function embeddedIpv4 (segments) {
+  const highZero = segments[0] === 0 && segments[1] === 0 &&
+    segments[2] === 0 && segments[3] === 0 && segments[4] === 0;
+  // ::ffff:a.b.c.d is an IPv4 address mapped into IPv6.
+  if (highZero && segments[5] === 0xffff) {
+    return tailIpv4(segments);
   }
-  // An IPv4 address mapped into IPv6 is ::ffff:0:0/96, with the IPv4 address
-  // in the last two segments.
-  if (segments[0] === 0 && segments[1] === 0 && segments[2] === 0 &&
-      segments[3] === 0 && segments[4] === 0 && segments[5] === 0xffff) {
-    const mapped = [
-      segments[6] >> 8, segments[6] & 0xff,
-      segments[7] >> 8, segments[7] & 0xff
+  // ::a.b.c.d is an IPv4-compatible address, other than :: and ::1.
+  if (highZero && segments[5] === 0 &&
+      (segments[6] !== 0 || segments[7] > 1)) {
+    return tailIpv4(segments);
+  }
+  // 64:ff9b::a.b.c.d is the well known NAT64 translation prefix.
+  if (segments[0] === 0x0064 && segments[1] === 0xff9b &&
+      segments[2] === 0 && segments[3] === 0 &&
+      segments[4] === 0 && segments[5] === 0) {
+    return tailIpv4(segments);
+  }
+  // 2002:a.b.c.d::/48 is a 6to4 address, with the IPv4 address in the two
+  // segments after the prefix.
+  if (segments[0] === 0x2002) {
+    return [
+      segments[1] >> 8, segments[1] & 0xff,
+      segments[2] >> 8, segments[2] & 0xff
     ];
-    return isPrivateIpv4(mapped);
   }
-  return false;
+  return null;
+}
+
+/**
+ * The IPv4 address written in the last two segments of an IPv6 address.
+ *
+ * @param {number[]} segments The eight 16-bit segments of the IPv6 address.
+ * @returns {number[]} The four octets of the embedded IPv4 address.
+ */
+function tailIpv4 (segments) {
+  return [
+    segments[6] >> 8, segments[6] & 0xff,
+    segments[7] >> 8, segments[7] & 0xff
+  ];
 }
 
 /**
@@ -205,5 +285,6 @@ function splitIpv6Groups (segment) {
 
 module.exports = {
   isSafeUrl,
-  isHttpsWithoutUserInfo
+  isHttpsWithoutUserInfo,
+  isGloballyReachableAddress
 };

@@ -20,7 +20,11 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { isSafeUrl, isHttpsWithoutUserInfo } = require('../addressSafety');
+const {
+  isSafeUrl,
+  isHttpsWithoutUserInfo,
+  isGloballyReachableAddress
+} = require('../addressSafety');
 
 describe('Addresses that may be fetched', () => {
   test('an https address to a public host or IP is safe', () => {
@@ -68,6 +72,74 @@ describe('Addresses that may be fetched', () => {
     ]) {
       expect(isSafeUrl(url)).toBe(true);
     }
+  });
+});
+
+describe('Addresses the registries mark not globally reachable', () => {
+  // The IANA IPv4 and IPv6 Special-Purpose Address Registries mark these
+  // ranges as not globally reachable, so a key directory is never fetched
+  // from one. A sender-chosen address in one is how a server is made to reach
+  // a service that only answers from inside its own network.
+  test('a special-purpose IPv4 address is not safe', () => {
+    for (const url of [
+      'https://0.1.2.3/keys', // 0.0.0.0/8
+      'https://192.0.0.1/keys', // 192.0.0.0/24 protocol assignments
+      'https://192.0.2.5/keys', // 192.0.2.0/24 documentation
+      'https://198.18.0.1/keys', // 198.18.0.0/15 benchmarking
+      'https://198.19.255.1/keys', // 198.18.0.0/15 benchmarking
+      'https://198.51.100.9/keys', // 198.51.100.0/24 documentation
+      'https://203.0.113.9/keys', // 203.0.113.0/24 documentation
+      'https://224.0.0.1/keys', // 224.0.0.0/4 multicast
+      'https://239.255.255.255/keys', // 224.0.0.0/4 multicast
+      'https://240.0.0.1/keys', // 240.0.0.0/4 reserved
+      'https://255.255.255.255/keys' // limited broadcast
+    ]) {
+      expect(isSafeUrl(url)).toBe(false);
+    }
+  });
+
+  test('an IPv6 address that embeds an internal IPv4 address is not safe',
+    () => {
+      for (const url of [
+        'https://[64:ff9b::10.0.0.1]/keys', // NAT64 of a private address
+        'https://[64:ff9b::192.168.1.1]/keys', // NAT64 of a private address
+        'https://[2002:a00:1::1]/keys', // 6to4 of 10.0.0.1
+        'https://[::10.0.0.1]/keys' // IPv4-compatible of a private address
+      ]) {
+        expect(isSafeUrl(url)).toBe(false);
+      }
+    });
+
+  test('a special-purpose IPv6 address is not safe', () => {
+    for (const url of [
+      'https://[100::1]/keys', // 100::/64 discard only
+      'https://[2001:db8::1]/keys', // 2001:db8::/32 documentation
+      'https://[2001::1]/keys', // 2001::/23 protocol assignments
+      'https://[ff02::1]/keys' // ff00::/8 multicast
+    ]) {
+      expect(isSafeUrl(url)).toBe(false);
+    }
+  });
+
+  test('isGloballyReachableAddress classifies a resolved address', () => {
+    // The client checks the address a name resolves to, which is a plain IP.
+    expect(isGloballyReachableAddress('8.8.8.8')).toBe(true);
+    expect(isGloballyReachableAddress('2001:4860:4860::8888')).toBe(true);
+    expect(isGloballyReachableAddress('10.0.0.1')).toBe(false);
+    expect(isGloballyReachableAddress('169.254.169.254')).toBe(false);
+    expect(isGloballyReachableAddress('198.18.0.1')).toBe(false);
+    expect(isGloballyReachableAddress('127.0.0.1')).toBe(false);
+    expect(isGloballyReachableAddress('::1')).toBe(false);
+    expect(isGloballyReachableAddress('fd00::1')).toBe(false);
+    expect(isGloballyReachableAddress('64:ff9b::10.0.0.1')).toBe(false);
+    expect(isGloballyReachableAddress('not an address')).toBe(false);
+  });
+
+  test('a 6to4 or NAT64 address of a public IPv4 stays safe', () => {
+    // The embedded IPv4 address is the one connected to, so where it is
+    // globally reachable the address is too.
+    expect(isGloballyReachableAddress('64:ff9b::8.8.8.8')).toBe(true);
+    expect(isGloballyReachableAddress('2002:808:808::1')).toBe(true);
   });
 });
 
