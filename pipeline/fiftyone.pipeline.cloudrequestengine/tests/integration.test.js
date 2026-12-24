@@ -43,6 +43,17 @@ const { PipelineBuilder } = require('fiftyone.pipeline.core');
 // skips when no resource key is set.
 const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
 
+// These tests check what the service answers, not how fast, so they give each
+// request the 15 seconds the geo-location cloud tests do. The Cloud Request
+// Engine's 2 second default is the one customers get and is left as it is.
+const cloudTimeoutSeconds = 15;
+
+// A call waits for the two discovery requests, made together, and then for
+// its own. The longest test makes two calls, so it can wait for four requests
+// in turn. The time limit of a test has to be longer than that, or it would
+// stop a slow request before the engine does.
+jest.setTimeout((4 * cloudTimeoutSeconds + 5) * 1000);
+
 /**
  * Fails with the message for a missing key when no key is set.
  *
@@ -65,7 +76,8 @@ const requireKey = function (product, asksFor) {
 test('valid response', async () => {
   requireKey('device', 'the IsMobile property of a User-Agent');
   const cloud = new CloudRequestEngine({
-    resourceKey: myResourceKey
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds
   });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
@@ -90,7 +102,10 @@ test('valid response', async () => {
 test('post with sequence evidence', async () => {
   requireKey('device', 'device detection with sequence evidence');
 
-  const cloud = new CloudRequestEngine({ resourceKey: myResourceKey });
+  const cloud = new CloudRequestEngine({
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds
+  });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
   const pipeline = new PipelineBuilder()
@@ -121,7 +136,8 @@ test('post with sequence evidence', async () => {
 const serverCall = async (requestedProperties, pageValues) => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
-    requestedProperties
+    requestedProperties,
+    timeoutSeconds: cloudTimeoutSeconds
   });
   const pipeline = new PipelineBuilder()
     .add(cloud)
