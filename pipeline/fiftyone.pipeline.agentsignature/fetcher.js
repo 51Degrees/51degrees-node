@@ -32,7 +32,7 @@ const {
 } = require('./signatureAgent');
 const { tryParseDictionary } = require('./structuredFieldParser');
 const { tryGetParameter } = require('./structuredField');
-const { tryBuildCandidates } = require('./signatureInput');
+const { tryBuildDirectoryCandidate } = require('./signatureInput');
 const {
   buildSignatureBase,
   buildAuthority,
@@ -465,31 +465,44 @@ function reasonText (reason) {
  * where the response is accepted.
  */
 function verifyResponseSignature (url, response, body, directory) {
-  const signatureHeader = headerValue(response, 'signature');
-  const inputHeader = headerValue(response, 'signature-input');
-  if (signatureHeader === null && inputHeader === null) {
-    return null;
-  }
-  if (signatureHeader === null || inputHeader === null) {
-    return 'the response signature headers were incomplete';
-  }
-  const input = tryParseDictionary(inputHeader);
-  const signature = tryParseDictionary(signatureHeader);
-  if (!input.found || !signature.found) {
-    return 'the response signature headers could not be read';
-  }
-  const built = tryBuildCandidates(input.value, signature.value);
-  if (!built.found) {
-    return 'the response signature headers could not be read';
-  }
-  const candidate = built.value.find((item) => item.tag === TAG_DIRECTORY);
-  if (candidate === undefined) {
-    return null;
-  }
+  // The body digest is checked whenever a Content-Digest header is present,
+  // whether or not the response is signed. A header that cannot be read, or one
+  // with no sha-256 member, is not evidence against the response; a readable
+  // sha-256 member that does not match the body makes the directory unavailable.
   const digestHeader = headerValue(response, 'content-digest');
-  if (digestHeader !== null && !digestMatches(digestHeader, body)) {
+  if (digestHeader !== null && digestMismatches(digestHeader, body)) {
     return 'the content digest did not match the body';
   }
+  // A Signature-Input that is absent or cannot be read counts as no signature
+  // headers, so the response is accepted; the directory draft only recommends
+  // them.
+  const inputHeader = headerValue(response, 'signature-input');
+  if (inputHeader === null) {
+    return null;
+  }
+  const input = tryParseDictionary(inputHeader);
+  if (!input.found) {
+    return null;
+  }
+  // Only the label tagged for the directory matters. One under any other tag,
+  // or none at all, says nothing about the directory, so it is accepted.
+  const signatureHeader = headerValue(response, 'signature');
+  const signature = signatureHeader === null
+    ? null
+    : tryParseDictionary(signatureHeader);
+  const built = tryBuildDirectoryCandidate(
+    input.value,
+    signature !== null && signature.found ? signature.value : null,
+    TAG_DIRECTORY);
+  if (!built.directory) {
+    return null;
+  }
+  // A directory-tagged label is present, so the Signature header and that
+  // label's member must be readable for the signature check to pass.
+  if (built.value === null) {
+    return 'the response signature headers could not be read';
+  }
+  const candidate = built.value;
   const base = buildSignatureBase(
     candidate, responseResolver(response, requestAuthority(url)));
   if (base === null) {
@@ -543,9 +556,11 @@ function responseResolver (response, authority) {
  *
  * @param {string} header The Content-Digest header value.
  * @param {Buffer} body The response body.
- * @returns {boolean} Whether the digest matches, or carries no sha-256 member.
+ * @returns {boolean} Whether a readable sha-256 member does not match the body.
+ * A header that cannot be read, or one with no sha-256 member, is not evidence
+ * against the response, so it does not count as a mismatch.
  */
-function digestMatches (header, body) {
+function digestMismatches (header, body) {
   const dictionary = tryParseDictionary(header);
   if (!dictionary.found) {
     return false;
@@ -553,10 +568,10 @@ function digestMatches (header, body) {
   const member = dictionary.value.tryGetValue(DIGEST_SHA_256);
   if (!member.found || member.value.isInnerList ||
       !Buffer.isBuffer(member.value.item.value)) {
-    return true;
+    return false;
   }
   const actual = crypto.createHash('sha256').update(body).digest();
-  return Buffer.compare(member.value.item.value, actual) === 0;
+  return Buffer.compare(member.value.item.value, actual) !== 0;
 }
 
 /**

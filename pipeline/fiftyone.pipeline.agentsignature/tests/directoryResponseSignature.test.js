@@ -85,10 +85,12 @@ describe('A signed key directory response', () => {
     expect(entry.failureReason).toMatch(/did not check out/);
   });
 
-  test('is refused when one signature header is present without the other', async () => {
-    const entry = await fetchWith(response({ input: null }));
+  test('is refused when the content digest does not match the body', async () => {
+    // A readable sha-256 member is checked over the body of a signed response.
+    const entry = await fetchWith(response(
+      { 'content-digest': 'sha-256=:' + 'A'.repeat(43) + '=:' }));
     expect(entry.isSuccess).toBe(false);
-    expect(entry.failureReason).toMatch(/incomplete/);
+    expect(entry.failureReason).toMatch(/content digest/);
   });
 });
 
@@ -103,5 +105,59 @@ describe('An unsigned or otherwise tagged directory response', () => {
       input: SIGNATURE_INPUT.replace('http-message-signatures-directory', 'something-else')
     }));
     expect(entry.isSuccess).toBe(true);
+  });
+
+  // RFC 9421 and the key directory draft, read across the languages: the
+  // signature headers only recommend a directory signature, so what cannot be
+  // read, or is tagged for something else, says nothing about the directory.
+  test('a Signature with no Signature-Input is accepted', async () => {
+    // A Signature alone carries no Signature-Input, so there are no readable
+    // signature headers, and the response is accepted.
+    const entry = await fetchWith(response({ input: null }));
+    expect(entry.isSuccess).toBe(true);
+  });
+
+  test('an unreadable Signature-Input is accepted', async () => {
+    const entry = await fetchWith(response({ input: ')not a dictionary(' }));
+    expect(entry.isSuccess).toBe(true);
+  });
+
+  test('an unreadable Signature under another tag is accepted', async () => {
+    const entry = await fetchWith(response({
+      input: SIGNATURE_INPUT.replace('http-message-signatures-directory', 'something-else'),
+      signature: 'binding0=)not a byte sequence('
+    }));
+    expect(entry.isSuccess).toBe(true);
+  });
+
+  test('a directory signature is checked even beside an unreadable other label', async () => {
+    // A second label under another tag, missing from the Signature header, does
+    // not stop the directory-tagged label being checked.
+    const entry = await fetchWith(response({
+      input: SIGNATURE_INPUT + ', other=("@authority");tag="something-else"'
+    }));
+    expect(entry.isSuccess).toBe(true);
+    expect(entry.directory.keys).toHaveLength(1);
+  });
+
+  test('a readable content digest is checked on an unsigned response', async () => {
+    // The sha-256 member is checked over the body whenever the header is there,
+    // whether or not the response is signed; a mismatch makes it unavailable.
+    const entry = await fetchWith(response(
+      { signature: null, input: null }, BODY.replace('OKP', 'oKp')));
+    expect(entry.isSuccess).toBe(false);
+    expect(entry.failureReason).toMatch(/content digest/);
+  });
+
+  test('an unreadable content digest is not evidence against the response', async () => {
+    const entry = await fetchWith(response(
+      { signature: null, input: null, 'content-digest': ')not a dictionary(' }));
+    expect(entry.isSuccess).toBe(true);
+  });
+
+  test('a directory signature whose member cannot be read is unavailable', async () => {
+    const entry = await fetchWith(response({ signature: 'binding0=)not a byte sequence(' }));
+    expect(entry.isSuccess).toBe(false);
+    expect(entry.failureReason).toMatch(/could not be read/);
   });
 });

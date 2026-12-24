@@ -114,7 +114,55 @@ function tryBuildCandidates (input, signature) {
   return { found: true, value: result };
 }
 
+/**
+ * Build the one signature a key directory response carries under the directory
+ * tag. Only the label tagged for the directory is read: a label under any other
+ * tag says nothing about the directory, so it is ignored, even where its own
+ * signature cannot be read. The result says whether a directory-tagged label
+ * was present and, where it was, the candidate for it, or a null value where
+ * that label's signature could not be read.
+ *
+ * @param {import('./structuredField').SfDictionary} input The parsed
+ * 'Signature-Input' header.
+ * @param {import('./structuredField').SfDictionary|null} signature The parsed
+ * 'Signature' header, or null where it is absent or could not be read.
+ * @param {string} directoryTag The tag that marks a directory signature.
+ * @returns {{ directory: boolean, value: SignatureCandidate|null }} Whether a
+ * directory-tagged label was present, and its candidate, or a null value where
+ * the directory label's signature could not be read.
+ */
+function tryBuildDirectoryCandidate (input, signature, directoryTag) {
+  let entry = null;
+  if (input !== null && input !== undefined) {
+    for (const member of input.members) {
+      if (member.value.isInnerList &&
+        member.value.getStringParameter('tag') === directoryTag) {
+        entry = member;
+        break;
+      }
+    }
+  }
+  if (entry === null) {
+    return { directory: false, value: null };
+  }
+  if (signature === null || signature === undefined) {
+    return { directory: true, value: null };
+  }
+  const signatureMember = signature.tryGetValue(entry.key);
+  if (signatureMember.found === false ||
+    signatureMember.value.isInnerList ||
+    Buffer.isBuffer(signatureMember.value.item.value) === false) {
+    return { directory: true, value: null };
+  }
+  return {
+    directory: true,
+    value: new SignatureCandidate(
+      entry.key, entry.value, signatureMember.value.item.value)
+  };
+}
+
 module.exports = {
   SignatureCandidate,
-  tryBuildCandidates
+  tryBuildCandidates,
+  tryBuildDirectoryCandidate
 };
