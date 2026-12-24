@@ -33,6 +33,22 @@ const {
 const C = require('./constants');
 
 /**
+ * The time left, in milliseconds, to the one wait budget a request is given for
+ * all its fetches, or undefined where no deadline was set, in which case each
+ * wait falls back to its own configured budget. Never negative, so a deadline
+ * already past means no further waiting.
+ *
+ * @param {object} context The evaluation context.
+ * @returns {number|undefined} The milliseconds left, or undefined.
+ */
+function remainingBudget (context) {
+  if (context.waitDeadline === undefined) {
+    return undefined;
+  }
+  return Math.max(0, context.waitDeadline - context.clock());
+}
+
+/**
  * Work out what one request's Web Bot Auth signature proves. Returns a plain
  * outcome object the element turns into its data. The element never fails a
  * request, so every problem is reported through the status and the reason.
@@ -177,8 +193,10 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
   }
 
-  // 8-9. Fetch the key directory, waiting for at most the wait budget.
-  const lookup = await context.cache.lookup(agent);
+  // 8-9. Fetch the key directory. A request waits for its fetches for one
+  // budget in total, so each wait is bounded by the time left to the shared
+  // deadline, not a fresh budget of its own.
+  const lookup = await context.cache.lookup(agent, remainingBudget(context));
   if (lookup.pending) {
     return fail(outcome, C.STATUS_TIMEOUT, C.REASON_DIRECTORY_PENDING);
   }
@@ -195,7 +213,7 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   // address the agent's keys are at.
   let card = entry.card;
   if (card === null && typeof context.findCardInRegistries === 'function') {
-    card = await context.findCardInRegistries(agent.keyUrl);
+    card = await context.findCardInRegistries(agent.keyUrl, remainingBudget(context));
   }
   if (card !== null && card !== undefined) {
     applyCard(outcome, card);

@@ -271,3 +271,70 @@ describe('Card properties', () => {
     expect(outcome.purpose).toBe('search');
   });
 });
+
+describe('One wait budget across a request', () => {
+  // A request waits for its fetches for one budget in total, counted from when
+  // it starts waiting, across the directory, the card and every signature, so
+  // three signatures never wait three budgets. The budget passed to each wait
+  // is the time left to the shared deadline, which the mock clock advances as
+  // each wait is taken.
+  const START = 1735689600000 + 1000;
+  const WAIT_BUDGET = 1000;
+
+  test('the directory and the card share one wait budget', async () => {
+    let now = START;
+    const budgets = {};
+    const cache = {
+      lookup: async (agent, budget) => {
+        budgets.directory = budget;
+        now += 400;
+        return { resolved: succeeded(parseDirectory(PARITY_DIRECTORY), 0, null) };
+      }
+    };
+    const findCardInRegistries = async (keyUrl, budget) => {
+      budgets.card = budget;
+      now += 300;
+      return null;
+    };
+    await evaluate(ctx({
+      cache,
+      clock: () => now,
+      waitDeadline: START + WAIT_BUDGET,
+      findCardInRegistries
+    }));
+    // The directory wait gets the whole budget; the card wait gets what is left
+    // after the 400 ms the directory took, not a fresh budget of its own.
+    expect(budgets.directory).toBe(1000);
+    expect(budgets.card).toBe(600);
+  });
+
+  test('a second signature does not get a fresh budget', async () => {
+    let now = START;
+    const seen = [];
+    const cache = {
+      lookup: async (agent, budget) => {
+        seen.push(budget);
+        now += 400;
+        return { resolved: failed(0, 'the directory could not be read') };
+      }
+    };
+    const secondInput =
+      'sig2=("@authority" "@method" "@path" "signature-agent";key="agent1");' +
+      'created=1735689600;expires=4889289600;' +
+      `keyid="${KEYID}";alg="ed25519";nonce="second";tag="web-bot-auth"`;
+    const secondSignature =
+      'sig2=:' + Buffer.alloc(64, 7).toString('base64') + ':';
+    await evaluate(ctx({
+      cache,
+      clock: () => now,
+      waitDeadline: START + WAIT_BUDGET,
+      signatureText: SIGNATURE + ', ' + secondSignature,
+      inputText: PARITY_INPUT + ', ' + secondInput
+    }));
+    // Both tagged signatures wait, sharing the one deadline, so the second is
+    // bounded by what the first left, not a fresh budget.
+    expect(seen).toHaveLength(2);
+    expect(seen[0]).toBe(1000);
+    expect(seen[1]).toBe(600);
+  });
+});

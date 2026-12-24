@@ -128,17 +128,19 @@ class DirectoryCache {
    * Find the directory for an agent.
    *
    * @param {object} agent A Signature-Agent entry.
+   * @param {number} [budget] The time left to the request's shared wait budget,
+   * in milliseconds; without one the configured budget stands.
    * @returns {Promise<{resolved: object}|{pending: true}>} The directory
    * entry, or that the fetch had not finished when the wait budget ran out.
    */
-  async lookup (agent) {
+  async lookup (agent, budget) {
     if (agent.inlineDirectory) {
       // The agent carried the directory in the header, so there is nothing to
       // fetch and nothing to cache.
       return { resolved: this.fetcher.readInline(agent.value, agent.inlineDirectory) };
     }
     const slot = this.slot(agent.keyUrl || '', agent.agentType);
-    return slot.resolve(this.clock, this.times);
+    return slot.resolve(this.clock, this.times, budget);
   }
 
   /**
@@ -215,11 +217,11 @@ class Slot {
     this.lastSuccess = null;
   }
 
-  async resolve (clock, times) {
+  async resolve (clock, times, budget) {
     const current = this.currentOrStart();
     const entry = current.get();
     if (entry === null) {
-      return this.wait(current, clock, times);
+      return this.wait(current, clock, times, budget);
     }
     this.remember(entry);
     const now = clock();
@@ -239,17 +241,19 @@ class Slot {
     if (known !== null) {
       return { resolved: known };
     }
-    return this.wait(this.currentOrStart(), clock, times);
+    return this.wait(this.currentOrStart(), clock, times, budget);
   }
 
-  async wait (pending, clock, times) {
+  async wait (pending, clock, times, budget) {
     // Keys already held answer at once, which serves every request that
     // arrives whilst a refresh of a stale directory runs.
     const known = this.usableKnown(clock, times);
     if (known !== null) {
       return { resolved: known };
     }
-    const entry = await pending.wait(times.waitBudget);
+    // The caller may give the time left to a request's one shared wait budget;
+    // without one, the configured budget stands.
+    const entry = await pending.wait(budget === undefined ? times.waitBudget : budget);
     if (entry === null) {
       return { pending: true };
     }

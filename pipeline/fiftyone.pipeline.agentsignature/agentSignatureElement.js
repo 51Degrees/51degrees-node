@@ -246,11 +246,15 @@ class AgentSignatureElement extends FlowElement {
         source,
         cache: this.cache,
         clock: this.clock,
+        // One wait budget for the whole request, counted from here, shared
+        // across the directory, the card and every signature it carries.
+        waitDeadline: this.clock() + this.waitBudget,
         clockSkew: this.clockSkew,
         maxLifetime: this.maxLifetime,
         allowLegacySignatureAgent: this.allowLegacySignatureAgent,
         allowInlineDirectory: this.allowInlineDirectory,
-        findCardInRegistries: (keyUrl) => this.findCardInRegistries(keyUrl)
+        findCardInRegistries: (keyUrl, budget) =>
+          this.findCardInRegistries(keyUrl, budget)
       });
     }
 
@@ -329,16 +333,19 @@ class AgentSignatureElement extends FlowElement {
    * a signature is valid.
    *
    * @param {string} keyUrl The address the agent's keys are at.
+   * @param {number} [budget] The time left to the request's shared wait budget,
+   * in milliseconds; without one the configured budget stands.
    * @returns {Promise<object|null>} The card, or null where there is none.
    */
-  async findCardInRegistries (keyUrl) {
+  async findCardInRegistries (keyUrl, budget) {
     if (this.registries.length === 0 || !keyUrl) {
       return null;
     }
     if (this._cardsByKeyUrl === null) {
       this._cardsByKeyUrl = this.loadCards();
     }
-    const cards = await waitForCards(this._cardsByKeyUrl, this.waitBudget);
+    const wait = budget === undefined ? this.waitBudget : budget;
+    const cards = await waitForCards(this._cardsByKeyUrl, wait);
     return cards === null ? null : (cards.get(keyUrl) || null);
   }
 
