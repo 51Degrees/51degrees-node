@@ -74,7 +74,9 @@ const READ_ONLY_TESTS = {
   CountriesTranslationEngine:
     'ip-intelligence/fiftyone.ipintelligence.translation/tests/' +
     'readOnly.test.js',
-  GeoLocationCloud: 'location/tests/readOnly.test.js'
+  GeoLocationCloud: 'location/tests/readOnly.test.js',
+  AgentSignatureElement:
+    'pipeline/fiftyone.pipeline.agentsignature/tests/readOnly.test.js'
 };
 
 // Folders that hold no package source.
