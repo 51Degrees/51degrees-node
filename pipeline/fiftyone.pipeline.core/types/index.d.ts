@@ -13,6 +13,7 @@ export let ErrorMessages: {
     elementDataDisposed: string;
     usageSharingMoved: string;
     elementDataNotShared: string;
+    cacheOnSharedData: string;
 };
 export let Constants: {
     evidenceEnableCookies: string;

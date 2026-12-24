@@ -42,5 +42,9 @@ module.exports = {
     'Evidence every other Flow Element adds. Add it after every other Flow ' +
     'Element to avoid this warning.',
   elementDataNotShared: 'Element data under key "%s" cannot be written, ' +
-    'because the element now processing neither provides nor shares it.'
+    'because the element now processing neither provides nor shares it.',
+  cacheOnSharedData: 'The element under key "%s" has a results cache, and ' +
+    'another element in the pipeline writes a value into its data. An ' +
+    'element may not hold a results cache on data another element writes. ' +
+    'Remove the cache from this element, or the shared write from the other.'
 };
