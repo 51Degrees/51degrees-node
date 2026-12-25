@@ -2,8 +2,9 @@
 # fixed on rc by #314 and #339 without the 20-in-a-row evidence the January rule
 # asks for, now pass 20 times in a row on the platforms where they failed. It
 # changes no product or test code: it only runs the existing rc tests in a loop.
-# Dispatch it by hand, read the result, then close its pull request and delete
-# the branch. Nothing merges.
+# It runs on a push to this branch, because a workflow_dispatch workflow has to
+# live on the default branch to be dispatched, and this one does not. Read the
+# result, then close its pull request and delete the branch. Nothing merges.
 #
 # didClient and tierEntitlement run through the same path as cloud-51did.yml, on
 # ubuntu, with the 51Did and Basic keys. The cloud request engine 51Did test
@@ -15,6 +16,8 @@ name: Dry run 20x cloud (heidi, temporary)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ci/dry-run-20x-cloud]
 
 permissions:
   contents: read
