@@ -60,6 +60,9 @@ class ExampleProcess {
     this.lines = [];
     this.partial = '';
     this.timedOut = false;
+    // Called with each new line while wrote is waiting for one. There is
+    // one, so a test waits for one line at a time.
+    this.waiting = null;
     const env = {};
     for (const [name, value] of Object.entries(process.env)) {
       if (!REMOVED.includes(name.toUpperCase())) {
@@ -103,6 +106,39 @@ class ExampleProcess {
         this.lines.push({ at: this.elapsed(), line });
       }
     }
+    if (this.waiting) {
+      this.waiting();
+    }
+  }
+
+  /**
+   * Waits for the example to write a line that matches the pattern, and
+   * throws with its output when it ends or runs past its limit first.
+   *
+   * @param {RegExp} pattern what the line holds
+   * @returns {Promise<string>} the line
+   */
+  async wrote (pattern) {
+    const found = () => {
+      const match = this.lines.find(({ line }) => pattern.test(line));
+      return match ? match.line : null;
+    };
+    const written = new Promise((resolve) => {
+      this.waiting = () => found() !== null && resolve(found());
+      this.waiting();
+    });
+    const line = await Promise.race([written, this.ended.then(found)]);
+    this.waiting = null;
+    if (line === null) {
+      const { status, signal } = await this.ended;
+      const why = this.timedOut
+        ? `was stopped at ${this.limitMs / 1000} s`
+        : `ended with status ${status}${signal ? ' and ' + signal : ''}`;
+      throw new Error(`The update example ${why} before it wrote a line ` +
+        `matching ${pattern}. What it wrote, with the seconds since it ` +
+        `started:\n${this.output()}`);
+    }
+    return line;
   }
 
   /**
