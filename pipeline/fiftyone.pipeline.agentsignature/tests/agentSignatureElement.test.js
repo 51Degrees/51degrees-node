@@ -413,3 +413,22 @@ describe('Agent signature element verifies a real signature', () => {
     expect(isCrawler(flowData)).toBe(true);
   });
 });
+
+describe('Agent signature element follows the specification rulings', () => {
+  test('a key id written as a Token is read as absent', async () => {
+    // RFC 9421 section 2.3 makes keyid a String. Written as a Token it is not
+    // one, so it is absent and the required parameter is missing, rather than
+    // the Token's text being read and looked up as a key.
+    const element = new AgentSignatureElement({
+      cache: parityCache(), clock: () => 1735689600000 + 1000
+    });
+    const tokenKeyid = PARITY_INPUT.replace(`keyid="${KEYID}"`, `keyid=${KEYID}`);
+    const flowData = await run(
+      { ...PARITY_EVIDENCE, 'header.signature-input': tokenKeyid },
+      [deviceElement(), element]
+    );
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('MissingParameter');
+  });
+});
