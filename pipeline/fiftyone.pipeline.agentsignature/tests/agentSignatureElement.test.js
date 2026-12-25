@@ -455,4 +455,24 @@ describe('Agent signature element follows the specification rulings', () => {
     expect(statusOf(flowData)).toBe('Unverified');
     expect(reasonOf(flowData)).toBe('BaseTooLarge');
   });
+
+  test('a component covered twice is Malformed', async () => {
+    // RFC 9421 section 2.5 has each covered component appear once. The same
+    // component listed twice makes the signature Malformed, not a base that
+    // cannot be built and so reported as a component that is unavailable.
+    const element = new AgentSignatureElement({
+      cache: parityCache(), clock: () => 1735689600000 + 1000
+    });
+    const input =
+      'sig1=("@authority" "@authority" "signature-agent";key="agent1");' +
+      'created=1735689600;expires=4889289600;' +
+      `keyid="${KEYID}";alg="ed25519";tag="web-bot-auth"`;
+    const flowData = await run(
+      { ...PARITY_EVIDENCE, 'header.signature-input': input },
+      [deviceElement(), element]
+    );
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('Malformed');
+  });
 });
