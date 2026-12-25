@@ -475,4 +475,20 @@ describe('Agent signature element follows the specification rulings', () => {
     expect(statusOf(flowData)).toBe('Invalid');
     expect(reasonOf(flowData)).toBe('Malformed');
   });
+
+  test('a Signature member that is not bytes does not mark a crawler', async () => {
+    // RFC 9421 section 4.2 writes a signature as a Byte Sequence. A member of
+    // another type, here a Boolean, is not a signature, so the request is
+    // Malformed and IsCrawler is not set.
+    const flowData = await run(
+      {
+        'header.signature': 'sig1=?1',
+        'header.signature-input': INPUT('web-bot-auth')
+      },
+      [deviceElement(), new AgentSignatureElement()]
+    );
+    expect(isCrawler(flowData)).toBe(false);
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(reasonOf(flowData)).toBe('Malformed');
+  });
 });
