@@ -193,6 +193,12 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
   }
 
+  // 7b. The element checks a base up to a set size. A larger base is left
+  // Unverified rather than checked.
+  if (Buffer.byteLength(base) > C.MAX_SIGNATURE_BASE_BYTES) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE);
+  }
+
   // 8-9. Fetch the key directory. A request waits for its fetches for one
   // budget in total, so each wait is bounded by the time left to the shared
   // deadline, not a fresh budget of its own.

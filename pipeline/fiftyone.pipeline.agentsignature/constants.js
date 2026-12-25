@@ -66,7 +66,12 @@ module.exports = {
   REASON_KEY_EXPIRED: 'KeyExpired',
   REASON_UNSUPPORTED_ALGORITHM: 'UnsupportedAlgorithm',
   REASON_SIGNATURE_MISMATCH: 'SignatureMismatch',
+  REASON_BASE_TOO_LARGE: 'BaseTooLarge',
   REASON_VERIFIED: 'Verified',
+
+  // The most of a signature base the element builds and checks, in bytes. A
+  // base larger than this is not checked, so the signature is Unverified.
+  MAX_SIGNATURE_BASE_BYTES: 64 * 1024,
 
   // The tag a Web Bot Auth request signature carries, and the covered
   // component that names the agent.
