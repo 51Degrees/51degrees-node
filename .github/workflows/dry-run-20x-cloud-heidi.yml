@@ -1,0 +1,142 @@
+# Temporary. Proves that the intermittent live-cloud 51Did tests, which were
+# fixed on rc by #314 and #339 without the 20-in-a-row evidence the January rule
+# asks for, now pass 20 times in a row on the platforms where they failed. It
+# changes no product or test code: it only runs the existing rc tests in a loop.
+# Dispatch it by hand, read the result, then close its pull request and delete
+# the branch. Nothing merges.
+#
+# didClient and tierEntitlement run through the same path as cloud-51did.yml, on
+# ubuntu, with the 51Did and Basic keys. The cloud request engine 51Did test
+# (the renamed "51Did on the first call") runs across the matrix it failed on,
+# with the Bespoke key. A loop stops at the first iteration that does not pass,
+# so a green job is 20 clean passes in a row.
+
+name: Dry run 20x cloud (heidi, temporary)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  did-20x:
+    name: didClient and tierEntitlement 20x (ubuntu)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: pipeline/fiftyone.pipeline.did
+    env:
+      _51DEGREES_CLOUD_ENDPOINT: ${{ vars._51DEGREES_CLOUD_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch OWID
+        run: git submodule update --init --depth 1 owid-js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install
+        run: npm install --no-audit --no-fund
+      - name: Run each file 20 times in a row
+        shell: pwsh
+        env:
+          _51DEGREES_RESOURCE_KEY_51DID: ${{ secrets._51DEGREES_RESOURCE_KEY_51DID }}
+          _51DEGREES_LICENSE_KEY_51DID: ${{ secrets._51DEGREES_LICENSE_KEY_51DID }}
+          _51DEGREES_RESOURCE_KEY_BASIC: ${{ secrets._51DEGREES_RESOURCE_KEY_BASIC }}
+        run: |
+          if (-not $env:_51DEGREES_CLOUD_ENDPOINT) {
+            Remove-Item -Path 'Env:_51DEGREES_CLOUD_ENDPOINT' -ErrorAction SilentlyContinue
+          }
+          $need = '_51DEGREES_RESOURCE_KEY_51DID', '_51DEGREES_LICENSE_KEY_51DID',
+            '_51DEGREES_RESOURCE_KEY_BASIC'
+          $missing = @($need | Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if ($missing) {
+            foreach ($name in $missing) { Write-Host "::error::$name is empty or missing." }
+            exit 1
+          }
+          foreach ($file in 'tests/didClient.integration.test.js',
+              'tests/tierEntitlement.integration.test.js') {
+            for ($i = 1; $i -le 20; $i++) {
+              $report = Join-Path '${{ runner.temp }}' "$([IO.Path]::GetFileName($file)).$i.json"
+              npx jest $file --json "--outputFile=$report"
+              if ($LASTEXITCODE -ne 0) {
+                Write-Host "::error::$file failed on run $i of 20."
+                exit 1
+              }
+              if (-not (Test-Path $report)) {
+                Write-Host "::error::$file wrote no results on run $i, so it did not run."
+                exit 1
+              }
+              $result = Get-Content -Raw $report | ConvertFrom-Json
+              if ($result.numPassedTests -eq 0) {
+                Write-Host "::error::No test in $file passed on run $i."
+                exit 1
+              }
+              foreach ($test in @($result.testResults.assertionResults |
+                  Where-Object status -in 'pending', 'skipped', 'todo')) {
+                Write-Host "::error::$($test.fullName) was skipped on run $i, so the run proved nothing."
+                exit 1
+              }
+              Write-Host "$file passed run $i of 20."
+            }
+          }
+
+  cre-51did-20x:
+    name: 51Did browser-answers test 20x
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, windows-2025-vs2026, macos-26-arm64]
+        node: ['22', '24', '26']
+    runs-on: ${{ matrix.os }}
+    env:
+      _51DEGREES_CLOUD_ENDPOINT: ${{ vars._51DEGREES_CLOUD_ENDPOINT }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check out the JavaScript templates
+        run: git submodule update --init --depth 1 pipeline/fiftyone.pipeline.core/javascript-templates
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install
+        run: npm install --no-audit --no-fund
+      - name: Run the 51Did browser-answers test 20 times in a row
+        shell: pwsh
+        env:
+          _51DEGREES_RESOURCE_KEY_BESPOKE: ${{ secrets._51DEGREES_RESOURCE_KEY_BESPOKE }}
+        run: |
+          if (-not $env:_51DEGREES_CLOUD_ENDPOINT) {
+            Remove-Item -Path 'Env:_51DEGREES_CLOUD_ENDPOINT' -ErrorAction SilentlyContinue
+          }
+          if (-not $env:_51DEGREES_RESOURCE_KEY_BESPOKE) {
+            Write-Host '::error::_51DEGREES_RESOURCE_KEY_BESPOKE is empty or missing.'
+            exit 1
+          }
+          $name = '51Did on the call that carries the browser test answers'
+          $file = 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/integration.test.js'
+          for ($i = 1; $i -le 20; $i++) {
+            $report = Join-Path '${{ runner.temp }}' "cre-51did.$i.json"
+            npx jest --ci --runInBand --selectProjects pipeline `
+              --testPathPattern 'fiftyone\.pipeline\.cloudrequestengine/tests/integration\.test\.js$' `
+              -t $name --json "--outputFile=$report"
+            if (-not (Test-Path $report)) {
+              Write-Host "::error::No results on run $i, so the test did not run."
+              exit 1
+            }
+            $result = Get-Content -Raw $report | ConvertFrom-Json
+            $target = @($result.testResults.assertionResults |
+              Where-Object { $_.fullName -eq $name })
+            if ($target.Count -eq 0) {
+              Write-Host "::error::The test '$name' was not found on run $i in $file."
+              exit 1
+            }
+            if ($target[0].status -ne 'passed') {
+              Write-Host "::error::'$name' was $($target[0].status), not passed, on run $i of 20."
+              exit 1
+            }
+            Write-Host "'$name' passed run $i of 20."
+          }
