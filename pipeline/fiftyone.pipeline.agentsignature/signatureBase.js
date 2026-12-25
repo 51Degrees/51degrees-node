@@ -206,6 +206,30 @@ function componentResolver (get, source) {
 }
 
 /**
+ * Whether the covered components name one identifier more than once. RFC 9421
+ * section 2.5 does not allow a component to be covered twice, so such a
+ * signature is Malformed.
+ *
+ * @param {import('./signatureInput').SignatureCandidate} candidate The
+ * signature whose covered components to check.
+ * @returns {boolean} Whether an identifier is covered more than once.
+ */
+function coversAComponentTwice (candidate) {
+  const seen = new Set();
+  for (const component of candidate.coveredComponents) {
+    if (typeof component.value !== 'string') {
+      continue;
+    }
+    const identifier = serializeItem(component);
+    if (seen.has(identifier)) {
+      return true;
+    }
+    seen.add(identifier);
+  }
+  return false;
+}
+
+/**
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
  * component through `resolve`.
  *
@@ -259,5 +283,6 @@ module.exports = {
   buildAuthority,
   componentResolver,
   buildSignatureBase,
+  coversAComponentTwice,
   asciiBytes
 };

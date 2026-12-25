@@ -28,6 +28,7 @@ const { resolveAlgorithm, verify } = require('./verify');
 const {
   buildSignatureBase,
   componentResolver,
+  coversAComponentTwice,
   asciiBytes
 } = require('./signatureBase');
 const C = require('./constants');
@@ -184,6 +185,11 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   // replayed here from anywhere else.
   if (!coversTheRequest(candidate)) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_UNBOUND_SIGNATURE);
+  }
+
+  // 6b. A component covered more than once makes the signature Malformed.
+  if (coversAComponentTwice(candidate)) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
   }
 
   // 7. The signature base must be rebuildable from the evidence held.
