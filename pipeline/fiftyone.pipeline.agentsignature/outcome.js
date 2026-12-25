@@ -77,10 +77,10 @@ function remainingBudget (context) {
 async function evaluate (context) {
   const outcome = newOutcome();
   // IsCrawler is set whenever the request carries a signature tagged
-  // web-bot-auth whose label is in the Signature header, whatever the outcome
-  // of checking it, whatever the Signature-Agent header holds, and even where
-  // the two headers cannot be built into candidates to verify. So it is read
-  // leniently, first, before anything below that could return early.
+  // web-bot-auth, being a label in the Signature-Input header whose Signature
+  // member is a byte sequence, whatever the outcome of checking it and whatever
+  // the Signature-Agent header holds. So it is read first, before anything
+  // below that could return early.
   outcome.webBotAuth = carriesWebBotAuthTag(
     context.signatureText, context.inputText);
 
@@ -306,9 +306,15 @@ function carriesWebBotAuthTag (signatureText, inputText) {
     return false;
   }
   for (const entry of input.value.members) {
-    if (entry.value.isInnerList &&
-        entry.value.getStringParameter('tag') === C.TAG_WEB_BOT_AUTH &&
-        signature.value.tryGetValue(entry.key).found) {
+    if (!entry.value.isInnerList ||
+        entry.value.getStringParameter('tag') !== C.TAG_WEB_BOT_AUTH) {
+      continue;
+    }
+    // The label's Signature member must be a Byte Sequence to be a signature
+    // (RFC 9421 section 4.2); a member of any other type is not web-bot-auth.
+    const member = signature.value.tryGetValue(entry.key);
+    if (member.found && !member.value.isInnerList &&
+        Buffer.isBuffer(member.value.item.value)) {
       return true;
     }
   }
