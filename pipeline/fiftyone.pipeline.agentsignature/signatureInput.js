@@ -58,7 +58,7 @@ class SignatureCandidate {
     const expires = input.tryGetLongParameter('expires');
     this.expires = expires.found ? expires.value : null;
     // The 'keyid' parameter, the thumbprint of the public key, or null.
-    this.keyId = input.getStringParameter('keyid');
+    this.keyId = input.getStringOnlyParameter('keyid');
     // The 'tag' parameter, which Web Bot Auth requires to be 'web-bot-auth',
     // or null when absent.
     this.tag = input.getStringParameter('tag');

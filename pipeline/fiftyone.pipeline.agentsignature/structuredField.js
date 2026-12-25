@@ -140,6 +140,23 @@ function getStringParameter (parameters, name) {
 }
 
 /**
+ * The value of a parameter where it is a String, or null where it is absent or
+ * of any other type. RFC 9421 section 2.3 makes keyid, alg, nonce and tag
+ * String values, so a Token written in their place is not read.
+ *
+ * @param {SfParameter[]} parameters The parameters to read from.
+ * @param {string} name The parameter name.
+ * @returns {string|null} The string value, or null.
+ */
+function getStringOnlyParameter (parameters, name) {
+  const found = tryGetParameter(parameters, name);
+  if (found.found && typeof found.value === 'string') {
+    return found.value;
+  }
+  return null;
+}
+
+/**
  * An item as RFC 8941 section 3.3 defines it, being a bare value with its
  * parameters.
  */
@@ -182,6 +199,10 @@ class SfItem {
    */
   getStringParameter (name) {
     return getStringParameter(this.parameters, name);
+  }
+
+  getStringOnlyParameter (name) {
+    return getStringOnlyParameter(this.parameters, name);
   }
 }
 
@@ -239,6 +260,10 @@ class SfMember {
    */
   getStringParameter (name) {
     return getStringParameter(this.parameters, name);
+  }
+
+  getStringOnlyParameter (name) {
+    return getStringOnlyParameter(this.parameters, name);
   }
 
   /**
@@ -324,5 +349,6 @@ module.exports = {
   SfMember,
   SfDictionary,
   tryGetParameter,
-  getStringParameter
+  getStringParameter,
+  getStringOnlyParameter
 };
