@@ -431,4 +431,28 @@ describe('Agent signature element follows the specification rulings', () => {
     expect(statusOf(flowData)).toBe('Invalid');
     expect(reasonOf(flowData)).toBe('MissingParameter');
   });
+
+  test('a signature base over the set size is left Unverified', async () => {
+    // The element builds and checks a base up to 64 KB. A covered @query longer
+    // than that takes the base over the limit, so it is Unverified with reason
+    // BaseTooLarge rather than built and checked.
+    const element = new AgentSignatureElement({
+      cache: parityCache(), clock: () => 1735689600000 + 1000
+    });
+    const input =
+      'sig1=("@authority" "@query" "signature-agent";key="agent1");' +
+      'created=1735689600;expires=4889289600;' +
+      `keyid="${KEYID}";alg="ed25519";tag="web-bot-auth"`;
+    const flowData = await run(
+      {
+        ...PARITY_EVIDENCE,
+        'header.signature-input': input,
+        'server.request-query': 'q=' + 'a'.repeat(65 * 1024)
+      },
+      [deviceElement(), element]
+    );
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Unverified');
+    expect(reasonOf(flowData)).toBe('BaseTooLarge');
+  });
 });
