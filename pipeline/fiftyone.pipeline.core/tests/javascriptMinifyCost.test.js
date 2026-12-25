@@ -27,14 +27,14 @@
 
 const PipelineBuilder = require('../pipelineBuilder');
 
-// The most minifying may add to the median request, in milliseconds. It
-// sits between the highest median measured with minifying as it is, 70.5 ms
-// on macOS with Node.js 22, and the lowest median measured with minifying
-// made eight times dearer, 186 ms. macOS runs about twice as fast or slow
-// from one run to the next, so the limit leaves 2.3 times the highest
-// median seen rather than three times, and a median of 21 rounds would
-// have to more than double to reach it.
-const ADDED_LIMIT_MS = 160;
+// The most minifying may add to the median request, as a multiple of the
+// median request with minify off. Both are timed in the same rounds, so a
+// slow machine slows both, though not always by the same amount. In 101 jobs
+// on every runner the multiple was between 149 and 392. On one slow macOS
+// runner minifying added 248 ms, and the multiple was 229. Made eight times
+// dearer on Linux it was over 1,100. A change to how long a request takes with
+// minify off moves the multiple too, so measure the limit again after one.
+const ADDED_LIMIT = 800;
 // Rounds of requests, each timing a few requests with minify off and on.
 const ROUNDS = 21;
 const REQUESTS_PER_ROUND = 5;
@@ -83,10 +83,12 @@ test('minifying adds less than the limit to the median request', async () => {
     added.push(on - off);
   }
   const sorted = [...added].sort((a, b) => a - b);
+  const multiple = median(added) / median(plainTimes);
   process.stdout.write(`MINIFY_COST added median ${median(added).toFixed(3)} ` +
     `ms lowest ${sorted[0].toFixed(3)} highest ` +
     `${sorted[sorted.length - 1].toFixed(3)} with minify off ` +
-    `${median(plainTimes).toFixed(3)} ms node ${process.version} ` +
+    `${median(plainTimes).toFixed(3)} ms multiple ${multiple.toFixed(0)} ` +
+    `node ${process.version} ` +
     `${process.platform} ${process.arch}\n`);
-  expect(median(added)).toBeLessThan(ADDED_LIMIT_MS);
+  expect(multiple).toBeLessThan(ADDED_LIMIT);
 }, TIMEOUT_MS);
