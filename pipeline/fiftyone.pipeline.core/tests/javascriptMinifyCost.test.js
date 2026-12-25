@@ -29,9 +29,11 @@ const PipelineBuilder = require('../pipelineBuilder');
 
 // The most minifying may add to the median request, as a multiple of the
 // median request with minify off. Both are timed in the same rounds, so a
-// slow machine slows both. In 101 jobs on every runner the multiple was
-// between 149 and 392. On one slow macOS runner minifying added 248 ms, and
-// the multiple was 229. Made eight times dearer on Linux it was over 1,100.
+// slow machine slows both, though not always by the same amount. In 101 jobs
+// on every runner the multiple was between 149 and 392. On one slow macOS
+// runner minifying added 248 ms, and the multiple was 229. Made eight times
+// dearer on Linux it was over 1,100. A change to how long a request takes with
+// minify off moves the multiple too, so measure the limit again after one.
 const ADDED_LIMIT = 800;
 // Rounds of requests, each timing a few requests with minify off and on.
 const ROUNDS = 21;
