@@ -107,6 +107,18 @@ describe('An unsigned or otherwise tagged directory response', () => {
     expect(entry.isSuccess).toBe(true);
   });
 
+  test('the directory tag written as a Token is another tag', async () => {
+    // The tag is a String, so a response whose tag is the same text written as
+    // a Token is signed under another tag, and its signature is not checked.
+    const entry = await fetchWith(response({
+      input: SIGNATURE_INPUT.replace(
+        'tag="http-message-signatures-directory"',
+        'tag=http-message-signatures-directory'),
+      signature: SIGNATURE.replace('yiHq', 'ziHq')
+    }));
+    expect(entry.isSuccess).toBe(true);
+  });
+
   // RFC 9421 and the key directory draft, read across the languages: the
   // signature headers only recommend a directory signature, so what cannot be
   // read, or is tagged for something else, says nothing about the directory.

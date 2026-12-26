@@ -22,7 +22,7 @@
 
 const { tryParseDictionary } = require('./structuredFieldParser');
 const { serializeItem, serializeMember } = require('./structuredFieldSerializer');
-const { tryGetParameter, getStringParameter } = require('./structuredField');
+const { tryGetParameter, getStringOnlyParameter } = require('./structuredField');
 
 // The evidence keys each source reads for the derived components, per RFC 9421.
 // A header request names the two signature headers under `header`, and the
@@ -173,8 +173,13 @@ function componentResolver (get, source) {
     if (raw === undefined || raw === null) {
       return null;
     }
-    const keyLabel = getStringParameter(params, 'key');
-    if (keyLabel !== null) {
+    if (hasParameter(params, 'key')) {
+      // RFC 9421 section 2.1.2 makes the key a String, so a key of another
+      // type names no member, and the component cannot be rebuilt.
+      const keyLabel = getStringOnlyParameter(params, 'key');
+      if (keyLabel === null) {
+        return null;
+      }
       const parsed = tryParseDictionary(raw);
       if (!parsed.found) {
         return null;

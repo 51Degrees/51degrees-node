@@ -142,7 +142,8 @@ function getStringParameter (parameters, name) {
 /**
  * The value of a parameter where it is a String, or null where it is absent or
  * of any other type. RFC 9421 section 2.3 makes keyid, alg, nonce and tag
- * String values, so a Token written in their place is not read.
+ * String values, and section 2.1.2 does the same for a component's key, so a
+ * Token written in their place is not read.
  *
  * @param {SfParameter[]} parameters The parameters to read from.
  * @param {string} name The parameter name.
@@ -201,6 +202,13 @@ class SfItem {
     return getStringParameter(this.parameters, name);
   }
 
+  /**
+   * Read the named parameter only where it was written as a String.
+   *
+   * @param {string} name The parameter name.
+   * @returns {string|null} The parameter value, or null when it was absent or
+   * held a value of any other type, a Token included.
+   */
   getStringOnlyParameter (name) {
     return getStringOnlyParameter(this.parameters, name);
   }
@@ -262,6 +270,13 @@ class SfMember {
     return getStringParameter(this.parameters, name);
   }
 
+  /**
+   * Read the named parameter only where it was written as a String.
+   *
+   * @param {string} name The parameter name.
+   * @returns {string|null} The parameter value, or null when it was absent or
+   * held a value of any other type, a Token included.
+   */
   getStringOnlyParameter (name) {
     return getStringOnlyParameter(this.parameters, name);
   }

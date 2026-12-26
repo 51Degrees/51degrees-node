@@ -307,7 +307,7 @@ function carriesWebBotAuthTag (signatureText, inputText) {
   }
   for (const entry of input.value.members) {
     if (!entry.value.isInnerList ||
-        entry.value.getStringParameter('tag') !== C.TAG_WEB_BOT_AUTH) {
+        entry.value.getStringOnlyParameter('tag') !== C.TAG_WEB_BOT_AUTH) {
       continue;
     }
     // The label's Signature member must be a Byte Sequence to be a signature
@@ -374,7 +374,12 @@ function findAgent (candidate, agents) {
   if (component === undefined) {
     return null;
   }
-  const label = component.getStringParameter('key');
+  // RFC 9421 section 2.1.2 makes the key a String, so a key of another type
+  // names no member.
+  const label = component.getStringOnlyParameter('key');
+  if (label === null && component.tryGetParameter('key').found) {
+    return null;
+  }
   if (label === null) {
     // The whole header is covered, so it has to name exactly one agent for
     // there to be no doubt which one signed.

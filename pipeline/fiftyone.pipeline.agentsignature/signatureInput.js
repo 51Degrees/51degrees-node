@@ -57,16 +57,18 @@ class SignatureCandidate {
     // The 'expires' parameter as Unix seconds, or null when absent.
     const expires = input.tryGetLongParameter('expires');
     this.expires = expires.found ? expires.value : null;
+    // RFC 9421 section 2.3 makes 'keyid', 'tag', 'nonce' and 'alg' each a
+    // String, so a value of another type, a Token included, is read as absent.
     // The 'keyid' parameter, the thumbprint of the public key, or null.
     this.keyId = input.getStringOnlyParameter('keyid');
     // The 'tag' parameter, which Web Bot Auth requires to be 'web-bot-auth',
     // or null when absent.
-    this.tag = input.getStringParameter('tag');
+    this.tag = input.getStringOnlyParameter('tag');
     // The 'nonce' parameter, or null when absent.
-    this.nonce = input.getStringParameter('nonce');
+    this.nonce = input.getStringOnlyParameter('nonce');
     // The 'alg' parameter, or null when absent. The parameter is optional,
     // because the key normally says which algorithm it is for.
-    this.algorithm = input.getStringParameter('alg');
+    this.algorithm = input.getStringOnlyParameter('alg');
   }
 }
 
@@ -118,7 +120,8 @@ function tryBuildCandidates (input, signature) {
  * Build the one signature a key directory response carries under the directory
  * tag. Only the label tagged for the directory is read: a label under any other
  * tag says nothing about the directory, so it is ignored, even where its own
- * signature cannot be read. The result says whether a directory-tagged label
+ * signature cannot be read. The tag is a String, so the same text written as a
+ * Token is another tag. The result says whether a directory-tagged label
  * was present and, where it was, the candidate for it, or a null value where
  * that label's signature could not be read.
  *
@@ -136,7 +139,7 @@ function tryBuildDirectoryCandidate (input, signature, directoryTag) {
   if (input !== null && input !== undefined) {
     for (const member of input.members) {
       if (member.value.isInnerList &&
-        member.value.getStringParameter('tag') === directoryTag) {
+        member.value.getStringOnlyParameter('tag') === directoryTag) {
         entry = member;
         break;
       }

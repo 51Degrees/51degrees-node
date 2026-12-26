@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
 const { evaluate } = require('../outcome');
 const { HEADER_SOURCE } = require('../signatureBase');
 const { parseDirectory } = require('../keyDirectory');
@@ -337,4 +338,74 @@ describe('One wait budget across a request', () => {
     expect(seen[0]).toBe(1000);
     expect(seen[1]).toBe(600);
   });
+});
+
+describe('Parameters written as a Token in place of a String', () => {
+  // RFC 9421 sections 2.3 and 2.1.2 make tag, alg, nonce and a component's key
+  // Strings, so the same text written as a Token is not the parameter.
+  const PARITY_COMPONENTS =
+    '"@authority" "@method" "@path" "signature-agent";key="agent1"';
+
+  test('a tag is not the Web Bot Auth tag', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: PARITY_INPUT.replace('tag="web-bot-auth"', 'tag=web-bot-auth')
+    }));
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('TagMismatch');
+    expect(outcome.webBotAuth).toBe(false);
+  });
+
+  test('an alg is absent, so an RSA key that names none settles none', async () => {
+    const { publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'rsa-key' };
+    const params = 'created=1735689600;expires=4889289600;keyid="rsa-key";' +
+      'tag="web-bot-auth"';
+    const cache = okCache(JSON.stringify({ keys: [jwk] }));
+    const asToken = await evaluate(ctx({
+      cache,
+      inputText: input(PARITY_COMPONENTS, params + ';alg=rsa-pss-sha512')
+    }));
+    expect(asToken.status).toBe('Unverified');
+    expect(asToken.reason).toBe('UnsupportedAlgorithm');
+    // The String names the algorithm, so the signature is checked.
+    const asString = await evaluate(ctx({
+      cache,
+      inputText: input(PARITY_COMPONENTS, params + ';alg="rsa-pss-sha512"')
+    }));
+    expect(asString.reason).toBe('SignatureMismatch');
+  });
+
+  test('a nonce has no value', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: PARITY_INPUT.replace('nonce="parity-nonce"', 'nonce=parity-nonce')
+    }));
+    expect(outcome.nonce).toBeNull();
+  });
+
+  test('a signature-agent key names no agent', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: PARITY_INPUT.replace('key="agent1"', 'key=agent1')
+    }));
+    expect(outcome.status).toBe('Unverified');
+    expect(outcome.reason).toBe('NoAgent');
+  });
+
+  for (const header of ['signature', 'signature-input']) {
+    test(`a ${header} key names no member to rebuild`, async () => {
+      const evaluateKey = (key) => {
+        const inputText = input(
+          `"@authority" "signature-agent";key="agent1" "${header}";key=${key}`,
+          VALID_PARAMS);
+        const evidence = {
+          ...PARITY_EVIDENCE,
+          'header.signature': SIGNATURE,
+          'header.signature-input': inputText
+        };
+        return evaluate(ctx({ inputText, getEvidence: (name) => evidence[name] }));
+      };
+      expect((await evaluateKey('sig1')).reason).toBe('ComponentUnavailable');
+      // The String names the member, so the base is built and checked.
+      expect((await evaluateKey('"sig1"')).reason).toBe('SignatureMismatch');
+    });
+  }
 });
