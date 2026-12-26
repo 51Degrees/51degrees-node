@@ -241,6 +241,25 @@ describe('Keys held for two lifetimes', () => {
     expect(result.resolved.isSuccess).toBe(false);
   });
 
+  test.each([[1999, true], [2000, false]])(
+    'at an age of %i ms with every fetch place taken, answer is %s',
+    async (age, answers) => {
+      let now = 1000;
+      const fetcher = fakeFetcher(() => now);
+      const cache = newCache(fetcher, () => now, { maxFetchesRunning: 1 });
+      await cache.lookup(AGENT);
+      // Another address takes the one place and keeps it.
+      fetcher.plans.push({ make: fetcher.defaultPlan, delayMs: 100 });
+      await cache.lookup({ ...AGENT, keyUrl: 'https://other.example/' });
+      now += age;
+      const { resolved } = await cache.lookup(AGENT);
+      expect(resolved.isSuccess).toBe(answers);
+      expect(fetcher.fetchCalls).toBe(2);
+      if (!answers) {
+        expect(resolved.failureReason).toMatch(/fetches were already running/);
+      }
+    });
+
   test('answer no longer where the refresh outlasts the wait', async () => {
     const result = await heldFor(2000, { ...fresh, delayMs: 60 });
     expect(result.pending).toBe(true);
