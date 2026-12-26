@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 const { DirectoryCache } = require('../directoryCache');
-const { succeeded, failed } = require('../fetcher');
+const { Fetcher, succeeded, failed } = require('../fetcher');
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -105,7 +105,10 @@ describe('Looking up a directory', () => {
     async () => {
       // A client that never settles would otherwise hold a fetch slot for the
       // life of the process, and enough of them would refuse every fetch.
-      const neverFetcher = { fetch: () => new Promise(() => {}) };
+      const neverFetcher = {
+        fetch: () => new Promise(() => {}),
+        timedOut: () => failed(1000, 'the fetch timed out')
+      };
       const cache = newCache(neverFetcher, () => 1000, {
         times: {
           lifetime: 1000,
@@ -148,6 +151,74 @@ describe('Looking up a directory', () => {
     expect(again.resolved.isSuccess).toBe(true);
     expect(fetcher.fetchCalls).toBe(1);
   });
+});
+
+describe('A fetch by a client that does not settle within the time limit', () => {
+  const CARD_URL = 'https://card.example/card';
+  const CARD_KEYS_URL = 'https://keys.example/jwks';
+  const cardAgent = { ...AGENT, agentType: 'cimd', keyUrl: CARD_URL };
+
+  // A cache over a client that answers the card and nothing else, with what is
+  // logged and a way to fail the requests that were not answered.
+  const stalled = () => {
+    const lines = [];
+    const unanswered = [];
+    const state = { now: 1000 };
+    const client = {
+      get: ({ url }) => url === CARD_URL
+        ? Promise.resolve({
+          status: 200,
+          url,
+          headers: [],
+          body: JSON.stringify({
+            client_id: CARD_URL, client_name: 'Bot', jwks_uri: CARD_KEYS_URL
+          })
+        })
+        : new Promise((resolve, reject) => unanswered.push(reject))
+    };
+    const clock = () => state.now;
+    const fetcher = new Fetcher({
+      client,
+      clock,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const cache = newCache(fetcher, clock, {
+      times: {
+        lifetime: 1000, negativeLifetime: 100, waitBudget: 5000, fetchTimeout: 40
+      }
+    });
+    return { cache, lines, state, unanswered };
+  };
+  const line = (level, url) => [level, expect.stringContaining(
+    `'${url}' could not be read because the fetch timed out`)];
+
+  test('is a warning once, and a debug message after that', async () => {
+    const { cache, lines, state } = stalled();
+    const { resolved } = await cache.lookup(AGENT);
+    expect(resolved.failureReason).toBe('the fetch timed out');
+    expect(lines).toEqual([line('warn', AGENT.keyUrl)]);
+    state.now += 200; // Past the negative lifetime.
+    await cache.lookup(AGENT);
+    expect(lines).toEqual([
+      line('warn', AGENT.keyUrl), line('debug', AGENT.keyUrl)]);
+  });
+
+  test('names the address of the keys where a card names them', async () => {
+    const { cache, lines } = stalled();
+    await cache.lookup(cardAgent);
+    expect(lines).toEqual([line('warn', CARD_KEYS_URL)]);
+  });
+
+  test.each([['directory', AGENT, AGENT.keyUrl], ['card', cardAgent, CARD_KEYS_URL]])(
+    'adds no line where the fetch of a %s fails after that', async (_, agent, url) => {
+      const { cache, lines, unanswered } = stalled();
+      await cache.lookup(agent);
+      unanswered.forEach((reject) => reject(new Error('the connection was lost')));
+      await delay(5);
+      expect(unanswered).toHaveLength(1);
+      expect(lines).toEqual([line('warn', url)]);
+    });
 });
 
 describe('Ageing and refreshing', () => {

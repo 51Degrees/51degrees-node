@@ -108,7 +108,8 @@ class DirectoryCache {
    * Builds the cache from its dependencies and cache periods.
    *
    * @param {object} options The cache's dependencies.
-   * @param {object} options.fetcher The fetcher, with `fetch` and `readInline`.
+   * @param {object} options.fetcher The fetcher, with `fetch`, `timedOut`,
+   * `logUnread` and `readInline`.
    * @param {Function} [options.clock] Reads the time in milliseconds.
    * @param {number} options.size The most directories held.
    * @param {object} options.times The cache periods, all in milliseconds:
@@ -197,9 +198,11 @@ class DirectoryCache {
       // The fetch is bounded by the fetch timeout here as well as in the
       // client, so a client that never settles frees its slot all the same,
       // rather than holding it for the life of the process.
+      const attempt = {};
       return await fetchWithLimit(
-        this.fetcher.fetch(url, agentType, deadline),
+        this.fetcher.fetch(url, agentType, deadline, attempt),
         this.times.fetchTimeout,
+        () => this.fetcher.timedOut(attempt),
         this.clock);
     } finally {
       this.running--;
@@ -341,16 +344,17 @@ function shorter (lifetime, maxAge) {
  *
  * @param {Promise<object>} promise The fetch.
  * @param {number} limitMs The longest to wait, in milliseconds.
+ * @param {Function} timedOut Gives the entry for a fetch stopped at the limit.
  * @param {Function} clock Reads the time in milliseconds.
  * @returns {Promise<object>} The directory entry.
  */
-function fetchWithLimit (promise, limitMs, clock) {
+function fetchWithLimit (promise, limitMs, timedOut, clock) {
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        resolve(failed(clock(), 'the fetch timed out'));
+        resolve(timedOut());
       }
     }, Math.min(limitMs, MAXIMUM_TIMER_MS));
     const finish = (entry) => {

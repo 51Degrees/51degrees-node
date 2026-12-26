@@ -187,10 +187,12 @@ class Fetcher {
    * @param {string} agentType The member type.
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds since the Unix epoch.
+   * @param {object} [attempt] Given the address the fetch is on and the kind of
+   * document asked for there, for the caller to stop the fetch with timedOut.
    * @returns {Promise<object>} The directory entry.
    */
-  async fetch (url, agentType, deadline) {
-    const attempt = { url, agentType };
+  async fetch (url, agentType, deadline, attempt = {}) {
+    Object.assign(attempt, { url, agentType });
     if (!isSafeUrl(url)) {
       return this.failed(attempt, 'the address may not be fetched', false);
     }
@@ -198,6 +200,19 @@ class Fetcher {
       return this.fetchCardAndKeys(attempt, deadline);
     }
     return this.fetchDirectory(attempt, deadline);
+  }
+
+  /**
+   * The entry for a fetch stopped at its time limit, once that has been logged.
+   * The fetch logs no failure of its own after this.
+   *
+   * @param {object} attempt The attempt given to fetch.
+   * @returns {object} The entry.
+   */
+  timedOut (attempt) {
+    const entry = this.failed(attempt, 'the fetch timed out');
+    attempt.stopped = true;
+    return entry;
   }
 
   /**
@@ -282,8 +297,8 @@ class Fetcher {
       return this.failed(
         attempt, 'the agent card names an address that may not be fetched', false);
     }
-    return this.fetchDirectory(
-      { url: card.jwksUri, agentType: AGENT_TYPE_JWKS_URI }, deadline, card);
+    Object.assign(attempt, { url: card.jwksUri, agentType: AGENT_TYPE_JWKS_URI });
+    return this.fetchDirectory(attempt, deadline, card);
   }
 
   /**
@@ -405,16 +420,20 @@ class Fetcher {
   }
 
   /**
-   * A failed directory entry, once the reason has been logged.
+   * A failed directory entry, once the reason has been logged, unless the fetch
+   * was stopped, which was logged then.
    *
-   * @param {{url: string, agentType: string}} attempt The address that was
-   * asked for, and the kind of document it was asked for as.
+   * @param {{url: string, agentType: string, stopped: (boolean|undefined)}}
+   * attempt The address that was asked for, the kind of document it was asked
+   * for as, and whether the fetch was stopped.
    * @param {string} reason Why the directory could not be read.
    * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
    * @returns {object} The entry.
    */
   failed (attempt, reason, tried = true) {
-    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, attempt, reason, tried);
+    if (!attempt.stopped) {
+      this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, attempt, reason, tried);
+    }
     return failed(this.clock(), reason);
   }
 

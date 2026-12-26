@@ -53,9 +53,19 @@ export class Fetcher {
      * @param {string} agentType The member type.
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds since the Unix epoch.
+     * @param {object} [attempt] Given the address the fetch is on and the kind of
+     * document asked for there, for the caller to stop the fetch with timedOut.
      * @returns {Promise<object>} The directory entry.
      */
-    fetch(url: string, agentType: string, deadline: number): Promise<object>;
+    fetch(url: string, agentType: string, deadline: number, attempt?: object): Promise<object>;
+    /**
+     * The entry for a fetch stopped at its time limit, once that has been logged.
+     * The fetch logs no failure of its own after this.
+     *
+     * @param {object} attempt The attempt given to fetch.
+     * @returns {object} The entry.
+     */
+    timedOut(attempt: object): object;
     /**
      * Read a directory the agent carried inline in a data: URI.
      *
@@ -126,10 +136,12 @@ export class Fetcher {
      */
     readBody(response: object): Buffer | null;
     /**
-     * A failed directory entry, once the reason has been logged.
+     * A failed directory entry, once the reason has been logged, unless the fetch
+     * was stopped, which was logged then.
      *
-     * @param {{url: string, agentType: string}} attempt The address that was
-     * asked for, and the kind of document it was asked for as.
+     * @param {{url: string, agentType: string, stopped: (boolean|undefined)}}
+     * attempt The address that was asked for, the kind of document it was asked
+     * for as, and whether the fetch was stopped.
      * @param {string} reason Why the directory could not be read.
      * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
@@ -137,6 +149,7 @@ export class Fetcher {
     failed(attempt: {
         url: string;
         agentType: string;
+        stopped: (boolean | undefined);
     }, reason: string, tried?: boolean): object;
     /**
      * Log a key directory or an agent card that could not be read. The first time
