@@ -738,6 +738,29 @@ describe('Agent signature element warns of a shared secret', () => {
       expect.stringContaining("key id 'two'")
     ]);
   });
+
+  // The key ids warned of, in order, where each of these is reported.
+  const warnedOf = (keyIds) => {
+    const element = new AgentSignatureElement();
+    const warned = [];
+    element._log = (level, message) => warned.push(/key id '(.*?)'/.exec(message)[1]);
+    for (const keyId of keyIds) {
+      element.reportSharedSecret('hmac-sha256', keyId);
+    }
+    expect(element._sharedSecretKeys.size).toBeLessThanOrEqual(1000);
+    return warned;
+  };
+
+  test('with the oldest of 1,000 key ids making room for the next', () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => `k${i}`);
+    // The last one takes the place of k0, so k1 is still held and k0 is not.
+    expect(warnedOf([...ids, 'k1', 'k0'])).toEqual([...ids, 'k0']);
+  });
+
+  test('with a key id cut to 200 characters and on one line', () => {
+    expect(warnedOf(['k'.repeat(300), 'a\\b'])).toEqual(
+      ['k'.repeat(200) + '...', 'a\\\\b']);
+  });
 });
 
 describe('Agent signature element answers a request with no signature', () => {

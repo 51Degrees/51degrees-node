@@ -209,7 +209,7 @@ class AgentSignatureElement extends FlowElement {
     }
     this._cardsByKeyUrl = null;
 
-    // The key ids a shared secret warning has been written for.
+    // The key ids a shared secret warning has been written for, as logged.
     this._sharedSecretKeys = new Set();
 
     this.registrationCallbacks.push((pipeline) => this.onRegistered(pipeline));
@@ -423,18 +423,26 @@ class AgentSignatureElement extends FlowElement {
 
   /**
    * Warn once for each key id of a signature made with a shared secret, which
-   * the protocol forbids and which points at a misconfigured agent.
+   * the protocol forbids and which points at a misconfigured agent. Where as
+   * many key ids are held as are remembered, the oldest makes room for the next.
    *
    * @param {string} algorithm The algorithm the signature was made with.
    * @param {string} keyId The key id the signature named.
    */
   reportSharedSecret (algorithm, keyId) {
-    if (algorithm === HMAC_SHA256 &&
-        this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
-        !this._sharedSecretKeys.has(keyId)) {
-      this._sharedSecretKeys.add(keyId);
-      this._log('warn', format(C.MESSAGE_SHARED_SECRET, algorithm, keyId));
+    if (algorithm !== HMAC_SHA256) {
+      return;
     }
+    const logged = loggable(keyId);
+    if (this._sharedSecretKeys.has(logged)) {
+      return;
+    }
+    if (this._sharedSecretKeys.size >= C.MAXIMUM_LOGGED_KEYS) {
+      const [oldest] = this._sharedSecretKeys;
+      this._sharedSecretKeys.delete(oldest);
+    }
+    this._sharedSecretKeys.add(logged);
+    this._log('warn', format(C.MESSAGE_SHARED_SECRET, algorithm, logged));
   }
 
   /**
