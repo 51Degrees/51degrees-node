@@ -51,6 +51,11 @@ const fakeFetcher = (clock) => {
       await plan.until;
       return plan.make(clock);
     },
+    // The message, address, reason, and whether a fetch was tried, of each line.
+    unread: [],
+    logUnread (...line) {
+      self.unread.push(line);
+    },
     readInline () {
       self.inlineCalls++;
       return succeeded({ keys: [{ id: 'inline' }] }, clock(), null);
@@ -279,6 +284,10 @@ describe('The running cap', () => {
     expect(result.resolved.isSuccess).toBe(false);
     expect(result.resolved.failureReason).toMatch(/fetches were already running/);
     expect(fetcher.fetchCalls).toBe(0);
+    // It was not tried, so it is logged and is no warning.
+    expect(fetcher.unread).toEqual([[
+      expect.stringContaining('key directory'), AGENT.keyUrl,
+      '0 fetches were already running', false]]);
   });
 });
 

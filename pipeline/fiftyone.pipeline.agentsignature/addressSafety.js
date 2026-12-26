@@ -26,6 +26,20 @@ const net = require('net');
 // even where that part is empty and a URL parser reports none.
 const USER_PART = /^\s*https:[/\\]*[^/?#\\]*@/i;
 
+// The code of the error a client rejects with where it connects to no address,
+// because none the host has may be fetched.
+const ADDRESS_REFUSED = 'ADDRESS_REFUSED';
+
+/**
+ * The error for a host that has no address that may be fetched.
+ *
+ * @param {string} message Why the fetch was refused.
+ * @returns {Error} The error, whose code is ADDRESS_REFUSED.
+ */
+function addressRefused (message) {
+  return Object.assign(new Error(message), { code: ADDRESS_REFUSED });
+}
+
 /**
  * Whether an address may be fetched. It must be HTTPS with no user
  * information, and a host written as an IP address must be globally reachable.
@@ -305,6 +319,8 @@ function splitIpv6Groups (segment) {
 }
 
 module.exports = {
+  ADDRESS_REFUSED,
+  addressRefused,
   isSafeUrl,
   isHttpsWithoutUserInfo,
   isGloballyReachableAddress

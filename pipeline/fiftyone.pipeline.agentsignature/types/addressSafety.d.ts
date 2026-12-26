@@ -1,3 +1,11 @@
+export const ADDRESS_REFUSED: "ADDRESS_REFUSED";
+/**
+ * The error for a host that has no address that may be fetched.
+ *
+ * @param {string} message Why the fetch was refused.
+ * @returns {Error} The error, whose code is ADDRESS_REFUSED.
+ */
+export function addressRefused(message: string): Error;
 /**
  * Whether an address may be fetched. It must be HTTPS with no user
  * information, and a host written as an IP address must be globally reachable.

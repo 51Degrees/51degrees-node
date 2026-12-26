@@ -768,6 +768,35 @@ describe('Agent signature element warns of a shared secret', () => {
   });
 });
 
+describe('Agent signature element logs an address that cannot be read', () => {
+  test('as a warning only where a fetch was tried', async () => {
+    const element = new AgentSignatureElement({
+      httpClient: { get: async () => { throw new Error('the network is down'); } },
+      clock: () => 1735689600000 + 1000
+    });
+    const pipeline = build(element);
+    const levels = [];
+    element._log = (level) => levels.push(level);
+    const request = async (origin) => {
+      const flowData = pipeline.createFlowData();
+      const evidence = {
+        ...PARITY_EVIDENCE, 'header.signature-agent': `agent1="${origin}"`
+      };
+      for (const key of Object.keys(evidence)) {
+        flowData.evidence.add(key, evidence[key]);
+      }
+      await flowData.process();
+      expect(reasonOf(flowData)).toBe('DirectoryUnavailable');
+    };
+    for (let i = 0; i < 1500; i++) {
+      await request(`https://10.0.${i >> 8}.${i & 255}`);
+    }
+    expect(levels).toEqual(new Array(1500).fill('debug'));
+    await request('https://agent.example');
+    expect(levels.slice(1500)).toEqual(['warn']);
+  });
+});
+
 describe('Agent signature element answers a request with no signature', () => {
   test('from the same values each time, which no reader can change', async () => {
     const element = new AgentSignatureElement();

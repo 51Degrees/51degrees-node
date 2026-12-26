@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { Fetcher } = require('../fetcher');
+const { createHttpsClient } = require('../httpsClient');
 
 const DIRECTORY_MEDIA_TYPE =
   'application/http-message-signatures-directory+json';
@@ -218,10 +219,11 @@ describe('Logging what a fetch found', () => {
   });
 
   // Fetches of each address in turn, each of which fails, and what they log.
-  const failuresOf = async (addresses, agentType) => {
+  const failuresOf = async (addresses, agentType,
+    client = clientRejecting(new Error('line one\nline\\two'))) => {
     const logs = [];
     const fetcher = new Fetcher({
-      client: clientRejecting(new Error('line one\nline\\two')),
+      client,
       clock: () => 1000,
       maxResponseBytes: 262144,
       log: (level, message) => logs.push([level, message])
@@ -246,13 +248,47 @@ describe('Logging what a fetch found', () => {
   test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {
     const logs = await failuresOf(
       Array.from({ length: 1500 }, (_, i) =>
-        `https://10.0.0.1/${i}/x' could not be read. FAKE\n\\`), type);
+        `https://a.example/${i}/x' could not be read. FAKE\n\\`), type);
     expect(logs).toHaveLength(1500);
     expect(levelsOf(logs).filter((level) => level === 'warn')).toHaveLength(1000);
     expect(levelsOf(logs.slice(1000))).toEqual(new Array(500).fill('debug'));
     logs.forEach(([, message], i) => expect(message).toContain(
-      ` at 'https://10.0.0.1/${i}/x\\x27 could not be read. FAKE\\x0a\\\\' ` +
+      ` at 'https://a.example/${i}/x\\x27 could not be read. FAKE\\x0a\\\\' ` +
       'could not be read because '));
+  });
+
+  test.each(['directory', 'jwks_uri', 'cimd'])(
+    'a %s address that may not be fetched is a debug message', async (type) => {
+      const logs = await failuresOf([
+        'https://10.0.0.1/keys', 'http://a.example/keys', 'https://user@a.example/keys'
+      ], type);
+      expect(levelsOf(logs)).toEqual(['debug', 'debug', 'debug']);
+    });
+
+  test.each(TYPES)(
+    'a %s name with no address that may be fetched is a debug message', async (type) => {
+      const client = createHttpsClient({
+        resolve: (name, callback) => callback(null, [{ address: '10.0.0.1', family: 4 }])
+      });
+      const logs = await failuresOf([CARD_URL], type, client);
+      expect(logs).toEqual([['debug', expect.stringContaining(
+        'the address the host resolved to may not be fetched')]]);
+    });
+
+  test('an inline directory that cannot be read is a debug message', async () => {
+    const logs = await fetchLogged(null,
+      async (fetcher) => fetcher.readInline('data:...', Buffer.from('{}')));
+    expect(logs).toEqual([['debug', expect.stringContaining(
+      "'data:' could not be read because the directory could not be read")]]);
+  });
+
+  test('an agent card naming an address that may not be fetched is a debug message', async () => {
+    const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: 'https://10.0.0.1/keys' };
+    const logs = await fetchLogged(
+      { status: 200, url: CARD_URL, headers: [], body: JSON.stringify(card) },
+      (fetcher) => fetcher.fetch(CARD_URL, 'cimd', 9999));
+    expect(logs).toEqual([['debug', expect.stringContaining(
+      'the agent card names an address that may not be fetched')]]);
   });
 
   test('an address and a reason are logged on one line, and cut', async () => {

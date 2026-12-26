@@ -24,7 +24,7 @@ const https = require('https');
 const net = require('net');
 const dns = require('dns');
 
-const { isGloballyReachableAddress } = require('./addressSafety');
+const { addressRefused, isGloballyReachableAddress } = require('./addressSafety');
 
 /**
  * The HTTP client the element uses where a host supplies none, so an element
@@ -85,7 +85,7 @@ function checkedLookup (resolve) {
       const safe = list.filter((entry) =>
         isGloballyReachableAddress(entry.address));
       if (safe.length === 0) {
-        done(new Error('the address the host resolved to may not be fetched'));
+        done(addressRefused('the address the host resolved to may not be fetched'));
         return;
       }
       if (wantAll) {
@@ -136,7 +136,7 @@ function performGet (requestOptions, request, lookup) {
     // checked here.
     const isLiteral = net.isIP(hostname) !== 0;
     if (isLiteral && !isGloballyReachableAddress(hostname)) {
-      settle(reject, new Error('the address may not be fetched'));
+      settle(reject, addressRefused('the address may not be fetched'));
       return;
     }
     const clientRequest = request({

@@ -20,7 +20,9 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { MAXIMUM_TIMER_MS } = require('./constants');
+const {
+  MAXIMUM_TIMER_MS, MESSAGE_DIRECTORY_FETCH_FAILED
+} = require('./constants');
 const { failed } = require('./fetcher');
 
 // No more than this many fetches run at once, because the sender chooses the
@@ -184,8 +186,9 @@ class DirectoryCache {
    */
   async load (url, agentType) {
     if (this.running >= this.maxFetchesRunning) {
-      return failed(EARLIEST_TIME,
-        `${this.maxFetchesRunning} fetches were already running`);
+      const reason = `${this.maxFetchesRunning} fetches were already running`;
+      this.fetcher.logUnread(MESSAGE_DIRECTORY_FETCH_FAILED, url, reason, false);
+      return failed(EARLIEST_TIME, reason);
     }
     this.running++;
     try {

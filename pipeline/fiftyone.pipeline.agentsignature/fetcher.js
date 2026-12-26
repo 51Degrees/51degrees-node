@@ -22,7 +22,7 @@
 
 const crypto = require('crypto');
 
-const { isSafeUrl } = require('./addressSafety');
+const { ADDRESS_REFUSED, isSafeUrl } = require('./addressSafety');
 const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
 const { parseAgentCard } = require('./agentCard');
 const {
@@ -181,7 +181,7 @@ class Fetcher {
    */
   async fetch (url, agentType, deadline) {
     if (!isSafeUrl(url)) {
-      return this.failed(url, 'the address may not be fetched');
+      return this.failed(url, 'the address may not be fetched', false);
     }
     if (agentType === AGENT_TYPE_CIMD) {
       return this.fetchCardAndKeys(url, deadline);
@@ -201,7 +201,8 @@ class Fetcher {
     const name = 'data:';
     const directory = parseDirectory(content.toString('utf8'));
     if (directory === null) {
-      return this.failed(name, 'the directory could not be read');
+      // Nothing was fetched, so this is no failed fetch to warn of.
+      return this.failed(name, 'the directory could not be read', false);
     }
     this.logKeyTimes(name, directory);
     return succeeded(directory, this.clock(), null);
@@ -212,7 +213,7 @@ class Fetcher {
     try {
       response = await this.send(url, DIRECTORY_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.failed(url, reasonText(reason));
+      return this.failed(url, reasonText(reason), wasTried(reason));
     }
     const refused = refusal(response, url);
     if (refused !== null) {
@@ -248,9 +249,10 @@ class Fetcher {
    * @returns {Promise<object>} The directory entry, carrying the card.
    */
   async fetchCardAndKeys (url, deadline) {
-    const { card, reason } = await this.readCard(url, deadline);
+    const { card, reason, tried } = await this.readCard(url, deadline);
     if (card === null) {
-      return this.failed(url, `the agent card could not be read because ${reason}`);
+      return this.failed(
+        url, `the agent card could not be read because ${reason}`, tried);
     }
     if (card.jwks !== null) {
       this.logKeyTimes(url, card.jwks);
@@ -262,7 +264,8 @@ class Fetcher {
     // The card was fetched because of a header the sender wrote, so the address
     // it names is checked as the header's own is.
     if (!isSafeUrl(card.jwksUri)) {
-      return this.failed(url, 'the agent card names an address that may not be fetched');
+      return this.failed(
+        url, 'the agent card names an address that may not be fetched', false);
     }
     return this.fetchDirectory(card.jwksUri, AGENT_TYPE_JWKS_URI, deadline, card);
   }
@@ -276,9 +279,9 @@ class Fetcher {
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
    */
   async fetchCard (url, deadline) {
-    const { card, reason } = await this.readCard(url, deadline);
+    const { card, reason, tried } = await this.readCard(url, deadline);
     if (card === null) {
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, url, reason);
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, url, reason, tried);
     }
     return card;
   }
@@ -289,26 +292,31 @@ class Fetcher {
    *
    * @param {string} url The agent card's address.
    * @param {number} deadline The time the fetch is abandoned at.
-   * @returns {Promise<{card: (object|null), reason: (string|null)}>} The card,
-   * or null and the reason it could not be read.
+   * @returns {Promise<{card: (object|null), reason: (string|null),
+   * tried: boolean}>} The card, or null and the reason it could not be read, and
+   * whether a fetch of it was tried.
    */
   async readCard (url, deadline) {
     let response;
     try {
       response = await this.send(url, JSON_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return { card: null, reason: reasonText(reason) };
+      return { card: null, reason: reasonText(reason), tried: wasTried(reason) };
     }
     const refused = refusal(response, url);
     if (refused !== null) {
-      return { card: null, reason: refused };
+      return { card: null, reason: refused, tried: true };
     }
     const body = this.readBody(response);
     if (body === null) {
-      return { card: null, reason: 'the document was too long to read' };
+      return { card: null, reason: 'the document was too long to read', tried: true };
     }
     const card = parseAgentCard(body.toString('utf8'), url);
-    return { card, reason: card === null ? 'it is not an agent card' : null };
+    return {
+      card,
+      reason: card === null ? 'it is not an agent card' : null,
+      tried: true
+    };
   }
 
   /**
@@ -384,25 +392,29 @@ class Fetcher {
    *
    * @param {string} url The address that was asked for.
    * @param {string} reason Why the directory could not be read.
+   * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
    * @returns {object} The entry.
    */
-  failed (url, reason) {
-    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason);
+  failed (url, reason, tried = true) {
+    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason, tried);
     return failed(this.clock(), reason);
   }
 
   /**
    * Log a key directory or an agent card that could not be read. The first time
-   * for each address is a warning, for as many addresses as are remembered, and
-   * every other time is a debug message.
+   * a fetch of each address was tried is a warning, for as many addresses as are
+   * remembered, and every other time is a debug message. One that was refused,
+   * so was never tried, is a debug message and is not remembered.
    *
    * @param {string} message The message template.
    * @param {string} url The address that was asked for.
    * @param {string} reason Why it could not be read.
+   * @param {boolean} tried Whether a fetch was tried.
    */
-  logUnread (message, url, reason) {
+  logUnread (message, url, reason, tried) {
     const address = loggable(url);
-    const warns = this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
+    const warns = tried &&
+      this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
       !this.warnedAddresses.has(address);
     if (warns) {
       this.warnedAddresses.add(address);
@@ -435,6 +447,17 @@ class Fetcher {
       this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, loggable(url)));
     }
   }
+}
+
+/**
+ * Whether a fetch that failed was tried, which it was unless the client refused
+ * every address of the host.
+ *
+ * @param {*} reason What the client rejected with.
+ * @returns {boolean} Whether the fetch was tried.
+ */
+function wasTried (reason) {
+  return !(reason instanceof Error) || reason.code !== ADDRESS_REFUSED;
 }
 
 /**

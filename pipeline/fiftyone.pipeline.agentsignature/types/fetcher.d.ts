@@ -85,12 +85,14 @@ export class Fetcher {
      *
      * @param {string} url The agent card's address.
      * @param {number} deadline The time the fetch is abandoned at.
-     * @returns {Promise<{card: (object|null), reason: (string|null)}>} The card,
-     * or null and the reason it could not be read.
+     * @returns {Promise<{card: (object|null), reason: (string|null),
+     * tried: boolean}>} The card, or null and the reason it could not be read, and
+     * whether a fetch of it was tried.
      */
     readCard(url: string, deadline: number): Promise<{
         card: (object | null);
         reason: (string | null);
+        tried: boolean;
     }>;
     /**
      * Read the addresses of the agent cards a registry lists. A registry is a
@@ -119,19 +121,22 @@ export class Fetcher {
      *
      * @param {string} url The address that was asked for.
      * @param {string} reason Why the directory could not be read.
+     * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
      */
-    failed(url: string, reason: string): object;
+    failed(url: string, reason: string, tried?: boolean): object;
     /**
      * Log a key directory or an agent card that could not be read. The first time
-     * for each address is a warning, for as many addresses as are remembered, and
-     * every other time is a debug message.
+     * a fetch of each address was tried is a warning, for as many addresses as are
+     * remembered, and every other time is a debug message. One that was refused,
+     * so was never tried, is a debug message and is not remembered.
      *
      * @param {string} message The message template.
      * @param {string} url The address that was asked for.
      * @param {string} reason Why it could not be read.
+     * @param {boolean} tried Whether a fetch was tried.
      */
-    logUnread(message: string, url: string, reason: string): void;
+    logUnread(message: string, url: string, reason: string, tried: boolean): void;
     /**
      * No card addresses, once the reason has been logged.
      *
