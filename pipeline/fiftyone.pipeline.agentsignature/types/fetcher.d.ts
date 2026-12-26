@@ -18,6 +18,8 @@ export class Fetcher {
      * takes a request and resolves with a response or rejects with a reason.
      * @param {Function} [options.clock] Reads the time in milliseconds since the
      * Unix epoch.
+     * @param {Function} [options.monotonicClock] Reads a time in milliseconds
+     * that setting the system clock does not move.
      * @param {number} options.maxResponseBytes The most of a body that is read.
      * @param {string} [options.userAgent] The User-Agent header value.
      * @param {Function} [options.log] Writes a message at a log level.
@@ -27,6 +29,7 @@ export class Fetcher {
             get: Function;
         };
         clock?: Function;
+        monotonicClock?: Function;
         maxResponseBytes: number;
         userAgent?: string;
         log?: Function;
@@ -35,6 +38,7 @@ export class Fetcher {
         get: Function;
     };
     clock: Function;
+    monotonicClock: Function;
     maxResponseBytes: number;
     userAgent: string;
     log: Function;

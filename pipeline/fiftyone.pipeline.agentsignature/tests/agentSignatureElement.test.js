@@ -764,9 +764,12 @@ describe('Agent signature element warns of a shared secret', () => {
 
   test('again after an hour, when the key ids warned of are forgotten', () => {
     const HOUR = 60 * 60 * 1000;
-    const START = 1735689600000;
+    const START = 5000;
     let now = START;
-    const element = new AgentSignatureElement({ clock: () => now });
+    let system = 1735689600000;
+    const element = new AgentSignatureElement({
+      clock: () => system, monotonicClock: () => now
+    });
     const levels = [];
     element._log = (level) => levels.push(level);
     const levelOf = (keyId) => {
@@ -780,6 +783,12 @@ describe('Agent signature element warns of a shared secret', () => {
     expect(['k0', 'new'].map(levelOf)).toEqual(['debug', 'debug']);
     now = START + HOUR;
     expect(['k0', 'new', 'k0'].map(levelOf)).toEqual(['warn', 'warn', 'debug']);
+    // The system clock set back does not move the hour.
+    system -= 24 * HOUR;
+    now = START + 2 * HOUR - 1;
+    expect(levelOf('k0')).toBe('debug');
+    now = START + 2 * HOUR;
+    expect(levelOf('k0')).toBe('warn');
   });
 
   test('with a key id cut to 200 characters and on one line', () => {

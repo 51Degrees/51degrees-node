@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 
 const { ADDRESS_REFUSED, isSafeUrl } = require('./addressSafety');
 const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
@@ -155,6 +156,8 @@ class Fetcher {
    * takes a request and resolves with a response or rejects with a reason.
    * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
+   * @param {Function} [options.monotonicClock] Reads a time in milliseconds
+   * that setting the system clock does not move.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
    * @param {Function} [options.log] Writes a message at a log level.
@@ -162,12 +165,13 @@ class Fetcher {
   constructor (options) {
     this.client = options.client;
     this.clock = options.clock || (() => Date.now());
+    this.monotonicClock = options.monotonicClock || (() => performance.now());
     this.maxResponseBytes = options.maxResponseBytes;
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
     // The addresses a warning has been written for, as they were logged, and
-    // when the first of them was, in milliseconds since the Unix epoch.
+    // when the first of them was, by the monotonic clock.
     this.warnedAddresses = new Set();
     this.warnedSince = 0;
   }
@@ -418,7 +422,7 @@ class Fetcher {
    */
   logUnread (message, url, reason, tried) {
     const address = loggable(url);
-    const now = this.clock();
+    const now = this.monotonicClock();
     if (now - this.warnedSince >= WARNINGS_RESET_MS) {
       this.warnedAddresses.clear();
     }

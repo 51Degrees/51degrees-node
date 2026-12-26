@@ -259,17 +259,18 @@ describe('Logging what a fetch found', () => {
 
   test('the addresses warned of are forgotten after an hour', async () => {
     const HOUR = 60 * 60 * 1000;
-    const START = 1735689600000;
+    const START = 5000;
     let now = START;
     const levels = [];
     const fetcher = new Fetcher({
       client: clientRejecting(new Error('the network is down')),
-      clock: () => now,
+      clock: () => 0,
+      monotonicClock: () => now,
       maxResponseBytes: 262144,
       log: (level) => levels.push(level)
     });
     const levelOf = async (name) => {
-      await fetcher.fetch(`https://${name}.example/keys`, 'directory', now + 1000);
+      await fetcher.fetch(`https://${name}.example/keys`, 'directory', 1000);
       return levels.pop();
     };
     for (let i = 0; i < 1000; i++) {
@@ -287,6 +288,30 @@ describe('Logging what a fetch found', () => {
     expect(await levelOf('new')).toBe('debug');
     now = START + 2 * HOUR;
     expect(await levelOf('new')).toBe('warn');
+  });
+
+  test('the system clock set back does not move the hour of the addresses', async () => {
+    const HOUR = 60 * 60 * 1000;
+    let system = 1735689600000;
+    let now = 5000;
+    const levels = [];
+    const fetcher = new Fetcher({
+      client: clientRejecting(new Error('the network is down')),
+      clock: () => system,
+      monotonicClock: () => now,
+      maxResponseBytes: 262144,
+      log: (level) => levels.push(level)
+    });
+    const level = async () => {
+      await fetcher.fetch('https://a.example/keys', 'directory', system + 1000);
+      return levels.pop();
+    };
+    expect(await level()).toBe('warn');
+    system -= 24 * HOUR;
+    now += HOUR - 1;
+    expect(await level()).toBe('debug');
+    now += 1;
+    expect(await level()).toBe('warn');
   });
 
   test.each(['directory', 'jwks_uri', 'cimd'])(

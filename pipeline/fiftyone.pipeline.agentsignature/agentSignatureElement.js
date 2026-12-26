@@ -20,6 +20,8 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
+
 const {
   FlowElement,
   ElementDataDictionary,
@@ -136,6 +138,9 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
+    // What was warned of is remembered by a clock that setting the system clock
+    // does not move.
+    this.monotonicClock = options.monotonicClock || (() => performance.now());
     // A configuration read from text may give a number or a flag as a string,
     // so each is read for its type. A period or a size that cannot be used is
     // refused here, so a mistake in the settings is found when the element is
@@ -162,6 +167,7 @@ class AgentSignatureElement extends FlowElement {
     const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
+      monotonicClock: this.monotonicClock,
       maxResponseBytes: sizeOf(
         options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
     };
@@ -216,7 +222,7 @@ class AgentSignatureElement extends FlowElement {
     this._cardsByKeyUrl = null;
 
     // The key ids a shared secret warning has been written for, as logged, and
-    // when the first of them was, in milliseconds since the Unix epoch.
+    // when the first of them was, by the monotonic clock.
     this._sharedSecretKeys = new Set();
     this._sharedSecretSince = 0;
 
@@ -444,7 +450,7 @@ class AgentSignatureElement extends FlowElement {
       return;
     }
     const logged = loggable(keyId);
-    const now = this.clock();
+    const now = this.monotonicClock();
     if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
       this._sharedSecretKeys.clear();
     }
