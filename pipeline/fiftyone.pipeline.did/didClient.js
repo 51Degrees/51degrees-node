@@ -1480,10 +1480,7 @@ function hideValues (text, values) {
   if (typeof text !== 'string' || forms.size === 0) {
     return text;
   }
-  const hidden = new RegExp([...forms]
-    .sort((a, b) => b.length - a.length)
-    .map((form) => form.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))
-    .join('|'), 'gi');
+  const hidden = [...forms].sort((a, b) => b.length - a.length);
   let result = text;
   const parsed = tryParseJson(result);
   if (parsed !== null && typeof parsed === 'object') {
@@ -1497,7 +1494,42 @@ function hideValues (text, values) {
       result = JSON.stringify(cleaned);
     }
   }
-  return result.replace(hidden, HIDDEN);
+  return replaceForms(result, hidden, HIDDEN);
+}
+
+/**
+ * The text with each form replaced, in upper or lower case. The forms are
+ * searched for and not made into an expression, because a sealed result can
+ * be any length, and the error for an expression that is too long quotes
+ * all of it.
+ *
+ * @param {string} text the text
+ * @param {string[]} forms the forms to find, none of them empty, the ones to
+ * find first before the others
+ * @param {string} replacement what to write in place of each
+ * @returns {string} the text without them
+ */
+function replaceForms (text, forms, replacement) {
+  // Only A to Z change, so each character stays at the same place.
+  const lower = (value) =>
+    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  let result = text;
+  for (const form of forms) {
+    const within = lower(result);
+    const sought = lower(form);
+    let kept = '';
+    let from = 0;
+    let at = within.indexOf(sought);
+    while (at !== -1) {
+      kept += result.slice(from, at) + replacement;
+      from = at + sought.length;
+      at = within.indexOf(sought, from);
+    }
+    if (from > 0) {
+      result = kept + result.slice(from);
+    }
+  }
+  return result;
 }
 
 /**
@@ -1519,12 +1551,12 @@ function licenseKeysOf (setting) {
  * included.
  *
  * @param {*} parsed the decoded JSON
- * @param {RegExp} hidden finds the values
+ * @param {string[]} hidden the forms to find, longest first
  * @returns {*} the decoded JSON with the values left out
  */
 function hideInJson (parsed, hidden) {
   if (typeof parsed === 'string') {
-    return parsed.replace(hidden, HIDDEN);
+    return replaceForms(parsed, hidden, HIDDEN);
   }
   if (Array.isArray(parsed)) {
     return parsed.map((item) => hideInJson(item, hidden));
