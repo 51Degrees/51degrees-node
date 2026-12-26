@@ -457,7 +457,7 @@ describe('Agent signature element follows the specification rulings', () => {
   });
 
   test('a component covered twice is Malformed', async () => {
-    // RFC 9421 section 2.5 has each covered component appear once. The same
+    // RFC 9421 section 2.1 has each covered component appear once. The same
     // component listed twice makes the signature Malformed, not a base that
     // cannot be built and so reported as a component that is unavailable.
     const element = new AgentSignatureElement({

@@ -153,6 +153,30 @@ describe('Parameter and time outcomes', () => {
   });
 });
 
+describe('A component covered twice', () => {
+  // The repeat is checked before anything else about the signature, so it is
+  // Malformed whatever else the signature lacks.
+  const TWICE = '"@authority" "@authority" "signature-agent";key="agent1"';
+  const cases = {
+    'no keyid': [TWICE, 'created=1735689600;expires=4889289600;tag="web-bot-auth"'],
+    'an expires in the past':
+      [TWICE, `created=900000000;expires=1000000000;keyid="${KEYID}";tag="web-bot-auth"`],
+    'no covered signature-agent': ['"@authority" "@authority"', VALID_PARAMS],
+    'nothing tying it to the request':
+      ['"@method" "@method" "signature-agent";key="agent1"', VALID_PARAMS],
+    'an identifier that is not a String':
+      ['"@authority" x x "signature-agent";key="agent1"', VALID_PARAMS]
+  };
+  for (const [name, [components, params]] of Object.entries(cases)) {
+    test(`is Malformed with ${name}`, async () => {
+      const outcome = await evaluate(ctx({ inputText: input(components, params) }));
+      expect(outcome.status).toBe('Invalid');
+      expect(outcome.reason).toBe('Malformed');
+      expect(outcome.webBotAuth).toBe(true);
+    });
+  }
+});
+
 describe('Binding and agent outcomes', () => {
   test('no covered Signature-Agent is NoAgent', async () => {
     const outcome = await evaluate(ctx({

@@ -130,8 +130,8 @@ async function evaluate (context) {
 
 /**
  * Take one signature through the checks, from its parameters to the check
- * against the key the agent publishes. The numbered steps follow the .NET
- * reference's decision tree in order.
+ * against the key the agent publishes. The numbers are those of the steps
+ * in the specification's process, taken in its order.
  *
  * @param {object} context The evaluation context, with evidence, cache, clock
  * and settings.
@@ -147,7 +147,13 @@ async function evaluateCandidate (
   outcome.nonce = candidate.nonce;
   outcome.algorithm = candidate.algorithm;
 
-  // 1. A time outside the range the element can hold is not a time at all.
+  // 4. RFC 9421 section 2.1 has each component identifier occur only once.
+  // This is checked before anything else about the signature.
+  if (coversAComponentTwice(candidate)) {
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+  }
+
+  // 5. A time outside the range the element can hold is not a time at all.
   if (candidate.created !== null && fromUnixSeconds(candidate.created) === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
   }
@@ -157,21 +163,21 @@ async function evaluateCandidate (
   outcome.created = candidate.created;
   outcome.expires = candidate.expires;
 
-  // 2. The created, expires and keyid parameters are all required.
+  // 6. The created, expires and keyid parameters are all required.
   const keyId = candidate.keyId;
   if (candidate.created === null || candidate.expires === null ||
       keyId === null || keyId === '') {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MISSING_PARAMETER);
   }
 
-  // 3. The times must be within the clock skew, and no longer than the
+  // 7. The times must be within the clock skew, and no longer than the
   // configured maximum lifetime.
   const timeReason = checkTimes(context, candidate.created, candidate.expires);
   if (timeReason !== null) {
     return fail(outcome, C.STATUS_INVALID, timeReason);
   }
 
-  // 4. The signature must cover a Signature-Agent member, or there is nowhere
+  // 8. The signature must cover a Signature-Agent member, or there is nowhere
   // to fetch a key from.
   const agent = findAgent(candidate, agents);
   if (agent === null) {
@@ -179,24 +185,19 @@ async function evaluateCandidate (
   }
   outcome.agent = agent.value;
 
-  // 5. A key set carried in the header is chosen by whoever sent the request,
+  // 9. A key set carried in the header is chosen by whoever sent the request,
   // so it is accepted only where the element is set to.
   if (agent.inlineDirectory !== null && !context.allowInlineDirectory) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_INLINE_DIRECTORY);
   }
 
-  // 6. A signature covering neither @authority nor @target-uri could be
+  // 10. A signature covering neither @authority nor @target-uri could be
   // replayed here from anywhere else.
   if (!coversTheRequest(candidate)) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_UNBOUND_SIGNATURE);
   }
 
-  // 6b. A component covered more than once makes the signature Malformed.
-  if (coversAComponentTwice(candidate)) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
-  }
-
-  // 7. The signature base must be rebuildable from the evidence held, and no
+  // 11. The signature base must be rebuildable from the evidence held, and no
   // larger than the size the element checks.
   const base = buildSignatureBase(candidate, resolve);
   if (base.tooLarge) {
@@ -206,7 +207,7 @@ async function evaluateCandidate (
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
   }
 
-  // 8-9. Fetch the key directory. A request waits for its fetches for one
+  // 12. Fetch the key directory. A request waits for its fetches for one
   // budget in total, so each wait is bounded by the time left to the shared
   // deadline, not a fresh budget of its own.
   const lookup = await context.cache.lookup(agent, remainingBudget(context));
@@ -232,18 +233,18 @@ async function evaluateCandidate (
     applyCard(outcome, card);
   }
 
-  // 10. The directory must hold the key the signature names.
+  // 12. The directory must hold the key the signature names.
   const key = findKey(directory, keyId);
   if (key === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_UNKNOWN_KEY);
   }
 
-  // 11. The key must have been valid when the signature was created.
+  // 12. The key must have been valid when the signature was created.
   if (!isValidAt(key, candidate.created)) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_KEY_EXPIRED);
   }
 
-  // 12. The algorithm must be one the element verifies. The resolved name is
+  // 13. The algorithm must be one the element verifies. The resolved name is
   // reported whether it is supported or not.
   const algorithm = resolveAlgorithm(key, candidate.algorithm);
   outcome.algorithm = algorithm.name;
@@ -251,12 +252,12 @@ async function evaluateCandidate (
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_UNSUPPORTED_ALGORITHM);
   }
 
-  // 13. The signature must check out against the key.
+  // 14. The signature must check out against the key.
   if (!verify(algorithm.name, asciiBytes(base.text), candidate.signature, keyToJwk(key))) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_SIGNATURE_MISMATCH);
   }
 
-  // 14. The signature is verified.
+  // The signature is verified.
   outcome.status = C.STATUS_VERIFIED;
   outcome.reason = C.REASON_VERIFIED;
   return outcome;
