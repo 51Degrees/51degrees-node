@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { MAXIMUM_TIMER_MS } = require('./constants');
 const { failed } = require('./fetcher');
 
 // No more than this many fetches run at once, because the sender chooses the
@@ -65,7 +66,8 @@ class Pending {
 
   /**
    * Wait for the result for at most `budget` milliseconds, returning null
-   * where it is still being worked out after that.
+   * where it is still being worked out after that. A budget longer than a Node
+   * timer can run for is held to that, about 24.8 days.
    *
    * @param {number} budget The wait budget in milliseconds.
    * @returns {Promise<object|null>} The result, or null where it is not ready.
@@ -76,7 +78,8 @@ class Pending {
     }
     let timer;
     const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve(TIMED_OUT), budget);
+      timer = setTimeout(
+        () => resolve(TIMED_OUT), Math.min(budget, MAXIMUM_TIMER_MS));
     });
     try {
       const result = await Promise.race([this.promise, timeout]);
@@ -345,7 +348,7 @@ function fetchWithLimit (promise, limitMs, clock) {
         settled = true;
         resolve(failed(clock(), 'the fetch timed out'));
       }
-    }, limitMs);
+    }, Math.min(limitMs, MAXIMUM_TIMER_MS));
     const finish = (entry) => {
       if (!settled) {
         settled = true;

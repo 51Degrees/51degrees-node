@@ -40,8 +40,8 @@ These periods and sizes can be set too. A period is a number of milliseconds fro
 | `cacheSize` | 1,000 | The most key directories held. |
 | `cacheLifetime` | 86,400,000 (24 hours) | How long a directory is used before it is fetched again. A response that asks for less with `max-age` gets less. A directory past this answers while a fresh copy is fetched, until it is two lifetimes old. |
 | `negativeCacheLifetime` | 300,000 (five minutes) | How long a failed fetch is remembered. |
-| `waitBudget` | 350 | The longest one request waits for keys and cards in all. |
-| `fetchTimeout` | 5,000 | The longest one fetch may take. |
+| `waitBudget` | 350 | The longest one request waits for keys and cards in all. More than 2,147,483,647 (about 24.8 days) counts as that. |
+| `fetchTimeout` | 5,000 | The longest one fetch may take. More than 2,147,483,647 (about 24.8 days) counts as that. |
 | `clockSkew` | 60,000 | How far the created and expires times may be from this machine's clock. |
 | `maxLifetime` | 0 | The longest a signature may be valid for, where 0 sets no limit. |
 | `maxResponseBytes` | 262,144 | The longest directory, card, or registry read, in bytes. |

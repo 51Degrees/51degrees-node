@@ -276,3 +276,25 @@ describe('The number of directories held', () => {
     expect(cache.slots.size).toBe(2);
   });
 });
+
+describe('A period longer than a Node timer can run for', () => {
+  // Thirty days, where a Node timer runs for at most about 24.8.
+  const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+  const lookUp = (times) => {
+    const fetcher = fakeFetcher(() => 1000);
+    fetcher.plans.push({ make: fetcher.defaultPlan, delayMs: 40 });
+    return newCache(fetcher, () => 1000, {
+      times: { lifetime: 1000, negativeLifetime: 100, ...times }
+    }).lookup(AGENT);
+  };
+
+  test('is waited for as the wait budget', async () => {
+    const result = await lookUp({ waitBudget: THIRTY_DAYS, fetchTimeout: 5000 });
+    expect(result.resolved.isSuccess).toBe(true);
+  });
+
+  test('is waited for as the fetch timeout', async () => {
+    const result = await lookUp({ waitBudget: 1000, fetchTimeout: THIRTY_DAYS });
+    expect(result.resolved.isSuccess).toBe(true);
+  });
+});
