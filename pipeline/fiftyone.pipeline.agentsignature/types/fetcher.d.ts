@@ -52,8 +52,9 @@ export class Fetcher {
     };
     /**
      * Fetch the keys at `url` for a member of type `agentType`, abandoning the
-     * fetch at `deadline`. Never throws on what the response holds, and gives a
-     * failed entry for anything that goes wrong.
+     * fetch at `deadline`. Gives a failed entry for anything that goes wrong, and
+     * rejects only where the client gives no response, or one that is not in the
+     * form it should be, which the caller logs through abandoned.
      *
      * @param {string} url The address to fetch.
      * @param {string} agentType The member type.
@@ -67,7 +68,7 @@ export class Fetcher {
     fetch(url: string, agentType: string, deadline: number, attempt?: object): Promise<object>;
     /**
      * The entry for a fetch the caller gives up, once that has been logged. The
-     * fetch is not cancelled, but logs no failure of its own after this.
+     * fetch is not canceled, but logs no failure of its own after this.
      *
      * @param {object} attempt The attempt given to fetch.
      * @param {string} reason Why the fetch was given up.

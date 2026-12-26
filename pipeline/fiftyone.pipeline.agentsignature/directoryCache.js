@@ -338,7 +338,7 @@ function shorter (lifetime, maxAge) {
 
 /**
  * The entry the fetch resolves to, or a failed entry where it does not settle
- * within the limit. The fetch is not cancelled, but its slot is freed, so a
+ * within the limit. The fetch is not canceled, but its slot is freed, so a
  * client that never settles cannot hold a fetch slot for ever.
  *
  * @param {Promise<object>} promise The fetch.

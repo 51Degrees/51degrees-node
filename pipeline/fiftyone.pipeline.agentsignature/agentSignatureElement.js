@@ -810,7 +810,7 @@ function settlesWithin (promise, limitMs) {
 
 /**
  * The cards the promise resolves to, or null where the wait budget runs out
- * first. The load is not cancelled, so a later request reads the cards it goes
+ * first. The load is not canceled, so a later request reads the cards it goes
  * on to produce. The load never rejects, but a rejection is treated as no
  * cards all the same.
  *
