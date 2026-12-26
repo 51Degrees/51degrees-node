@@ -20,8 +20,10 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { Readable } = require('stream');
 const core = require('fiftyone.pipeline.core');
 const AgentSignatureElement = require('../agentSignatureElement');
+const { addressRefused } = require('../addressSafety');
 const { Fetcher, parseRegistry } = require('../fetcher');
 
 const DIRECTORY_URL =
@@ -244,8 +246,27 @@ describe('Reading the registries once', () => {
       expect(propertyOf(flowData, 'agentsignaturename')).toBeNull();
       // The reading has ended, so a later request does not wait for it.
       expect((await element._cardsByKeyUrl).size).toBe(0);
-      expect(warnings).toEqual([expect.stringContaining('40 ms')]);
+      expect(warnings).toEqual([expect.stringContaining(
+        `'${REGISTRY_URL}' could not be read because the fetch timed out.`)]);
     });
+
+  test('a registry that answers after the time is up has no card asked for', async () => {
+    const asked = [];
+    let answer;
+    const { element } = await read({
+      get: (request) => {
+        asked.push(request.url);
+        return request.url === REGISTRY_URL
+          ? new Promise((resolve) => { answer = resolve; })
+          : registryClient().get(request);
+      }
+    });
+    const cards = await element._cardsByKeyUrl;
+    answer(ok(REGISTRY_URL, 'text/plain', CARD_URL));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asked).toEqual([DIRECTORY_URL, REGISTRY_URL]);
+    expect(cards.size).toBe(0);
+  });
 
   test('a log listener that throws does not end the reading', async () => {
     const element = new AgentSignatureElement({
@@ -268,5 +289,228 @@ describe('Reading the registries once', () => {
         : registryClient().get(request)
     });
     expect(warnings).toEqual([expect.stringContaining(REGISTRY_URL)]);
+  });
+});
+
+describe('A registry whose client gives no response that can be read', () => {
+  const FIRST_REGISTRY_URL = 'https://registry.example/first';
+  const answer = (body) => ({
+    status: 200, url: FIRST_REGISTRY_URL, headers: [], body
+  });
+
+  test.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a number', 5],
+    ['an object', {}],
+    ['a body that is a number', answer(5)],
+    ['a body that is an object', answer({})],
+    ['a body that is a stream', answer(Readable.from([Buffer.from(CARD_URL)]))]
+  ])('is named in a warning, and the next is read, for %s', async (_, given) => {
+    const lines = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async (request) => request.url === FIRST_REGISTRY_URL
+          ? given
+          : registryClient().get(request)
+      },
+      registries: [FIRST_REGISTRY_URL, REGISTRY_URL],
+      clock: () => 1000
+    });
+    element._log = (level, message) => lines.push([level, message]);
+    const cards = await element.loadCards();
+    expect([...cards.keys()]).toEqual([DIRECTORY_URL]);
+    expect(lines).toEqual([['warn',
+      `The agent card registry at '${FIRST_REGISTRY_URL}' could not be read ` +
+      'because the fetch did not complete. The signature status is unaffected.']]);
+  });
+});
+
+describe('The agent cards of a registry that cannot be read', () => {
+  const NEXT_REGISTRY_URL = 'https://registry.example/next';
+  const cardUrl = (name) => `https://cards.example/${name}`;
+  const card = (url) => ok(url, 'application/json', JSON.stringify({
+    client_id: url, client_name: 'Bot', jwks_uri: `${url}/keys`
+  }));
+
+  // An element over a registry that lists `urls`, whose cards are answered by
+  // `get`, and the lines it logs.
+  const reading = (urls, get, registries = [REGISTRY_URL], clock = () => 1000) => {
+    const lines = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async (request) => request.url === REGISTRY_URL
+          ? ok(request.url, 'text/plain', urls.join('\n'))
+          : get(request.url)
+      },
+      registries,
+      clock,
+      fetchTimeout: 200
+    });
+    element._log = (level, message) => lines.push([level, message]);
+    return { element, lines };
+  };
+  const unread = (level, url, reason = '') => [level, expect.stringContaining(
+    `agent card at '${url}' could not be read because ${reason}`)];
+  const closing = (count, listed) => ['warn',
+    `${count} of the ${listed} agent cards in the registry at '${REGISTRY_URL}' could not be read.`];
+  const down = () => { throw new Error('the network is down'); };
+
+  test('are each a warning once an hour, and counted in one line each read', async () => {
+    const urls = ['a', 'b', 'c', 'd', 'e'].map(cardUrl);
+    const bad = [urls[0], urls[2], urls[4]];
+    const { element, lines } = reading(urls,
+      (url) => bad.includes(url) ? down() : card(url));
+    let now = 5000;
+    element.fetcher.monotonicClock = () => now;
+    expect((await element.loadCards()).size).toBe(2);
+    expect(lines).toEqual([
+      ...bad.map((url) => unread('warn', url)), closing(3, 5)]);
+    lines.length = 0;
+    await element.loadCards();
+    expect(lines).toEqual([
+      ...bad.map((url) => unread('debug', url)), closing(3, 5)]);
+    lines.length = 0;
+    now += 60 * 60 * 1000;
+    await element.loadCards();
+    expect(lines).toEqual([
+      ...bad.map((url) => unread('warn', url)), closing(3, 5)]);
+  });
+
+  test('write no line where all are read', async () => {
+    const { element, lines } = reading(['a', 'b'].map(cardUrl), card);
+    expect((await element.loadCards()).size).toBe(2);
+    expect(lines).toEqual([]);
+  });
+
+  test('are told from a line that names no card that may be read', async () => {
+    // A line of each kind but a fetch that could not start, because the cards
+    // are read one after another and so always can.
+    let now = 1000;
+    const { element, lines } = reading([
+      '# a comment', '', cardUrl('read'), cardUrl('failed'), cardUrl('refused'),
+      cardUrl('late'), 'https://10.0.0.1/card'
+    ], (url) => {
+      if (url === cardUrl('failed')) {
+        down();
+      }
+      if (url === cardUrl('refused')) {
+        now += 60000; // The time for the registries runs out.
+        throw addressRefused('the address the host resolved to may not be fetched');
+      }
+      return card(url);
+    }, [REGISTRY_URL], () => now);
+    expect((await element.loadCards()).size).toBe(1);
+    expect(lines).toEqual([
+      unread('warn', cardUrl('failed'), 'the network is down'),
+      unread('debug', cardUrl('refused'), 'the address the host resolved to'),
+      closing(3, 4)
+    ]);
+  });
+
+  test.each([
+    ['fails', ({ reject }) => reject(new Error('the connection was lost'))],
+    ['answers', ({ resolve }) => resolve(card(cardUrl('stalled')))]
+  ])('count one the time limit stopped that then %s, and one it left out', async (_, end) => {
+    const urls = [cardUrl('read'), cardUrl('stalled'), cardUrl('left')];
+    const asked = [];
+    let stalled;
+    const { element, lines } = reading(urls, (url) => {
+      asked.push(url);
+      return url === cardUrl('stalled')
+        ? new Promise((resolve, reject) => { stalled = { resolve, reject }; })
+        : card(url);
+    });
+    const cards = await element.loadCards();
+    expect(cards.size).toBe(1);
+    const expected = [
+      unread('warn', cardUrl('stalled'), 'the fetch timed out'),
+      closing(2, 3)
+    ];
+    expect(lines).toEqual(expected);
+    // What the fetch does after that adds no line and no card, and the card
+    // left out is not asked for.
+    end(stalled);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(lines).toEqual(expected);
+    expect(cards.size).toBe(1);
+    expect(asked).toEqual(urls.slice(0, 2));
+  });
+
+  test('count one whose answer is not a response', async () => {
+    const { element, lines } = reading(['a', 'b'].map(cardUrl),
+      (url) => url === cardUrl('a') ? undefined : card(url));
+    expect((await element.loadCards()).size).toBe(1);
+    expect(lines).toEqual([
+      unread('warn', cardUrl('a'), 'the fetch did not complete'), closing(1, 2)]);
+  });
+
+  const notReached = (url) => ['warn',
+    `The agent card registry at '${url}' could not be read because the fetch ` +
+    'timeout ran out before it was read. The signature status is unaffected.'];
+
+  test.each([
+    ['its card never answers', false],
+    ['its card answers as the time is up', true]
+  ])('leave a warning for each registry not reached, where %s', async (_, answers) => {
+    let now = 1000;
+    const { element, lines } = reading([cardUrl('last')], () => {
+      if (answers) {
+        now += 60000; // The time for the registries runs out.
+        down();
+      }
+      return new Promise(() => {});
+    }, [REGISTRY_URL, NEXT_REGISTRY_URL, `${NEXT_REGISTRY_URL}/2`], () => now);
+    await element.loadCards();
+    expect(lines).toEqual([
+      unread('warn', cardUrl('last'),
+        answers ? 'the network is down' : 'the fetch timed out'),
+      closing(1, 1),
+      notReached(NEXT_REGISTRY_URL),
+      notReached(`${NEXT_REGISTRY_URL}/2`)]);
+  });
+
+  test('are counted before the next registry is read', async () => {
+    const { element, lines } = reading([cardUrl('a')], (url) =>
+      url === NEXT_REGISTRY_URL
+        ? ok(url, 'text/plain', cardUrl('b'))
+        : down(), [REGISTRY_URL, NEXT_REGISTRY_URL]);
+    await element.loadCards();
+    expect(lines).toEqual([
+      unread('warn', cardUrl('a')),
+      closing(1, 1),
+      unread('warn', cardUrl('b')),
+      ['warn', closing(1, 1)[1].replace(REGISTRY_URL, NEXT_REGISTRY_URL)]]);
+  });
+
+  test('are not asked for where the registry fails after the time is up', async () => {
+    let fail;
+    const { element, lines } = reading([], () =>
+      new Promise((resolve, reject) => { fail = reject; }), [NEXT_REGISTRY_URL]);
+    await element.loadCards();
+    const expected = [['warn', expect.stringContaining(
+      `'${NEXT_REGISTRY_URL}' could not be read because the fetch timed out.`)]];
+    expect(lines).toEqual(expected);
+    // The registry has the one line, whatever its fetch does after that.
+    fail(new Error('the connection was lost'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(lines).toEqual(expected);
+  });
+
+  test('take no warning from a card a request names, nor give one', async () => {
+    const urls = Array.from({ length: 1500 }, (_, i) => cardUrl(i));
+    const { element, lines } = reading(urls, down);
+    // A request names the first card, and then the registry lists it.
+    await element.fetcher.fetch(urls[0], 'cimd', 9999);
+    expect(lines.splice(0)).toEqual([['warn', expect.stringContaining(urls[0])]]);
+    // Read without the time limit, which this many cards could pass.
+    element.fetchTimeout = 60000;
+    await element.loadCards();
+    expect(lines.pop()).toEqual(closing(1500, 1500));
+    expect(lines.map(([level]) => level)).toEqual(
+      urls.map((_, i) => i < 1000 ? 'warn' : 'debug'));
+    lines.length = 0;
+    await element.fetcher.fetch(urls[1], 'cimd', 9999);
+    expect(lines).toEqual([['warn', expect.stringContaining(urls[1])]]);
   });
 });

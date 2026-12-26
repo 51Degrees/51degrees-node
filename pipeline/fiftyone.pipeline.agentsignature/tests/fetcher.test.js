@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { Fetcher } = require('../fetcher');
+const { performance } = require('perf_hooks');
 const { createHttpsClient } = require('../httpsClient');
 
 const DIRECTORY_MEDIA_TYPE =
@@ -245,6 +246,37 @@ describe('Logging what a fetch found', () => {
     expect(levelsOf(logs)).toEqual(['warn', 'debug', 'debug']);
   });
 
+  test('a fetch whose time is up before it is sent is a debug message', async () => {
+    let now = 1000;
+    const asked = [];
+    const lines = [];
+    const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: URL_DIRECTORY };
+    const fetcher = new Fetcher({
+      client: {
+        async get ({ url }) {
+          asked.push(url);
+          if (url !== CARD_URL) {
+            throw new Error('the network is down');
+          }
+          now = 9999; // The card uses up the time.
+          return { status: 200, url, headers: [], body: JSON.stringify(card) };
+        }
+      },
+      clock: () => now,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const line = (level, reason) => [level, expect.stringContaining(
+      `'${URL_DIRECTORY}' could not be read because ${reason}`)];
+    await fetcher.fetch(CARD_URL, 'cimd', 9999);
+    expect(asked).toEqual([CARD_URL]);
+    expect(lines).toEqual([line('debug', 'the fetch timed out')]);
+    // It took no place, so a fetch of the keys that is sent is a warning.
+    await fetcher.fetch(URL_DIRECTORY, 'jwks_uri', 99999);
+    expect(asked).toEqual([CARD_URL, URL_DIRECTORY]);
+    expect(lines[1]).toEqual(line('warn', 'the network is down'));
+  });
+
   test('an address is a warning once for each kind of document', async () => {
     const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: URL_DIRECTORY };
     const levels = [];
@@ -272,8 +304,7 @@ describe('Logging what a fetch found', () => {
     expect(await fetchAs('directory')).toBe('warn');
     // The keys a card names are a JWKS.
     expect(await levelOf(fetcher.fetch(CARD_URL, 'cimd', 9999))).toBe('warn');
-    // A card a registry names is the same kind as one a request names.
-    expect(await levelOf(fetcher.fetchCard(URL_DIRECTORY, 9999))).toBe('warn');
+    expect(await fetchAs('cimd')).toBe('warn');
     for (const type of ['directory', 'jwks_uri', 'cimd']) {
       expect(await fetchAs(type)).toBe('debug');
     }
@@ -287,8 +318,11 @@ describe('Logging what a fetch found', () => {
       log: () => {}
     });
     await fetcher.fetch(`${URL_DIRECTORY}?${'a'.repeat(5000)}`, 'directory', 9999);
-    const [key] = [...fetcher.warnedAddresses];
-    expect(key.length).toBeLessThan(250);
+    await fetcher.fetchCard(`${CARD_URL}?${'a'.repeat(5000)}`, 9999);
+    for (const { keys } of [fetcher.warned, fetcher.warnedCards]) {
+      expect(keys.size).toBe(1);
+      expect([...keys][0].length).toBeLessThan(250);
+    }
   });
 
   test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {
@@ -301,6 +335,27 @@ describe('Logging what a fetch found', () => {
     logs.forEach(([, message], i) => expect(message).toContain(
       ` at 'https://a.example/${i}/x\\x27 could not be read. FAKE\\x0a\\\\' ` +
       'could not be read because '));
+  });
+
+  test.each([
+    ['directory', 5, ''],
+    ['directory', {}, ''],
+    ['cimd', 5, 'the agent card could not be read because '],
+    ['cimd', {}, 'the agent card could not be read because ']
+  ])('a %s answered with %j is a fetch that did not complete', async (type, given, before) => {
+    const url = 'https://a.example/x';
+    const logs = [];
+    const fetcher = new Fetcher({
+      client: { get: async () => given },
+      clock: () => 0,
+      maxResponseBytes: 262144,
+      log: (level, message) => logs.push([level, message])
+    });
+    const entry = await fetcher.fetch(url, type, 1000);
+    const reason = `${before}the fetch did not complete`;
+    expect(entry).toMatchObject({ isSuccess: false, failureReason: reason });
+    expect(logs).toEqual([['warn',
+      expect.stringContaining(`'${url}' could not be read because ${reason}.`)]]);
   });
 
   test('the addresses warned of are forgotten after an hour', async () => {
@@ -319,7 +374,9 @@ describe('Logging what a fetch found', () => {
       await fetcher.fetch(`https://${name}.example/keys`, 'directory', 1000);
       return levels.pop();
     };
+    // The hour runs from the first of these, not the last.
     for (let i = 0; i < 1000; i++) {
+      now = START + i;
       expect(await levelOf(`a${i}`)).toBe('warn');
     }
     now = START + HOUR - 1;
@@ -358,6 +415,35 @@ describe('Logging what a fetch found', () => {
     expect(await level()).toBe('debug');
     now += 1;
     expect(await level()).toBe('warn');
+  });
+
+  test('the hour is timed by a clock the system clock does not move', async () => {
+    const HOUR = 60 * 60 * 1000;
+    let steady = 5000;
+    let system = 1735689600000;
+    const spies = [
+      jest.spyOn(performance, 'now').mockImplementation(() => steady),
+      jest.spyOn(Date, 'now').mockImplementation(() => system)
+    ];
+    try {
+      const levels = [];
+      const fetcher = new Fetcher({
+        client: clientRejecting(new Error('the network is down')),
+        maxResponseBytes: 262144,
+        log: (level) => levels.push(level)
+      });
+      const fetchOnce = () =>
+        fetcher.fetch('https://a.example/keys', 'directory', system + 1000);
+      await fetchOnce();
+      system -= 24 * HOUR;
+      steady += HOUR - 1;
+      await fetchOnce();
+      steady += 1;
+      await fetchOnce();
+      expect(levels).toEqual(['warn', 'debug', 'warn']);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 
   test.each(['directory', 'jwks_uri', 'cimd'])(

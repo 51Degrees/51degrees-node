@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const core = require('fiftyone.pipeline.core');
 const { AspectDataDictionary } = require('fiftyone.pipeline.engines');
 const AgentSignatureElement = require('../agentSignatureElement');
@@ -783,7 +784,9 @@ describe('Agent signature element warns of a shared secret', () => {
       element.reportSharedSecret('hmac-sha256', keyId);
       return levels.pop();
     };
+    // The hour runs from the first of these, not the last.
     for (let i = 0; i < 1000; i++) {
+      now = START + i;
       expect(levelOf(`k${i}`)).toBe('warn');
     }
     now = START + HOUR - 1;
@@ -796,6 +799,27 @@ describe('Agent signature element warns of a shared secret', () => {
     expect(levelOf('k0')).toBe('debug');
     now = START + 2 * HOUR;
     expect(levelOf('k0')).toBe('warn');
+  });
+
+  test('by a clock the system clock does not move, where none is given', () => {
+    const HOUR = 60 * 60 * 1000;
+    const steady = jest.spyOn(performance, 'now').mockReturnValue(5000);
+    const system = jest.spyOn(Date, 'now').mockReturnValue(1735689600000);
+    try {
+      const element = new AgentSignatureElement();
+      const levels = [];
+      element._log = (level) => levels.push(level);
+      element.reportSharedSecret('hmac-sha256', 'k');
+      system.mockReturnValue(1735689600000 - 24 * HOUR);
+      steady.mockReturnValue(5000 + HOUR - 1);
+      element.reportSharedSecret('hmac-sha256', 'k');
+      steady.mockReturnValue(5000 + HOUR);
+      element.reportSharedSecret('hmac-sha256', 'k');
+      expect(levels).toEqual(['warn', 'debug', 'warn']);
+    } finally {
+      steady.mockRestore();
+      system.mockRestore();
+    }
   });
 
   test('with a key id cut to 200 characters and on one line', () => {
@@ -880,6 +904,15 @@ describe('Agent signature element with a log listener that throws', () => {
     expect(await reasonFrom(pipeline)).toBe('DirectoryUnavailable');
     element.cache.maxFetchesRunning = places;
     expect(await reasonFrom(pipeline)).toBe('Verified');
+  });
+
+  test('writes to each other pipeline the element is in', () => {
+    const element = elementWith(async ({ url }) => answer(url));
+    const lines = [];
+    build(element).on('warn', throwing);
+    build(element).on('warn', (message) => lines.push(message));
+    element.reportSharedSecret('hmac-sha256', 'k1');
+    expect(lines).toEqual([expect.stringContaining("key id 'k1'")]);
   });
 
   test('builds the pipeline where the element is out of place', async () => {

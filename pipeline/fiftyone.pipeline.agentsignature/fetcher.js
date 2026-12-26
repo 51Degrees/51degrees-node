@@ -173,22 +173,25 @@ class Fetcher {
     this.log = options.log || (() => {});
     // The kind of document and the address, as it was logged, of each fetch a
     // warning has been written for, and when the first of them was, by the
-    // monotonic clock.
-    this.warnedAddresses = new Set();
-    this.warnedSince = 0;
+    // monotonic clock. The agent cards a registry lists are held apart, so they
+    // take no place from what a request names.
+    this.warned = { keys: new Set(), since: 0 };
+    this.warnedCards = { keys: new Set(), since: 0 };
   }
 
   /**
    * Fetch the keys at `url` for a member of type `agentType`, abandoning the
-   * fetch at `deadline`. Never throws on what the response holds, and gives a
-   * failed entry for anything that goes wrong.
+   * fetch at `deadline`. Gives a failed entry for anything that goes wrong, and
+   * rejects only where the client gives no response, or one that is not in the
+   * form it should be, which the caller logs through abandoned.
    *
    * @param {string} url The address to fetch.
    * @param {string} agentType The member type.
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds since the Unix epoch.
    * @param {object} [attempt] Given the address the fetch is on and the kind of
-   * document asked for there, for the caller to stop the fetch with timedOut.
+   * document asked for there, for a caller that gives the fetch up to pass to
+   * abandoned.
    * @returns {Promise<object>} The directory entry.
    */
   async fetch (url, agentType, deadline, attempt = {}) {
@@ -203,14 +206,15 @@ class Fetcher {
   }
 
   /**
-   * The entry for a fetch stopped at its time limit, once that has been logged.
-   * The fetch logs no failure of its own after this.
+   * The entry for a fetch the caller gives up, once that has been logged. The
+   * fetch is not canceled, but logs no failure of its own after this.
    *
    * @param {object} attempt The attempt given to fetch.
+   * @param {string} reason Why the fetch was given up.
    * @returns {object} The entry.
    */
-  timedOut (attempt) {
-    const entry = this.failed(attempt, 'the fetch timed out');
+  abandoned (attempt, reason) {
+    const entry = this.failed(attempt, reason);
     attempt.stopped = true;
     return entry;
   }
@@ -307,15 +311,35 @@ class Fetcher {
    *
    * @param {string} url The agent card's address.
    * @param {number} deadline The time the fetch is abandoned at.
+   * @param {object} [attempt] Given the address, for a caller that gives the
+   * fetch up to pass to cardFailed.
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
    */
-  async fetchCard (url, deadline) {
-    const { card, reason, tried } = await this.readCard(url, deadline);
-    if (card === null) {
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED,
-        { url, agentType: AGENT_TYPE_CIMD }, reason, tried);
+  async fetchCard (url, deadline, attempt = {}) {
+    Object.assign(attempt, { url, agentType: AGENT_TYPE_CIMD });
+    try {
+      const { card, reason, tried } = await this.readCard(url, deadline);
+      return card === null ? this.cardFailed(attempt, reason, tried) : card;
+    } catch (error) {
+      return this.cardFailed(attempt, 'the fetch did not complete');
     }
-    return card;
+  }
+
+  /**
+   * No card, once the reason has been logged, the first time only.
+   *
+   * @param {object} attempt The attempt given to fetchCard.
+   * @param {string} reason Why the card could not be read.
+   * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
+   * @returns {null} No card.
+   */
+  cardFailed (attempt, reason, tried = true) {
+    if (!attempt.stopped) {
+      attempt.stopped = true;
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, attempt, reason, tried,
+        this.warnedCards);
+    }
+    return null;
   }
 
   /**
@@ -361,33 +385,41 @@ class Fetcher {
    * @param {string} url The registry's address.
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds since the Unix epoch.
+   * @param {object} [attempt] Given the address, for a caller that gives the
+   * fetch up to pass to registryFailed.
    * @returns {Promise<string[]>} The card addresses, or none.
    */
-  async fetchRegistry (url, deadline) {
+  async fetchRegistry (url, deadline, attempt = {}) {
+    attempt.url = url;
     if (!isSafeUrl(url)) {
-      return this.registryFailed(url, 'the address may not be fetched');
+      return this.registryFailed(attempt, 'the address may not be fetched');
     }
     let response;
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.registryFailed(url, reasonText(reason));
+      return this.registryFailed(attempt, reasonText(reason));
     }
-    const refused = refusal(response, url);
-    if (refused !== null) {
-      return this.registryFailed(url, refused);
+    try {
+      const refused = refusal(response, url);
+      if (refused !== null) {
+        return this.registryFailed(attempt, refused);
+      }
+      const body = this.readBody(response);
+      if (body === null) {
+        return this.registryFailed(attempt, 'the document was too long to read');
+      }
+      return parseRegistry(body.toString('utf8'));
+    } catch (error) {
+      // The client gave no response, or a body that holds no bytes.
+      return this.registryFailed(attempt, 'the fetch did not complete');
     }
-    const body = this.readBody(response);
-    if (body === null) {
-      return this.registryFailed(url, 'the document was too long to read');
-    }
-    return parseRegistry(body.toString('utf8'));
   }
 
   async send (url, accept, deadline) {
     const timeout = deadline - this.clock();
     if (timeout <= 0) {
-      throw new Error('the fetch timed out');
+      throw new OutOfTime('the fetch timed out');
     }
     return this.client.get({
       url,
@@ -421,10 +453,10 @@ class Fetcher {
 
   /**
    * A failed directory entry, once the reason has been logged, unless the fetch
-   * was stopped, which was logged then.
+   * was given up, which was logged then.
    *
    * @param {object} attempt The address that was asked for, the kind of document
-   * it was asked for as, and whether the fetch was stopped.
+   * it was asked for as, and whether the fetch was given up.
    * @param {string} reason Why the directory could not be read.
    * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
    * @returns {object} The entry.
@@ -449,36 +481,41 @@ class Fetcher {
    * asked for, and the kind of document it was asked for as.
    * @param {string} reason Why it could not be read.
    * @param {boolean} tried Whether a fetch was tried.
+   * @param {{keys: Set<string>, since: number}} [warned] What has been warned
+   * of, and when the first of it was.
    */
-  logUnread (message, attempt, reason, tried) {
+  logUnread (message, attempt, reason, tried, warned = this.warned) {
     const address = loggable(attempt.url);
     const key = `${attempt.agentType} ${address}`;
     const now = this.monotonicClock();
-    if (now - this.warnedSince >= WARNINGS_RESET_MS) {
-      this.warnedAddresses.clear();
+    if (now - warned.since >= WARNINGS_RESET_MS) {
+      warned.keys.clear();
     }
     const warns = tried &&
-      this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
-      !this.warnedAddresses.has(key);
+      warned.keys.size < C.MAXIMUM_LOGGED_ADDRESSES &&
+      !warned.keys.has(key);
     if (warns) {
-      if (this.warnedAddresses.size === 0) {
-        this.warnedSince = now;
+      if (warned.keys.size === 0) {
+        warned.since = now;
       }
-      this.warnedAddresses.add(key);
+      warned.keys.add(key);
     }
     this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
   }
 
   /**
-   * No card addresses, once the reason has been logged.
+   * No card addresses, once the reason has been logged, the first time only.
    *
-   * @param {string} url The registry's address.
+   * @param {{url: string}} attempt The attempt given to fetchRegistry.
    * @param {string} reason Why the registry could not be read.
    * @returns {string[]} No addresses.
    */
-  registryFailed (url, reason) {
-    this.log('warn', format(
-      C.MESSAGE_REGISTRY_FETCH_FAILED, loggable(url), loggable(reason)));
+  registryFailed (attempt, reason) {
+    if (!attempt.stopped) {
+      attempt.stopped = true;
+      this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED,
+        loggable(attempt.url), loggable(reason)));
+    }
     return [];
   }
 
@@ -497,14 +534,20 @@ class Fetcher {
 }
 
 /**
+ * The error for a fetch whose time was up before its request was sent.
+ */
+class OutOfTime extends Error {}
+
+/**
  * Whether a fetch that failed was tried, which it was unless the client refused
- * every address of the host.
+ * every address of the host, or its time was up before its request was sent.
  *
- * @param {*} reason What the client rejected with.
+ * @param {*} reason What the fetch was rejected with.
  * @returns {boolean} Whether the fetch was tried.
  */
 function wasTried (reason) {
-  return !(reason instanceof Error) || reason.code !== ADDRESS_REFUSED;
+  return !(reason instanceof OutOfTime) &&
+    (!(reason instanceof Error) || reason.code !== ADDRESS_REFUSED);
 }
 
 /**
@@ -517,6 +560,10 @@ function wasTried (reason) {
  * @returns {string|null} The reason, or null.
  */
 function refusal (response, url) {
+  if (response.status === undefined) {
+    // The client answered with something that is not a response.
+    return 'the fetch did not complete';
+  }
   if (response.status !== STATUS_OK) {
     return `the response status was ${response.status}`;
   }

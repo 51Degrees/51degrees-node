@@ -31,7 +31,7 @@ const {
 
 const { evaluate, absentOutcome } = require('./outcome');
 const { Fetcher } = require('./fetcher');
-const { DirectoryCache } = require('./directoryCache');
+const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
@@ -439,12 +439,15 @@ class AgentSignatureElement extends FlowElement {
    * Log a message to each pipeline the element is in. Most of what the element
    * logs is written from a timer or while a fetch holds its place, so what a
    * site's log listener throws is dropped, and the fetch finishes all the same.
+   * Each pipeline is written to on its own, so the others still get the message.
    *
    * @param {string} type The log level.
    * @param {*} message The message.
    */
   _log (type, message) {
-    quietly(() => super._log(type, message));
+    for (const pipeline of this.pipelines || []) {
+      quietly(() => pipeline.log(type, message));
+    }
   }
 
   /**
@@ -483,21 +486,53 @@ class AgentSignatureElement extends FlowElement {
    * sharing one time limit, into a map from the address a card's keys are at to
    * the card. A registry or card that cannot be read is logged and skipped,
    * because a card only adds description to a result that is already decided.
-   * The time limit holds for a client that never answers as well, and a warning
-   * says where it cut the reading short.
+   * The time limit holds for a client that never answers as well. The read of
+   * a registry ends with a warning that says how many of its cards could not be
+   * read, if any, and each registry the time limit left unread has a warning.
    *
    * @returns {Promise<Map<string, object>>} The cards, by key address.
    */
   async loadCards () {
     const cards = new Map();
     const deadline = this.clock() + this.fetchTimeout;
-    const finished = await settlesWithin(
-      this.readRegistries(cards, deadline), this.fetchTimeout);
-    if (!finished) {
-      this._log('warn',
-        format(C.MESSAGE_REGISTRIES_CUT_SHORT, this.fetchTimeout));
+    const reading = {
+      left: [...this.registries],
+      registry: null,
+      count: null,
+      attempt: null,
+      stopped: false
+    };
+    await settlesWithin(
+      this.readRegistries(cards, deadline, reading), this.fetchTimeout);
+    reading.stopped = true;
+    if (reading.attempt !== null) {
+      this.fetcher.cardFailed(reading.attempt, 'the fetch timed out');
+    }
+    if (reading.count !== null) {
+      this.logUnreadCards(reading.count);
+    }
+    if (reading.registry !== null) {
+      this.fetcher.registryFailed(reading.registry, 'the fetch timed out');
+    }
+    for (const url of reading.left) {
+      this.fetcher.registryFailed(
+        { url }, 'the fetch timeout ran out before it was read');
     }
     return cards;
+  }
+
+  /**
+   * Log how many of the cards a registry lists could not be read, if any, once
+   * its read has ended.
+   *
+   * @param {{url: string, listed: number, unread: number}} count The registry's
+   * address, how many cards it lists, and how many of them are unread.
+   */
+  logUnreadCards ({ url, listed, unread }) {
+    if (unread > 0) {
+      this._log('warn', format(
+        C.MESSAGE_REGISTRY_CARDS_UNREAD, unread, listed, loggable(url)));
+    }
   }
 
   /**
@@ -505,25 +540,50 @@ class AgentSignatureElement extends FlowElement {
    *
    * @param {Map<string, object>} cards The cards read, by key address.
    * @param {number} deadline The time the reading is abandoned at.
-   * @returns {Promise<boolean>} Whether everything listed was asked for.
+   * @param {object} reading Holds the registries left to read, and is given the
+   * registry being fetched, or the count of the one whose cards are being read
+   * and the card being fetched. The caller sets `stopped` to end the reading,
+   * and logs what it was on.
+   * @returns {Promise<void>} Settles once the reading has ended.
    */
-  async readRegistries (cards, deadline) {
-    for (const registry of this.registries) {
-      if (this.clock() >= deadline) {
-        return false;
+  async readRegistries (cards, deadline, reading) {
+    const ended = () => this.clock() >= deadline;
+    while (reading.left.length > 0 && !ended()) {
+      const url = reading.left.shift();
+      reading.registry = {};
+      const cardUrls = await this.fetcher.fetchRegistry(
+        url, deadline, reading.registry);
+      if (reading.stopped) {
+        // The registry was logged as unread when the time was up.
+        return;
       }
-      const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
+      reading.registry = null;
+      const count = { url, listed: cardUrls.length, unread: cardUrls.length };
+      reading.count = count;
       for (const cardUrl of cardUrls) {
-        if (this.clock() >= deadline) {
-          return false;
+        if (ended()) {
+          // The cards left are counted as unread.
+          break;
         }
-        const card = await this.fetcher.fetchCard(cardUrl, deadline);
-        if (card !== null && card.jwksUri) {
-          cards.set(card.jwksUri, card);
+        reading.attempt = {};
+        const card = await this.fetcher.fetchCard(
+          cardUrl, deadline, reading.attempt);
+        if (reading.stopped) {
+          // The card was logged as unread when the time was up, so one that
+          // answers after that is left out.
+          return;
+        }
+        reading.attempt = null;
+        if (card !== null) {
+          count.unread--;
+          if (card.jwksUri) {
+            cards.set(card.jwksUri, card);
+          }
         }
       }
+      reading.count = null;
+      this.logUnreadCards(count);
     }
-    return true;
   }
 
   /**
@@ -531,7 +591,8 @@ class AgentSignatureElement extends FlowElement {
    * background and say in the log whether this deployment can reach an agent's
    * keys. Nothing is awaited and nothing is thrown, because an element that
    * reached the network while joining a pipeline would hold up a site starting
-   * when the network was down. The outcome changes nothing a request sees.
+   * when the network was down. The check ends at the fetch timeout for a client
+   * that never answers as well. The outcome changes nothing a request sees.
    */
   startReachabilityCheck () {
     const url = this.reachabilityCheckUrl;
@@ -540,14 +601,12 @@ class AgentSignatureElement extends FlowElement {
     }
     this.reachabilityCheckDone = (async () => {
       const deadline = this.clock() + this.fetchTimeout;
-      let entry;
-      try {
-        entry = await this.reachabilityFetcher.fetch(
-          url, AGENT_TYPE_DIRECTORY, deadline);
-      } catch (error) {
-        this._log('error', format(C.MESSAGE_REACHABILITY_BAD, url, error.message));
-        return;
-      }
+      const attempt = {};
+      const entry = await fetchWithLimit(
+        this.reachabilityFetcher.fetch(
+          url, AGENT_TYPE_DIRECTORY, deadline, attempt),
+        this.fetchTimeout,
+        (reason) => this.reachabilityFetcher.abandoned(attempt, reason));
       if (entry.isSuccess) {
         this._log('info', format(C.MESSAGE_REACHABILITY_GOOD, url));
       } else {
@@ -731,27 +790,27 @@ function readsIsCrawler (flowData) {
 }
 
 /**
- * What the reading of the registries resolves to, or false where it does not
- * settle within the limit or fails.
+ * Wait for the reading of the registries to end or fail, for no longer than the
+ * limit.
  *
- * @param {Promise<boolean>} promise The reading of the registries.
+ * @param {Promise<void>} promise The reading of the registries.
  * @param {number} limitMs The longest to wait, in milliseconds.
- * @returns {Promise<boolean>} Whether the reading finished.
+ * @returns {Promise<void>} Settles once the wait is over.
  */
 function settlesWithin (promise, limitMs) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), limitMs);
-    const finish = (value) => {
+    const timer = setTimeout(resolve, limitMs);
+    const finish = () => {
       clearTimeout(timer);
-      resolve(value);
+      resolve();
     };
-    promise.then(finish, () => finish(false));
+    promise.then(finish, finish);
   });
 }
 
 /**
  * The cards the promise resolves to, or null where the wait budget runs out
- * first. The load is not cancelled, so a later request reads the cards it goes
+ * first. The load is not canceled, so a later request reads the cards it goes
  * on to produce. The load never rejects, but a rejection is treated as no
  * cards all the same.
  *
