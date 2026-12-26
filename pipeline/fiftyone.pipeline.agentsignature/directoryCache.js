@@ -372,5 +372,6 @@ function fetchWithLimit (promise, limitMs, abandoned) {
 module.exports = {
   DirectoryCache,
   Pending,
+  fetchWithLimit,
   MAXIMUM_FETCHES_RUNNING
 };

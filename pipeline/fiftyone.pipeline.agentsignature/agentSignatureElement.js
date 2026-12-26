@@ -31,7 +31,7 @@ const {
 
 const { evaluate, absentOutcome } = require('./outcome');
 const { Fetcher } = require('./fetcher');
-const { DirectoryCache } = require('./directoryCache');
+const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
@@ -531,7 +531,8 @@ class AgentSignatureElement extends FlowElement {
    * background and say in the log whether this deployment can reach an agent's
    * keys. Nothing is awaited and nothing is thrown, because an element that
    * reached the network while joining a pipeline would hold up a site starting
-   * when the network was down. The outcome changes nothing a request sees.
+   * when the network was down. The check ends at the fetch timeout for a client
+   * that never answers as well. The outcome changes nothing a request sees.
    */
   startReachabilityCheck () {
     const url = this.reachabilityCheckUrl;
@@ -540,14 +541,12 @@ class AgentSignatureElement extends FlowElement {
     }
     this.reachabilityCheckDone = (async () => {
       const deadline = this.clock() + this.fetchTimeout;
-      let entry;
-      try {
-        entry = await this.reachabilityFetcher.fetch(
-          url, AGENT_TYPE_DIRECTORY, deadline);
-      } catch (error) {
-        this._log('error', format(C.MESSAGE_REACHABILITY_BAD, url, error.message));
-        return;
-      }
+      const attempt = {};
+      const entry = await fetchWithLimit(
+        this.reachabilityFetcher.fetch(
+          url, AGENT_TYPE_DIRECTORY, deadline, attempt),
+        this.fetchTimeout,
+        (reason) => this.reachabilityFetcher.abandoned(attempt, reason));
       if (entry.isSuccess) {
         this._log('info', format(C.MESSAGE_REACHABILITY_GOOD, url));
       } else {

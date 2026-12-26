@@ -163,7 +163,8 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      * background and say in the log whether this deployment can reach an agent's
      * keys. Nothing is awaited and nothing is thrown, because an element that
      * reached the network while joining a pipeline would hold up a site starting
-     * when the network was down. The outcome changes nothing a request sees.
+     * when the network was down. The check ends at the fetch timeout for a client
+     * that never answers as well. The outcome changes nothing a request sees.
      */
     startReachabilityCheck(): void;
 }

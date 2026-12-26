@@ -102,6 +102,18 @@ export class Pending {
      */
     wait(budget: number): Promise<object | null>;
 }
+/**
+ * The entry the fetch resolves to, or a failed entry where it does not settle
+ * within the limit. The fetch is not cancelled, but its slot is freed, so a
+ * client that never settles cannot hold a fetch slot for ever.
+ *
+ * @param {Promise<object>} promise The fetch.
+ * @param {number} limitMs The longest to wait, in milliseconds.
+ * @param {Function} abandoned Gives the entry for a fetch that did not settle
+ * within the limit, or that threw, from the reason.
+ * @returns {Promise<object>} The directory entry.
+ */
+export function fetchWithLimit(promise: Promise<object>, limitMs: number, abandoned: Function): Promise<object>;
 export const MAXIMUM_FETCHES_RUNNING: 64;
 /**
  * What the cache holds for one address: the latest fetch, and the last fetch
