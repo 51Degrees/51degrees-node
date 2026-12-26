@@ -30,22 +30,41 @@ const BasicListEvidenceKeyFilter = require('../basicListEvidenceKeyFilter');
 
 const REQUESTS = 20;
 
+// The most turns of the event loop to wait for every request to reach the
+// doubler. They need one, so this only ends a test that would never finish.
+const MOST_TURNS = 1000;
+
 // One gate for each request. The doubler for request n waits until gate n
 // opens, and the test opens the gates in the reverse of the order the
 // requests started, so the finishing order does not depend on timers.
-const gates = [];
-for (let n = 0; n < REQUESTS; n++) {
-  let open;
-  gates.push({ promise: new Promise((resolve) => { open = resolve; }), open });
-}
+let gates;
 
-// The requests that have reached the doubler and are waiting at their gate.
-let waiting = 0;
+// The number of requests that have reached the doubler.
+let reached;
 
-// Resolves once every request is waiting at its gate.
-const allWaiting = () => waiting === REQUESTS
-  ? Promise.resolve()
-  : new Promise((resolve) => setImmediate(resolve)).then(allWaiting);
+beforeEach(() => {
+  reached = 0;
+  gates = [];
+  for (let n = 0; n < REQUESTS; n++) {
+    let open;
+    gates.push({ promise: new Promise((resolve) => { open = resolve; }), open });
+  }
+});
+
+/**
+ * Waits until every request has reached the doubler.
+ *
+ * @returns {Promise<void>} rejects with the number that did if not all do
+ */
+const allReached = async () => {
+  const missing = () => REQUESTS - reached;
+  for (let turn = 0; turn < MOST_TURNS && missing() > 0; turn++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  if (missing() > 0) {
+    throw new Error(`${reached} of ${REQUESTS} requests reached the doubler`);
+  }
+};
 
 // Doubles query.n once the request's gate opens.
 const doubler = new FlowElement({
@@ -53,7 +72,7 @@ const doubler = new FlowElement({
   evidenceKeyFilter: new BasicListEvidenceKeyFilter(['query.n']),
   processInternal: function (flowData) {
     const n = Number(flowData.evidence.get('query.n'));
-    waiting++;
+    reached++;
     return gates[n].promise.then(() => {
       flowData.setElementData(new ElementDataDictionary({
         flowElement: this,
@@ -95,7 +114,7 @@ test('one Pipeline processes many Flow Data at once, each with its own results',
       }));
     }
     // Every request is in the doubler before any finishes, so they overlap.
-    await allWaiting();
+    await allReached();
     expect(finished).toEqual([]);
     for (let n = REQUESTS - 1; n >= 0; n--) {
       gates[n].open();
@@ -107,5 +126,6 @@ test('one Pipeline processes many Flow Data at once, each with its own results',
       flowData.get('doubler').get('doubled'),
       flowData.get('adder').get('result')
     ])).toEqual(results.map((flowData, n) => [n * 2, n * 2 + 1]));
+    // No request finished when the gate of another one opened.
     expect(finished).toEqual(results.map((flowData, n) => REQUESTS - 1 - n));
   });
