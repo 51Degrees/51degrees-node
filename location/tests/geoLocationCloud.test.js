@@ -50,6 +50,13 @@ const TestLon = '-0.975922996290084';
 // the evidencekeys answer from here put it at about 45 ms.
 const cloudTimeoutSeconds = 15;
 
+// A call waits for the two discovery requests, made together, and then for
+// its own. The limit of a test has to be longer than both, or it would stop a
+// slow request before the engine does. Each test is given it, because the
+// older test runner of this folder ignores jest.setTimeout and would stop the
+// test after 5 seconds.
+const testTimeoutMs = (2 * cloudTimeoutSeconds + 5) * 1000;
+
 // Check that if no evidence is yet available for location
 // engine, accessing a valid property will return HasValue=false
 // and a correct error message.
@@ -77,7 +84,7 @@ test('No evidence error message', done => {
 
     done();
   });
-});
+}, testTimeoutMs);
 
 test('Available Properties 51Degrees', async done => {
   if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
@@ -92,7 +99,7 @@ test('Available Properties 51Degrees', async done => {
   const engine = pipeline.flowElements.location;
 
   await testAvailableProperties(done, pipeline, engine);
-});
+}, testTimeoutMs);
 
 test('Value Types 51Degrees', async done => {
   if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
@@ -107,7 +114,7 @@ test('Value Types 51Degrees', async done => {
   const engine = pipeline.flowElements.location;
 
   await testValueTypes(done, pipeline, engine);
-});
+}, testTimeoutMs);
 
 // Checks that every property the resource key carries for the engine comes
 // back with a value or a reason for having none. The key decides which

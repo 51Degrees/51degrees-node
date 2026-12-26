@@ -32,6 +32,8 @@ const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
 const OptionsExtension = shared.optionsExtension;
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 6);
 
 describe('Examples', () => {
   test('cloud getting started', async () => {

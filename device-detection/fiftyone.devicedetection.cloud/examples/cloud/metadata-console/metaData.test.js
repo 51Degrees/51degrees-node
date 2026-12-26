@@ -30,6 +30,9 @@ const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
 // The cloud service can drop a connection, which is not what these tests check.
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 1);
+
 jest.retryTimes(2);
 
 describe('Examples', () => {

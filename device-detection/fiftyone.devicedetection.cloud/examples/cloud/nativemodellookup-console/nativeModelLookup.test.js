@@ -34,6 +34,9 @@ const tc = shared.testConstants;
 const keyUtils = shared.keyUtils;
 const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 3);
+
 describe('Examples', () => {
   test('cloud native model lookup', async () => {
     const resourceKey = keyUtils.getResourceKey(

@@ -36,6 +36,8 @@ const OptionsExtension = shared.optionsExtension;
 
 const { checkHardwareLookupOutput } = require(
   path.join(__dirname, '..', '..', '..', 'tests', 'hardwareLookupOutput.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 3);
 
 describe('Examples', () => {
   test('cloud tac lookup', async () => {

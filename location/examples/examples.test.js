@@ -28,6 +28,8 @@
 // Find out more section.
 
 const childProcess = require('child_process');
+const { limitChild } =
+  require('../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud');
 
 const TIMEOUT_MS = 60000;
 // The name the examples read their resource key from, and the name the
@@ -89,7 +91,7 @@ const expectFindOutMore = (file, lines) => {
 // Runs an example and returns its exit status, its error output and the
 // lines of its output.
 const runExample = (file) => {
-  const env = Object.assign({}, process.env);
+  const env = limitChild(Object.assign({}, process.env));
   delete env[RESOURCE_KEY];
   if (hasKey) {
     env[RESOURCE_KEY] = testKey;
