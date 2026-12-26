@@ -90,8 +90,9 @@ module.exports = {
   MAXIMUM_LOGGED_KEYS: 1000,
 
   // The most key directory and agent card addresses a warning is written for
-  // when they cannot be read. Any after them are logged at debug level, until
-  // the addresses warned of are forgotten.
+  // when they cannot be read, an address counting once for each kind of document
+  // fetched from it. Any after them are logged at debug level, until the
+  // addresses warned of are forgotten.
   MAXIMUM_LOGGED_ADDRESSES: 1000,
 
   // How long what was warned of is remembered, in minutes from the first of it.

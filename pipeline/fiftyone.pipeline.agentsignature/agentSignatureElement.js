@@ -20,6 +20,8 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
+
 const {
   FlowElement,
   ElementDataDictionary,
@@ -136,6 +138,9 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
+    // What was warned of is remembered by a clock that setting the system clock
+    // does not move.
+    this.monotonicClock = options.monotonicClock || (() => performance.now());
     // A configuration read from text may give a number or a flag as a string,
     // so each is read for its type. A period or a size that cannot be used is
     // refused here, so a mistake in the settings is found when the element is
@@ -162,6 +167,7 @@ class AgentSignatureElement extends FlowElement {
     const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
+      monotonicClock: this.monotonicClock,
       maxResponseBytes: sizeOf(
         options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
     };
@@ -216,7 +222,7 @@ class AgentSignatureElement extends FlowElement {
     this._cardsByKeyUrl = null;
 
     // The key ids a shared secret warning has been written for, as logged, and
-    // when the first of them was, in milliseconds since the Unix epoch.
+    // when the first of them was, by the monotonic clock.
     this._sharedSecretKeys = new Set();
     this._sharedSecretSince = 0;
 
@@ -386,7 +392,7 @@ class AgentSignatureElement extends FlowElement {
     if (misplaced !== null) {
       // Written once the pipeline is built, so a listener added to it then
       // reads the warning.
-      queueMicrotask(() => pipeline.log('warn', misplaced));
+      queueMicrotask(() => quietly(() => pipeline.log('warn', misplaced)));
     }
     if (this._registered) {
       return;
@@ -430,6 +436,18 @@ class AgentSignatureElement extends FlowElement {
   }
 
   /**
+   * Log a message to each pipeline the element is in. Most of what the element
+   * logs is written from a timer or while a fetch holds its place, so what a
+   * site's log listener throws is dropped, and the fetch finishes all the same.
+   *
+   * @param {string} type The log level.
+   * @param {*} message The message.
+   */
+  _log (type, message) {
+    quietly(() => super._log(type, message));
+  }
+
+  /**
    * Log a signature made with a shared secret, which the protocol forbids and
    * which points at a misconfigured agent. The first time for each key id is a
    * warning, for as many key ids as are remembered, and every other time is a
@@ -444,7 +462,7 @@ class AgentSignatureElement extends FlowElement {
       return;
     }
     const logged = loggable(keyId);
-    const now = this.clock();
+    const now = this.monotonicClock();
     if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
       this._sharedSecretKeys.clear();
     }
@@ -538,6 +556,19 @@ class AgentSignatureElement extends FlowElement {
           loggable(entry.failureReason || 'no reason was given')));
       }
     })();
+  }
+}
+
+/**
+ * Write to a site's log, dropping what a listener of it throws.
+ *
+ * @param {Function} write Writes the message.
+ */
+function quietly (write) {
+  try {
+    write();
+  } catch (error) {
+    // The log that would carry this is the one that failed.
   }
 }
 
