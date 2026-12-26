@@ -172,4 +172,11 @@ describe('Addresses that are https with no user information', () => {
     expect(isHttpsWithoutUserInfo('https://user:pass@agent.example')).toBe(false);
     expect(isHttpsWithoutUserInfo('not an address')).toBe(false);
   });
+
+  test.each(['\u0001https://', 'ht\ttps://'])(
+    'user information fails after %j, which a URL parser reads as https', (start) => {
+      expect(isHttpsWithoutUserInfo(start + 'agent.example/keys')).toBe(true);
+      expect(isHttpsWithoutUserInfo(start + 'user@agent.example/keys')).toBe(false);
+      expect(isHttpsWithoutUserInfo(start + ':pass@agent.example/keys')).toBe(false);
+    });
 });

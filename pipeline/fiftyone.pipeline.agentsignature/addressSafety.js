@@ -99,8 +99,10 @@ function parseHttpsWithoutUserInfo (url) {
   } catch (error) {
     return null;
   }
-  if (parsed.protocol !== 'https:' ||
-      USER_PART.test(url)) {
+  // The parser drops some characters the pattern does not expect around the
+  // scheme, so what it read is tested as well as the text.
+  if (parsed.protocol !== 'https:' || parsed.username !== '' ||
+      parsed.password !== '' || USER_PART.test(url)) {
     return null;
   }
   return parsed;
