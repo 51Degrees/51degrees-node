@@ -129,14 +129,17 @@ function isAscii (text) {
  *
  * @param {string} host The host, optionally with a port.
  * @param {string} scheme The URL scheme, used to find the default port.
- * @returns {string|null} The authority, or null where the host is absent.
+ * @returns {string|null} The authority, or null where the host is absent or
+ * has no name before the port.
  */
 function buildAuthority (host, scheme) {
   if (typeof host !== 'string') {
     return null;
   }
   const lowered = lowerCase(trimWhitespace(host));
-  if (lowered === '') {
+  // RFC 9110 sections 4.2.1 and 4.2.2 make an address with an empty host
+  // invalid, so a host that starts with a colon gives no authority.
+  if (lowered === '' || lowered.startsWith(':')) {
     return null;
   }
   const schemeText = typeof scheme === 'string' ? scheme : '';

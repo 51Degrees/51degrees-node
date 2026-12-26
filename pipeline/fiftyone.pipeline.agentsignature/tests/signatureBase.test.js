@@ -309,6 +309,15 @@ describe('The case of a component name', () => {
   });
 });
 
+describe('A host with no name before the port', () => {
+  test.each([':443', ':', ':8443', ' :443', '::1'])(
+    'gives no @authority and no @target-uri where it is %j', (host) => {
+      const resolve = resolverFor({ ...PARITY_EVIDENCE, 'header.host': host });
+      expect(resolve({ value: '@authority', parameters: [] })).toBeNull();
+      expect(resolve({ value: '@target-uri', parameters: [] })).toBeNull();
+    });
+});
+
 describe('The white space trimmed from a covered value', () => {
   // The value of each component where `space` is on both sides of each header.
   const valuesWith = (space) => {

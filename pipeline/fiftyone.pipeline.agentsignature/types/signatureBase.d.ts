@@ -36,7 +36,8 @@ export namespace QUERY_SOURCE {
  *
  * @param {string} host The host, optionally with a port.
  * @param {string} scheme The URL scheme, used to find the default port.
- * @returns {string|null} The authority, or null where the host is absent.
+ * @returns {string|null} The authority, or null where the host is absent or
+ * has no name before the port.
  */
 export function buildAuthority(host: string, scheme: string): string | null;
 /**
