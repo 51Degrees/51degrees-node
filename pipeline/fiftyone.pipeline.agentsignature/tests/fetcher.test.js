@@ -337,6 +337,27 @@ describe('Logging what a fetch found', () => {
       'could not be read because '));
   });
 
+  test.each([
+    ['directory', 5, ''],
+    ['directory', {}, ''],
+    ['cimd', 5, 'the agent card could not be read because '],
+    ['cimd', {}, 'the agent card could not be read because ']
+  ])('a %s answered with %j is a fetch that did not complete', async (type, given, before) => {
+    const url = 'https://a.example/x';
+    const logs = [];
+    const fetcher = new Fetcher({
+      client: { get: async () => given },
+      clock: () => 0,
+      maxResponseBytes: 262144,
+      log: (level, message) => logs.push([level, message])
+    });
+    const entry = await fetcher.fetch(url, type, 1000);
+    const reason = `${before}the fetch did not complete`;
+    expect(entry).toMatchObject({ isSuccess: false, failureReason: reason });
+    expect(logs).toEqual([['warn',
+      expect.stringContaining(`'${url}' could not be read because ${reason}.`)]]);
+  });
+
   test('the addresses warned of are forgotten after an hour', async () => {
     const HOUR = 60 * 60 * 1000;
     const START = 5000;

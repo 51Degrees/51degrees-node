@@ -401,9 +401,6 @@ class Fetcher {
       return this.registryFailed(attempt, reasonText(reason));
     }
     try {
-      if (response.status === undefined) {
-        return this.registryFailed(attempt, 'the fetch did not complete');
-      }
       const refused = refusal(response, url);
       if (refused !== null) {
         return this.registryFailed(attempt, refused);
@@ -563,6 +560,10 @@ function wasTried (reason) {
  * @returns {string|null} The reason, or null.
  */
 function refusal (response, url) {
+  if (response.status === undefined) {
+    // The client answered with something that is not a response.
+    return 'the fetch did not complete';
+  }
   if (response.status !== STATUS_OK) {
     return `the response status was ${response.status}`;
   }
