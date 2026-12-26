@@ -417,6 +417,36 @@ describe('Logging what a fetch found', () => {
       `'${slow}' could not be read because ${reason}.`)]]);
   });
 
+  test.each([[5000, 5000], [4999.000001, 5000], [1.5, 2], [1, 1], [0.25, 1]])(
+    'a client with %d ms left is given a timeout of %d', async (left, timeout) => {
+      const client = clientReturning(directoryResponse());
+      const entry = await newFetcher(client).fetch(
+        URL_DIRECTORY, 'directory', 1000 + left);
+      expect(entry.isSuccess).toBe(true);
+      expect(client.calls.map((call) => call.timeout)).toEqual([timeout]);
+    });
+
+  test('an answer after the time limit is not used, though the client had longer', async () => {
+    const LEFT = 0.25;
+    for (const [taken, isSuccess] of [[0.125, true], [LEFT, false], [0.5, false]]) {
+      let now = 1000;
+      const fetcher = new Fetcher({
+        client: {
+          get: async ({ timeout }) => {
+            expect(timeout).toBe(1);
+            now += taken;
+            return directoryResponse();
+          }
+        },
+        clock: () => 0,
+        monotonicClock: () => now,
+        maxResponseBytes: 262144
+      });
+      expect(await fetcher.fetch(URL_DIRECTORY, 'directory', now + LEFT))
+        .toMatchObject({ isSuccess });
+    }
+  });
+
   test('the addresses warned of are forgotten after an hour', async () => {
     const HOUR = 60 * 60 * 1000;
     const START = 5000;

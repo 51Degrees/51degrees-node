@@ -425,7 +425,10 @@ class Fetcher {
       url,
       accept,
       userAgent: this.userAgent,
-      timeout,
+      // A whole number of milliseconds, because AbortSignal.timeout takes no
+      // other. It's rounded up, so it's never 0, and an answer after the
+      // deadline is refused below.
+      timeout: Math.ceil(timeout),
       maxResponseBytes: this.maxResponseBytes
     });
     // A client that holds the thread answers before the timer that ends the
