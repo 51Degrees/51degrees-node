@@ -250,6 +250,24 @@ describe('Reading the registries once', () => {
         `'${REGISTRY_URL}' could not be read because the fetch timed out.`)]);
     });
 
+  test('a registry that answers after the time is up has no card asked for', async () => {
+    const asked = [];
+    let answer;
+    const { element } = await read({
+      get: (request) => {
+        asked.push(request.url);
+        return request.url === REGISTRY_URL
+          ? new Promise((resolve) => { answer = resolve; })
+          : registryClient().get(request);
+      }
+    });
+    const cards = await element._cardsByKeyUrl;
+    answer(ok(REGISTRY_URL, 'text/plain', CARD_URL));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(asked).toEqual([DIRECTORY_URL, REGISTRY_URL]);
+    expect(cards.size).toBe(0);
+  });
+
   test('a log listener that throws does not end the reading', async () => {
     const element = new AgentSignatureElement({
       httpClient: registryClient(),
@@ -343,6 +361,8 @@ describe('The agent cards of a registry that cannot be read', () => {
     const bad = [urls[0], urls[2], urls[4]];
     const { element, lines } = reading(urls,
       (url) => bad.includes(url) ? down() : card(url));
+    let now = 5000;
+    element.fetcher.monotonicClock = () => now;
     expect((await element.loadCards()).size).toBe(2);
     expect(lines).toEqual([
       ...bad.map((url) => unread('warn', url)), closing(3, 5)]);
@@ -350,6 +370,11 @@ describe('The agent cards of a registry that cannot be read', () => {
     await element.loadCards();
     expect(lines).toEqual([
       ...bad.map((url) => unread('debug', url)), closing(3, 5)]);
+    lines.length = 0;
+    now += 60 * 60 * 1000;
+    await element.loadCards();
+    expect(lines).toEqual([
+      ...bad.map((url) => unread('warn', url)), closing(3, 5)]);
   });
 
   test('write no line where all are read', async () => {

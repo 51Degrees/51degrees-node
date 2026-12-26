@@ -784,7 +784,9 @@ describe('Agent signature element warns of a shared secret', () => {
       element.reportSharedSecret('hmac-sha256', keyId);
       return levels.pop();
     };
+    // The hour runs from the first of these, not the last.
     for (let i = 0; i < 1000; i++) {
+      now = START + i;
       expect(levelOf(`k${i}`)).toBe('warn');
     }
     now = START + HOUR - 1;

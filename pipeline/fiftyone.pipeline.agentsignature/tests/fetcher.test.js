@@ -353,7 +353,9 @@ describe('Logging what a fetch found', () => {
       await fetcher.fetch(`https://${name}.example/keys`, 'directory', 1000);
       return levels.pop();
     };
+    // The hour runs from the first of these, not the last.
     for (let i = 0; i < 1000; i++) {
+      now = START + i;
       expect(await levelOf(`a${i}`)).toBe('warn');
     }
     now = START + HOUR - 1;
