@@ -221,10 +221,11 @@ function componentResolver (get, source) {
     if (hasParameter(params, 'req')) {
       return null;
     }
-    const name = component.value.toLowerCase();
-    return name.startsWith('@')
-      ? derived(name, params)
-      : headerComponent(name, params);
+    // Header names have no case, while a derived component is one of the exact
+    // names RFC 9421 section 2.2 lists.
+    return component.value.startsWith('@')
+      ? derived(component.value, params)
+      : headerComponent(component.value.toLowerCase(), params);
   };
 }
 

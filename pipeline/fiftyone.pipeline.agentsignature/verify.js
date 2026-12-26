@@ -30,6 +30,10 @@ const RSA_PSS_SHA512 = 'rsa-pss-sha512';
 const ECDSA_P256_SHA256 = 'ecdsa-p256-sha256';
 const HMAC_SHA256 = 'hmac-sha256';
 
+// The sizes of RSA key verified, in bits, the same as in the other packages.
+const MIN_RSA_MODULUS_BITS = 2048;
+const MAX_RSA_MODULUS_BITS = 8192;
+
 /**
  * The RFC 7638 thumbprint of a JWK, which a signature's `keyid` may name in
  * place of the key's own `kid`. The OKP, EC and RSA key types each have their
@@ -193,9 +197,11 @@ function verify (algorithm, base, signature, jwk) {
         return crypto.verify(null, base, key, signature);
       case RSA_PSS_SHA512:
         // RFC 9421 section 3.3.1: SHA-512 for the hash and the MGF1, and a
-        // salt the length of the hash. The key must be RSA, and at least 2048
-        // bits, as the other packages require.
-        if (jwk.kty !== 'RSA' || modulusLength(key) < 2048) {
+        // salt the length of the hash. The key must be RSA, and of a size
+        // that is verified.
+        if (jwk.kty !== 'RSA' ||
+            modulusLength(key) < MIN_RSA_MODULUS_BITS ||
+            modulusLength(key) > MAX_RSA_MODULUS_BITS) {
           return false;
         }
         return crypto.verify('sha512', base, {

@@ -219,6 +219,22 @@ describe('The key type must match the algorithm', () => {
     expect(verify('ecdsa-p256-sha256', base, signature, jwk)).toBe(false);
   });
 
+  test('checks nothing with an RSA key above 8192 bits', () => {
+    // A modulus of any value will do, because no signature is checked.
+    const jwkOf = (bits) => ({
+      kty: 'RSA', e: 'AQAB', n: Buffer.alloc(bits / 8, 0xff).toString('base64url')
+    });
+    const check = jest.spyOn(crypto, 'verify');
+    try {
+      verify('rsa-pss-sha512', base, Buffer.alloc(1032), jwkOf(8256));
+      expect(check).not.toHaveBeenCalled();
+      verify('rsa-pss-sha512', base, Buffer.alloc(1024), jwkOf(8192));
+      expect(check).toHaveBeenCalledTimes(1);
+    } finally {
+      check.mockRestore();
+    }
+  });
+
   test('refuses an RSA key below 2048 bits', () => {
     const { publicKey, privateKey } =
       crypto.generateKeyPairSync('rsa', { modulusLength: 1536 });

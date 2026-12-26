@@ -666,18 +666,15 @@ function isDigit (value) {
 /**
  * Decode a padded base64 string, having already checked every character is
  * in the base64 alphabet. Node's Buffer.from with 'base64' does not fail on
- * bad input, so the decoded bytes are re-encoded and compared with what was
- * read to confirm the string was genuine base64.
+ * bad input, so the padding is checked to be only at the end. RFC 8941 section
+ * 4.2.7 says a parser should not fail on pad bits that are not zero, so they
+ * are ignored.
  *
  * @param {string} encoded The padded base64 string.
  * @returns {Buffer|null} The bytes, or null when the string is not base64.
  */
 function decodeBase64 (encoded) {
-  const decoded = Buffer.from(encoded, 'base64');
-  if (decoded.toString('base64') !== encoded) {
-    return null;
-  }
-  return decoded;
+  return /^[^=]*={0,2}$/.test(encoded) ? Buffer.from(encoded, 'base64') : null;
 }
 
 /**

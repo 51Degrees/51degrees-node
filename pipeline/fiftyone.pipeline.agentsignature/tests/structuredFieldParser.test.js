@@ -59,6 +59,16 @@ describe('Structured field parser, dictionary', () => {
     expect(member.item.value.toString()).toBe('test');
   });
 
+  test('ignores pad bits that are not zero on a byte sequence', () => {
+    // RFC 8941 section 4.2.7 says a parser should not fail on them.
+    for (const text of ['a=:/x==:', 'a=:/x:']) {
+      const result = tryParseDictionary(text);
+      expect(result.found).toBe(true);
+      expect(result.value.tryGetValue('a').value.value)
+        .toEqual(Buffer.from([0xff]));
+    }
+  });
+
   test('adds the missing base64 padding back on a byte sequence', () => {
     // RFC 8941 section 4.2.7 says a parser should not fail when the padding
     // is absent.
@@ -114,6 +124,8 @@ describe('Structured field parser, dictionary', () => {
     ['an unterminated string', 'a="x'],
     ['a space inside a byte sequence', 'a=:dG Vz:'],
     ['an unterminated byte sequence', 'a=:dGVz'],
+    ['padding inside a byte sequence', 'a=:dG==dG==:'],
+    ['more padding than a byte sequence can have', 'a=:d===:'],
     ['an unterminated inner list', 'a=("x"'],
     ['a lone minus sign', 'a=-'],
     ['an integer over fifteen digits', 'a=1234567890123456'],

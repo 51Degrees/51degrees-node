@@ -266,3 +266,15 @@ describe('The size of a signature base', () => {
     });
   });
 });
+
+describe('The case of a component name', () => {
+  test('is exact for a derived component, and ignored for a header', () => {
+    const resolve = resolverFor({
+      'header.host': 'agent.example', 'header.protocol': 'https'
+    });
+    const valueOf = (name) => resolve({ value: name, parameters: [] });
+    expect(valueOf('@authority')).toBe('agent.example');
+    expect(valueOf('@Authority')).toBeNull();
+    expect(valueOf('Host')).toBe('agent.example');
+  });
+});
