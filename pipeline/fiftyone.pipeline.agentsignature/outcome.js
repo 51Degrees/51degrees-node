@@ -104,7 +104,7 @@ async function evaluate (context) {
       context.agentHeader, context.allowLegacySignatureAgent);
     if (agents === null) {
       return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
-      C.NO_VALUE_DETAIL_MALFORMED);
+        C.NO_VALUE_DETAIL_MALFORMED);
     }
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
