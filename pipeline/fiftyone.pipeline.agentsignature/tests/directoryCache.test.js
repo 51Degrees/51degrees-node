@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const { DirectoryCache } = require('../directoryCache');
 const { Fetcher, succeeded, failed } = require('../fetcher');
 
@@ -237,6 +238,32 @@ describe('A fetch by a client whose answer is not a response', () => {
     expect(resolved.failureReason).toBe('the fetch did not complete');
     expect(lines).toEqual([['warn', expect.stringContaining(
       `'${AGENT.keyUrl}' could not be read because the fetch did not complete`)]]);
+  });
+});
+
+describe('The time limit of a fetch, where the cache is given no clock for it', () => {
+  test('is by a clock the system clock does not move', async () => {
+    const steady = jest.spyOn(performance, 'now').mockReturnValue(5000);
+    try {
+      const deadlines = [];
+      const cache = new DirectoryCache({
+        fetcher: {
+          fetch: async (url, agentType, deadline) => {
+            deadlines.push(deadline);
+            return succeeded({ keys: [] }, 1000, null);
+          }
+        },
+        clock: () => 1735689600000,
+        size: 10,
+        times: {
+          lifetime: 1000, negativeLifetime: 100, waitBudget: 1000, fetchTimeout: 200
+        }
+      });
+      await cache.lookup(AGENT);
+      expect(deadlines).toEqual([5200]);
+    } finally {
+      steady.mockRestore();
+    }
   });
 });
 

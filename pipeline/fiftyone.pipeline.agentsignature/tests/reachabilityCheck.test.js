@@ -137,6 +137,32 @@ describe('Agent signature reachability check', () => {
     expect(logs.error).toEqual([expect.stringMatching(/the fetch timed out/)]);
   });
 
+  test.each([-3000, 3000])(
+    'a check has the same time limit where the system clock moves by %i', async (step) => {
+      const LIMIT = 1000;
+      for (const [taken, level] of [[LIMIT - 1, 'info'], [LIMIT, 'error']]) {
+        let now = 5000;
+        let system = 1735689600000;
+        const element = new AgentSignatureElement({
+          reachabilityCheckUrl: CHECK_URL,
+          httpClient: {
+            get: async (request) => {
+              now += taken;
+              system += step;
+              return reachableClient().get(request);
+            }
+          },
+          clock: () => system,
+          monotonicClock: () => now,
+          fetchTimeout: LIMIT
+        });
+        const { logs } = buildWithLog(element);
+        await element.reachabilityCheckDone;
+        expect({ info: logs.info.length, error: logs.error.length })
+          .toEqual({ info: 0, error: 0, [level]: 1 });
+      }
+    });
+
   test('an answer with no status is reported bad', async () => {
     const element = new AgentSignatureElement({
       reachabilityCheckUrl: CHECK_URL,
