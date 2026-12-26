@@ -592,3 +592,21 @@ describe('A time outside the range that can be held', () => {
     expect(await timesOf(253402300800, 1735689600)).toEqual([null, null]);
   });
 });
+
+describe('A key whose type or curve is not named as registered', () => {
+  // The names of RFC 7518 and RFC 8037 have a case, so these are not the
+  // Ed25519 key they look like.
+  const [KEY] = JSON.parse(PARITY_DIRECTORY).keys;
+  test.each([
+    ['no crv', { crv: undefined }],
+    ['crv in another case', { crv: 'ed25519' }],
+    ['kty in another case', { kty: 'okp' }]
+  ])('with %s is a SignatureMismatch', async (name, members) => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        VALID_PARAMS.replace(KEYID, KEY.kid)),
+      cache: okCache(JSON.stringify({ keys: [{ ...KEY, ...members }] }))
+    }));
+    expect([outcome.status, outcome.reason]).toEqual(['Invalid', 'SignatureMismatch']);
+  });
+});

@@ -180,6 +180,18 @@ function isP256Coordinate (value) {
 }
 
 /**
+ * Whether the modulus of an RSA key is written as RFC 7518 section 6.3.1.1
+ * has it, in the fewest bytes that hold it, so with no zero byte in front. A
+ * key with one written any other way cannot be read.
+ *
+ * @param {string} value The base64url text of the modulus.
+ * @returns {boolean} Whether the modulus has no zero byte in front.
+ */
+function isRsaModulus (value) {
+  return Buffer.from(value, 'base64url')[0] !== 0;
+}
+
+/**
  * Whether `signature` is a valid `algorithm` signature of `base` under `jwk`.
  * False for any failure, including a key that cannot be read, because a
  * signature that cannot be checked has not been checked.
@@ -214,7 +226,7 @@ function verify (algorithm, base, signature, jwk) {
         // RFC 9421 section 3.3.1: SHA-512 for the hash and the MGF1, and a
         // salt the length of the hash. The key must be RSA, and of a size
         // that is verified.
-        if (jwk.kty !== 'RSA' ||
+        if (jwk.kty !== 'RSA' || !isRsaModulus(jwk.n) ||
             modulusLength(key) < MIN_RSA_MODULUS_BITS ||
             modulusLength(key) > MAX_RSA_MODULUS_BITS) {
           return false;

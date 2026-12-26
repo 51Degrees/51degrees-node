@@ -280,5 +280,9 @@ describe('RSA-PSS SHA-512 verification', () => {
     expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(true);
     expect(verify('rsa-pss-sha512', Buffer.from('other'), signature, jwk))
       .toBe(false);
+    // A zero byte in front leaves the number the same, and is not allowed.
+    const longer = Buffer.concat([Buffer.alloc(1), Buffer.from(jwk.n, 'base64url')]);
+    expect(verify('rsa-pss-sha512', base, signature,
+      { ...jwk, n: longer.toString('base64url') })).toBe(false);
   });
 });
