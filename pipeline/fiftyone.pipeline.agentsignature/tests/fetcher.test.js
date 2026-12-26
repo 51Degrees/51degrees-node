@@ -257,6 +257,38 @@ describe('Logging what a fetch found', () => {
       'could not be read because '));
   });
 
+  test('the addresses warned of are forgotten after an hour', async () => {
+    const HOUR = 60 * 60 * 1000;
+    const START = 1735689600000;
+    let now = START;
+    const levels = [];
+    const fetcher = new Fetcher({
+      client: clientRejecting(new Error('the network is down')),
+      clock: () => now,
+      maxResponseBytes: 262144,
+      log: (level) => levels.push(level)
+    });
+    const levelOf = async (name) => {
+      await fetcher.fetch(`https://${name}.example/keys`, 'directory', now + 1000);
+      return levels.pop();
+    };
+    for (let i = 0; i < 1000; i++) {
+      expect(await levelOf(`a${i}`)).toBe('warn');
+    }
+    now = START + HOUR - 1;
+    expect(await levelOf('a0')).toBe('debug');
+    expect(await levelOf('new')).toBe('debug');
+    now = START + HOUR;
+    expect(await levelOf('a0')).toBe('warn');
+    expect(await levelOf('new')).toBe('warn');
+    expect(await levelOf('a0')).toBe('debug');
+    // The next hour runs from the first warning after the last one.
+    now = START + 2 * HOUR - 1;
+    expect(await levelOf('new')).toBe('debug');
+    now = START + 2 * HOUR;
+    expect(await levelOf('new')).toBe('warn');
+  });
+
   test.each(['directory', 'jwks_uri', 'cimd'])(
     'a %s address that may not be fetched is a debug message', async (type) => {
       const logs = await failuresOf([

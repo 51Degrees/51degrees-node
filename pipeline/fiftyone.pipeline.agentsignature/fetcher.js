@@ -44,6 +44,8 @@ const { format, loggable } = require('./format');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
+const WARNINGS_RESET_MS = C.WARNINGS_RESET_MINUTES * 60 * 1000;
+
 // The status a directory response must have, and the media type a set of keys
 // named directly may use in place of the directory media type.
 const STATUS_OK = 200;
@@ -164,8 +166,10 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
-    // The addresses a warning has been written for, as they were logged.
+    // The addresses a warning has been written for, as they were logged, and
+    // when the first of them was, in milliseconds since the Unix epoch.
     this.warnedAddresses = new Set();
+    this.warnedSince = 0;
   }
 
   /**
@@ -404,7 +408,8 @@ class Fetcher {
    * Log a key directory or an agent card that could not be read. The first time
    * a fetch of each address was tried is a warning, for as many addresses as are
    * remembered, and every other time is a debug message. One that was refused,
-   * so was never tried, is a debug message and is not remembered.
+   * so was never tried, is a debug message and is not remembered. The addresses
+   * are all forgotten an hour after the first of them was warned of.
    *
    * @param {string} message The message template.
    * @param {string} url The address that was asked for.
@@ -413,10 +418,17 @@ class Fetcher {
    */
   logUnread (message, url, reason, tried) {
     const address = loggable(url);
+    const now = this.clock();
+    if (now - this.warnedSince >= WARNINGS_RESET_MS) {
+      this.warnedAddresses.clear();
+    }
     const warns = tried &&
       this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
       !this.warnedAddresses.has(address);
     if (warns) {
+      if (this.warnedAddresses.size === 0) {
+        this.warnedSince = now;
+      }
       this.warnedAddresses.add(address);
     }
     this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));

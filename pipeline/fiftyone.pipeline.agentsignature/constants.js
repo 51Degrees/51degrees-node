@@ -90,8 +90,12 @@ module.exports = {
   MAXIMUM_LOGGED_KEYS: 1000,
 
   // The most key directory and agent card addresses a warning is written for
-  // when they cannot be read. Any after them are logged at debug level.
+  // when they cannot be read. Any after them are logged at debug level, until
+  // the addresses warned of are forgotten.
   MAXIMUM_LOGGED_ADDRESSES: 1000,
+
+  // How long what was warned of is remembered, in minutes from the first of it.
+  WARNINGS_RESET_MINUTES: 60,
 
   // The most characters of a text from a request or a response a log line has.
   MAXIMUM_LOGGED_CHARACTERS: 200,

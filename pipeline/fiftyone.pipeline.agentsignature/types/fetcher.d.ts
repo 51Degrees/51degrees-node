@@ -39,6 +39,7 @@ export class Fetcher {
     userAgent: string;
     log: Function;
     warnedAddresses: Set<any>;
+    warnedSince: number;
     /**
      * Fetch the keys at `url` for a member of type `agentType`, abandoning the
      * fetch at `deadline`. Never throws on what the response holds, and gives a
@@ -129,7 +130,8 @@ export class Fetcher {
      * Log a key directory or an agent card that could not be read. The first time
      * a fetch of each address was tried is a warning, for as many addresses as are
      * remembered, and every other time is a debug message. One that was refused,
-     * so was never tried, is a debug message and is not remembered.
+     * so was never tried, is a debug message and is not remembered. The addresses
+     * are all forgotten an hour after the first of them was warned of.
      *
      * @param {string} message The message template.
      * @param {string} url The address that was asked for.
