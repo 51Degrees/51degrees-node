@@ -64,7 +64,7 @@ describe('Structured field parser, dictionary', () => {
     for (const text of ['a=:/x==:', 'a=:/x:']) {
       const result = tryParseDictionary(text);
       expect(result.found).toBe(true);
-      expect(result.value.tryGetValue('a').value.value)
+      expect(result.value.tryGetValue('a').value.item.value)
         .toEqual(Buffer.from([0xff]));
     }
   });

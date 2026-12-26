@@ -196,11 +196,19 @@ describe('The member a directory response is checked under', () => {
       expect(entry.failureReason).toMatch(/could not be read/);
     });
 
-  test('a directory-tagged member that is not an Inner List is unavailable',
+  test('a directory-tagged member that is not an Inner List is skipped',
     async () => {
-      const entry = await fetchWith(response({ input: 'binding0="x"' + TAGGED }));
-      expect(entry.isSuccess).toBe(false);
-      expect(entry.failureReason).toMatch(/could not be read/);
+      // It is not a signature, so on its own the response is accepted, and the
+      // tagged member after it is the one checked.
+      const notAList = 'other="x"' + TAGGED;
+      const alone = await fetchWith(response({ input: notAList }));
+      expect(alone.isSuccess).toBe(true);
+      const beside = await fetchWith(response({
+        input: notAList + ', ' + SIGNATURE_INPUT,
+        signature: SIGNATURE.replace('yiHq', 'ziHq')
+      }));
+      expect(beside.isSuccess).toBe(false);
+      expect(beside.failureReason).toMatch(/did not check out/);
     });
 
   test('the first of two directory-tagged members is the one checked', async () => {

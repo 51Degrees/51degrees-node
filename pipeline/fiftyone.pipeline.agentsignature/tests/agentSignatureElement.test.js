@@ -754,9 +754,11 @@ describe('Agent signature element answers a request with no signature', () => {
     const absent = async () => {
       const flowData = pipeline.createFlowData();
       await flowData.process();
-      return flowData.get('agent-signature');
+      // In a list, because awaiting element data asks it for a property "then".
+      return [flowData.get('agent-signature')];
     };
-    const [first, second] = [await absent(), await absent()];
+    const [first] = await absent();
+    const [second] = await absent();
     expect(first).not.toBe(second);
     for (const name of Object.keys(element.properties)) {
       const value = first.get(name);

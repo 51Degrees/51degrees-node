@@ -67,7 +67,7 @@ const parityBase = () =>
   asciiBytes(buildSignatureBase(
     parityCandidate(),
     componentResolver((key) => PARITY_EVIDENCE[key], HEADER_SOURCE)
-  ));
+  ).text);
 
 describe('JWK thumbprint', () => {
   test('matches the known thumbprint of the Ed25519 test key', () => {
@@ -150,7 +150,7 @@ describe('Ed25519 verification', () => {
         (key) => ({ ...PARITY_EVIDENCE, 'server.request-path': '/articles/other' })[key],
         HEADER_SOURCE
       )
-    ));
+    ).text);
     expect(verify('ed25519', tampered, candidate.signature, TEST_KEY)).toBe(false);
   });
 
