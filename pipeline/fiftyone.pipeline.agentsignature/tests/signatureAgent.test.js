@@ -135,6 +135,14 @@ describe('Signature-Agent inline directories', () => {
       'a="data:text/plain,hello"', true)).toBeNull();
   });
 
+  test('the media type of an inline directory is matched whole', () => {
+    const type = 'data:application/http-message-signatures-directory+json';
+    expect(parseSignatureAgents(`a="${type}2;base64,e30="`, true)).toBeNull();
+    for (const metadata of [';charset=utf-8;base64', ' ;BASE64']) {
+      expect(parseSignatureAgents(`a="${type}${metadata},e30="`, true)).not.toBeNull();
+    }
+  });
+
   test('an inline directory on a jwks_uri member is unreadable', () => {
     const header =
       'a="data:application/http-message-signatures-directory+json;base64,e30=";' +

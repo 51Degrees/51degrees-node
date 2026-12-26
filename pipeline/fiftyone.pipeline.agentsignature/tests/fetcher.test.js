@@ -230,3 +230,34 @@ describe('Logging what a fetch found', () => {
       (fetcher) => fetcher.fetch(URL_DIRECTORY, 'directory', 9999))).toEqual([]);
   });
 });
+
+describe('What a fetch sends and reads', () => {
+  test('the User-Agent names the package and its version', async () => {
+    const sent = [];
+    const fetcher = new Fetcher({
+      client: { get: async (request) => { sent.push(request); return directoryResponse(); } },
+      clock: () => 1000,
+      maxResponseBytes: 262144
+    });
+    await fetcher.fetch(URL_DIRECTORY, 'directory', 9999);
+    expect(sent[0].userAgent).toBe('fiftyone.pipeline.agentsignature/' +
+      require('../package.json').version);
+  });
+
+  test.each([
+    ['max-age=', null], ['max-age=""', null], ['max-age=1e3', null],
+    ['max-age=-1', null], ['max-age=0', 0], ['max-age="60"', 60000]
+  ])('Cache-Control %s reads as %s', async (value, expected) => {
+    const response = directoryResponse();
+    response.headers = [
+      ...[response.headers].flat().filter(([name]) =>
+        name.toLowerCase() !== 'cache-control'),
+      ['Cache-Control', value]
+    ];
+    const entry = await new Fetcher({
+      client: clientReturning(response), clock: () => 1000, maxResponseBytes: 262144
+    }).fetch(URL_DIRECTORY, 'directory', 9999);
+    expect(entry.isSuccess).toBe(true);
+    expect(entry.maxAge).toBe(expected);
+  });
+});

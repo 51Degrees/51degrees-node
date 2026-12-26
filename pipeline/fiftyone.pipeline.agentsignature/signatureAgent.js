@@ -179,7 +179,9 @@ function decodeDataUri (value) {
   if (isBase64) {
     metadata = metadata.substring(0, metadata.length - BASE64_MARKER.length);
   }
-  if (!startsWithIgnoreCase(metadata, DIRECTORY_MEDIA_TYPE)) {
+  // The media type runs to the first semicolon, and parameters may follow it.
+  const mediaType = metadata.split(';')[0].trim().toLowerCase();
+  if (mediaType !== DIRECTORY_MEDIA_TYPE) {
     return null;
   }
   return isBase64 ? decodeStandardBase64(payload) : percentDecode(payload);
@@ -225,18 +227,6 @@ function percentDecode (text) {
     }
   }
   return Buffer.from(bytes);
-}
-
-/**
- * Whether `text` begins with `prefix`, matched without regard to case.
- *
- * @param {string} text The text to test.
- * @param {string} prefix The prefix to look for.
- * @returns {boolean} True where `text` begins with `prefix`.
- */
-function startsWithIgnoreCase (text, prefix) {
-  return text.length >= prefix.length &&
-    text.substring(0, prefix.length).toLowerCase() === prefix.toLowerCase();
 }
 
 /**

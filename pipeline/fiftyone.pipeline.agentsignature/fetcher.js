@@ -41,6 +41,7 @@ const {
 const { resolveAlgorithm, verify } = require('./verify');
 const { format } = require('./format');
 const C = require('./constants');
+const packageVersion = require('./package.json').version;
 
 // The status a directory response must have, and the media type a set of keys
 // named directly may use in place of the directory media type.
@@ -160,7 +161,7 @@ class Fetcher {
     this.clock = options.clock || (() => Date.now());
     this.maxResponseBytes = options.maxResponseBytes;
     this.userAgent = options.userAgent ||
-      'fiftyone.pipeline.agentsignature';
+      `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
   }
 
@@ -499,11 +500,7 @@ function maxAge (response) {
       continue;
     }
     const value = directive.substring(equals + 1).trim().replace(/^"|"$/g, '');
-    const seconds = Number(value);
-    if (Number.isInteger(seconds) && seconds >= 0) {
-      return seconds * 1000;
-    }
-    return null;
+    return /^\d+$/.test(value) ? Number(value) * 1000 : null;
   }
   return null;
 }
