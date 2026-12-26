@@ -72,6 +72,9 @@ function remainingBudget (context) {
  * accepted.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
+ * the key id of each signature checked whose algorithm is not supported,
+ * whichever signature the outcome is of.
  * @returns {Promise<object>} The outcome.
  */
 async function evaluate (context) {
@@ -279,6 +282,9 @@ async function evaluateCandidate (
   const algorithm = resolveAlgorithm(key, candidate.algorithm);
   outcome.algorithm = algorithm.name;
   if (!algorithm.supported) {
+    if (typeof context.reportUnsupportedAlgorithm === 'function') {
+      context.reportUnsupportedAlgorithm(algorithm.name, keyId);
+    }
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_UNSUPPORTED_ALGORITHM);
   }
 

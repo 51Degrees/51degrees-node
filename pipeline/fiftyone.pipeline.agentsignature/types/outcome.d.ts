@@ -21,6 +21,9 @@
  * accepted.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
+ * the key id of each signature checked whose algorithm is not supported,
+ * whichever signature the outcome is of.
  * @returns {Promise<object>} The outcome.
  */
 export function evaluate(context: {
@@ -36,6 +39,7 @@ export function evaluate(context: {
     allowLegacySignatureAgent: boolean;
     allowInlineDirectory: boolean;
     findCardInRegistries?: Function;
+    reportUnsupportedAlgorithm?: Function;
 }): Promise<object>;
 /**
  * The outcome of a request that carries no signature at all, which nearly every

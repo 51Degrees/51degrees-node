@@ -338,11 +338,10 @@ class AgentSignatureElement extends FlowElement {
       allowLegacySignatureAgent: this.allowLegacySignatureAgent,
       allowInlineDirectory: this.allowInlineDirectory,
       findCardInRegistries: (keyUrl, budget) =>
-        this.findCardInRegistries(keyUrl, budget)
+        this.findCardInRegistries(keyUrl, budget),
+      reportUnsupportedAlgorithm: (algorithm, keyId) =>
+        this.reportSharedSecret(algorithm, keyId)
     });
-    if (outcome.reason === C.REASON_UNSUPPORTED_ALGORITHM) {
-      this.reportSharedSecret(outcome.algorithm, outcome.keyId);
-    }
     this.setProperties(flowData, propertiesOf(outcome));
 
     if (outcome.webBotAuth) {
