@@ -31,17 +31,23 @@ const formContentType = 'application/x-www-form-urlencoded';
  * and after the first question mark and, when the target is a full URL,
  * after its host. The query is empty where the target carries none, and the
  * path of a full URL that has none is /. The host is that of a full URL,
- * with its port and without any user name, and empty for any other target.
+ * with its port and without any user name, and null for any other target. An
+ * http or https URL must have a host (RFC 9110 section 4.2.1), so one without
+ * gives an empty host, and a URL of another scheme without one gives null.
  *
  * @param {*} target the request target, such as /page?a=1
- * @returns {{host: string, path: string, query: string}} the three parts
+ * @returns {{host: string|null, path: string, query: string}} the three parts
  */
 const requestLineParts = function (target) {
   const text = typeof target === 'string' ? target : '';
-  const absolute = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(text);
-  const host = absolute === null
-    ? ''
-    : absolute[1].substring(absolute[1].lastIndexOf('@') + 1);
+  const absolute = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)/i.exec(text);
+  let host = null;
+  if (absolute !== null) {
+    host = absolute[2].substring(absolute[2].lastIndexOf('@') + 1);
+    if (host === '' && !/^https?$/i.test(absolute[1])) {
+      host = null;
+    }
+  }
   const rest = absolute === null ? text : text.substring(absolute[0].length);
   const mark = rest.indexOf('?');
   const path = mark < 0 ? rest : rest.substring(0, mark);
@@ -353,7 +359,7 @@ class Evidence {
     // Host header, whether or not the two are the same.
 
     const requestLine = requestLineParts(request.url);
-    if (requestLine.host !== '') {
+    if (requestLine.host !== null) {
       evidence.add('header.host', requestLine.host);
     }
 

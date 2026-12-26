@@ -537,6 +537,11 @@ describe('Agent signature element verifies a real signature', () => {
       expect(await check(signed, 'other.example')).toBe('Verified');
       expect(await check('https://other.example/articles/rust', 'example.com'))
         .toBe('SignatureMismatch');
+      // An http URL with no host gives no authority to check.
+      expect(await check('http:///articles/rust', 'example.com'))
+        .toBe('ComponentUnavailable');
+      expect(await check('file:///articles/rust', 'example.com'))
+        .toBe('Verified');
     });
 
   test('reads the request line from the request view, as a real request gives it',
