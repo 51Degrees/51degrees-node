@@ -68,7 +68,7 @@ describe('Addresses that may be fetched', () => {
       'https://100.63.0.1/keys',
       'https://100.128.0.1/keys',
       'https://11.0.0.1/keys',
-      'https://[::ffff:8.8.8.8]/keys'
+      'https://192.88.99.1/keys'
     ]) {
       expect(isSafeUrl(url)).toBe(true);
     }
@@ -78,13 +78,13 @@ describe('Addresses that may be fetched', () => {
 describe('Addresses the registries mark not globally reachable', () => {
   // The IANA IPv4 and IPv6 Special-Purpose Address Registries mark these
   // ranges as not globally reachable, so a key directory is never fetched
-  // from one. A sender-chosen address in one is how a server is made to reach
-  // a service that only answers from inside its own network.
+  // from one.
   test('a special-purpose IPv4 address is not safe', () => {
     for (const url of [
       'https://0.1.2.3/keys', // 0.0.0.0/8
       'https://192.0.0.1/keys', // 192.0.0.0/24 protocol assignments
       'https://192.0.2.5/keys', // 192.0.2.0/24 documentation
+      'https://192.88.99.2/keys', // 192.88.99.2/32 6a44 relay
       'https://198.18.0.1/keys', // 198.18.0.0/15 benchmarking
       'https://198.19.255.1/keys', // 198.18.0.0/15 benchmarking
       'https://198.51.100.9/keys', // 198.51.100.0/24 documentation
@@ -104,7 +104,8 @@ describe('Addresses the registries mark not globally reachable', () => {
         'https://[64:ff9b::10.0.0.1]/keys', // NAT64 of a private address
         'https://[64:ff9b::192.168.1.1]/keys', // NAT64 of a private address
         'https://[2002:a00:1::1]/keys', // 6to4 of 10.0.0.1
-        'https://[::10.0.0.1]/keys' // IPv4-compatible of a private address
+        'https://[::10.0.0.1]/keys', // IPv4-compatible of a private address
+        'https://[::ffff:0:10.0.0.1]/keys' // IPv4-translated private address
       ]) {
         expect(isSafeUrl(url)).toBe(false);
       }
@@ -123,6 +124,12 @@ describe('Addresses the registries mark not globally reachable', () => {
     ]) {
       expect(isSafeUrl(url)).toBe(false);
     }
+  });
+
+  test('an IPv4-mapped address is not safe whatever it carries', () => {
+    // The registry marks the whole of ::ffff:0:0/96.
+    expect(isSafeUrl('https://[::ffff:8.8.8.8]/keys')).toBe(false);
+    expect(isGloballyReachableAddress('::ffff:8.8.8.8')).toBe(false);
   });
 
   test('isGloballyReachableAddress classifies a resolved address', () => {

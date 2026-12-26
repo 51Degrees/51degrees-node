@@ -24,9 +24,7 @@ const net = require('net');
 
 /**
  * Whether an address may be fetched. It must be HTTPS with no user
- * information, and a host written as an IP address must not be in a range that
- * only appears inside a network, because a sender-chosen address in one is how
- * a server is made to fetch its own internal services.
+ * information, and a host written as an IP address must be globally reachable.
  *
  * @param {string} url The address.
  * @returns {boolean} Whether the address may be fetched.
@@ -125,6 +123,9 @@ function isGloballyReachableIpv4 (octets) {
   if (a === 172 && b >= 16 && b <= 31) return false; // 172.16.0.0/12 private
   if (a === 192 && b === 0 && c === 0) return false; // 192.0.0.0/24 protocol
   if (a === 192 && b === 0 && c === 2) return false; // 192.0.2.0/24 documentation
+  if (a === 192 && b === 88 && c === 99 && octets[3] === 2) {
+    return false; // 192.88.99.2/32 6a44 relay
+  }
   if (a === 192 && b === 168) return false; // 192.168.0.0/16 private
   if (a === 198 && (b === 18 || b === 19)) return false; // 198.18.0.0/15 benchmarking
   if (a === 198 && b === 51 && c === 100) return false; // 198.51.100.0/24 documentation
@@ -138,14 +139,17 @@ function isGloballyReachableIpv4 (octets) {
  * Whether an IPv6 address is globally reachable, which it is unless it falls in
  * a range the IANA IPv6 Special-Purpose Address Registry marks as not globally
  * reachable (RFC 6890), or is a multicast address. An address that embeds an
- * IPv4 address, whether mapped, translated, 6to4 or compatible, is checked as
- * the IPv4 address it carries, because that is the address connected to, so an
- * internal IPv4 destination cannot be smuggled past the check.
+ * IPv4 address, whether translated, 6to4 or compatible, is checked as the IPv4
+ * address it carries, because that is the address connected to. An IPv4-mapped
+ * address is refused whatever it carries, because the registry marks the whole
+ * of ::ffff:0:0/96 as not globally reachable.
  *
  * @param {number[]} segments The eight 16-bit segments of the IPv6 address.
  * @returns {boolean} Whether the address is globally reachable.
  */
 function isGloballyReachableIpv6 (segments) {
+  if (segments.slice(0, 5).every((segment) => segment === 0) &&
+      segments[5] === 0xffff) return false; // ::ffff:0:0/96 IPv4-mapped
   const embedded = embeddedIpv4(segments);
   if (embedded !== null) {
     return isGloballyReachableIpv4(embedded);
@@ -184,22 +188,22 @@ function isGloballyReachableIpv6 (segments) {
 
 /**
  * The four octets of the IPv4 address an IPv6 address embeds, or null where it
- * embeds none. An IPv4-mapped (::ffff:0:0/96), translated (64:ff9b::/96),
- * 6to4 (2002::/16) or IPv4-compatible (::/96) address each carries an IPv4
- * address, which is the address connected to.
+ * embeds none. A translated (64:ff9b::/96 or ::ffff:0:0:0/96), 6to4
+ * (2002::/16) or IPv4-compatible (::/96) address each carries an IPv4 address,
+ * which is the address connected to.
  *
  * @param {number[]} segments The eight 16-bit segments of the IPv6 address.
  * @returns {number[]|null} The four octets, or null where none is embedded.
  */
 function embeddedIpv4 (segments) {
   const highZero = segments[0] === 0 && segments[1] === 0 &&
-    segments[2] === 0 && segments[3] === 0 && segments[4] === 0;
-  // ::ffff:a.b.c.d is an IPv4 address mapped into IPv6.
-  if (highZero && segments[5] === 0xffff) {
+    segments[2] === 0 && segments[3] === 0;
+  // ::ffff:0:a.b.c.d is the IPv4-translated form of RFC 2765.
+  if (highZero && segments[4] === 0xffff && segments[5] === 0) {
     return tailIpv4(segments);
   }
   // ::a.b.c.d is an IPv4-compatible address, other than :: and ::1.
-  if (highZero && segments[5] === 0 &&
+  if (highZero && segments[4] === 0 && segments[5] === 0 &&
       (segments[6] !== 0 || segments[7] > 1)) {
     return tailIpv4(segments);
   }

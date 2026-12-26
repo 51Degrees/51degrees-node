@@ -260,5 +260,16 @@ describe('The HTTPS client', () => {
     // resolve, while the Host header keeps them as HTTP requires.
     expect(captured.hostname).toBe('2606:4700::1111');
     expect(captured.headers.Host).toBe('[2606:4700::1111]');
+    // An IP address is not a server name.
+    expect(captured.servername).toBeUndefined();
   });
+
+  test.each(['10.0.0.1', '[::1]'])(
+    'refuses %s written in the address, and makes no request', async (host) => {
+      const request = jest.fn();
+      await expect(createHttpsClient({ request })
+        .get({ ...GET, url: `https://${host}/keys` }))
+        .rejects.toThrow(/may not be fetched/);
+      expect(request).not.toHaveBeenCalled();
+    });
 });

@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const https = require('https');
+const net = require('net');
 const dns = require('dns');
 
 const { isGloballyReachableAddress } = require('./addressSafety');
@@ -128,15 +129,23 @@ function performGet (requestOptions, request, lookup) {
     };
 
     // An IPv6 literal keeps its brackets in the host name, which do not
-    // resolve, so the connection and the server name drop them, while the Host
-    // header keeps them as HTTP requires.
+    // resolve, so the connection drops them, while the Host header keeps them
+    // as HTTP requires.
     const hostname = url.hostname.replace(/^\[|\]$/g, '');
+    // An address written as an IP is connected to with no lookup, so it is
+    // checked here.
+    const isLiteral = net.isIP(hostname) !== 0;
+    if (isLiteral && !isGloballyReachableAddress(hostname)) {
+      settle(reject, new Error('the address may not be fetched'));
+      return;
+    }
     const clientRequest = request({
       method: 'GET',
       hostname,
       port: url.port === '' ? 443 : url.port,
       path: `${url.pathname}${url.search}`,
-      servername: hostname,
+      // RFC 6066 section 3 does not allow an IP address as the server name.
+      servername: isLiteral ? undefined : hostname,
       lookup,
       // No connection pool, so a kept-alive socket the host application opened
       // to the same name and port cannot be reused in place of a fresh
