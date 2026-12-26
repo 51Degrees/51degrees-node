@@ -204,6 +204,49 @@ describe('Ageing and refreshing', () => {
   });
 });
 
+describe('Keys held for two lifetimes', () => {
+  // A directory read once and not asked for again until the time given.
+  const heldFor = async (age, refresh) => {
+    let now = 1000;
+    const fetcher = fakeFetcher(() => now);
+    fetcher.plans.push({
+      make: (c) => succeeded({ keys: [{ id: 'old' }] }, c(), null), delayMs: 0
+    });
+    fetcher.plans.push(refresh);
+    const cache = newCache(fetcher, () => now);
+    await cache.lookup(AGENT);
+    now += age;
+    const result = await cache.lookup(AGENT);
+    expect(fetcher.fetchCalls).toBe(2);
+    return result;
+  };
+  const fresh = {
+    make: (c) => succeeded({ keys: [{ id: 'new' }] }, c(), null), delayMs: 0
+  };
+
+  test('answer up to the last moment of the second lifetime', async () => {
+    const result = await heldFor(1999, fresh);
+    expect(result.resolved.directory.keys[0].id).toBe('old');
+  });
+
+  test('answer no longer, and the request gets the fresh copy', async () => {
+    const result = await heldFor(2000, fresh);
+    expect(result.resolved.directory.keys[0].id).toBe('new');
+  });
+
+  test('answer no longer where the refresh fails', async () => {
+    const result = await heldFor(2000, {
+      make: (c) => failed(c(), 'down'), delayMs: 0
+    });
+    expect(result.resolved.isSuccess).toBe(false);
+  });
+
+  test('answer no longer where the refresh outlasts the wait', async () => {
+    const result = await heldFor(2000, { ...fresh, delayMs: 60 });
+    expect(result.pending).toBe(true);
+  });
+});
+
 describe('The running cap', () => {
   test('a fetch that cannot start is a failure that is retried at once', async () => {
     const now = 1000;

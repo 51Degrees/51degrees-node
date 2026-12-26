@@ -94,9 +94,9 @@ const TIMED_OUT = Symbol('timed-out');
  * Signature-Agent value and could otherwise fill memory, and it ages entries
  * itself so a stale directory keeps answering whilst a fresh copy is fetched.
  * A failed fetch is remembered for the shorter negative lifetime, and keys
- * already held answer for at most one further lifetime whilst refreshes keep
- * failing, because taking a directory offline is how an agent withdraws a
- * stolen key.
+ * already held answer for at most one further lifetime, whether refreshes keep
+ * failing or none was asked for, because taking a directory offline is how an
+ * agent withdraws a key.
  */
 class DirectoryCache {
   /**
@@ -232,11 +232,10 @@ class Slot {
       return { resolved: this.answer(entry, clock, times) };
     }
     this.startRefresh(current);
-    if (entry.isSuccess) {
-      // Answer from what is already known whilst the fresh copy is fetched. A
-      // directory that fails to resolve must not throw away a key already held.
-      return { resolved: entry };
-    }
+    // Answer from what is already known whilst the fresh copy is fetched. A
+    // directory that fails to resolve must not throw away a key already held.
+    // Keys held for two lifetimes or more answer no longer, so the request
+    // waits for the fresh copy as a first request does.
     const known = this.usableKnown(clock, times);
     if (known !== null) {
       return { resolved: known };
