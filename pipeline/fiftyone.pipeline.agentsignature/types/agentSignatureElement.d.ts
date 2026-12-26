@@ -144,21 +144,34 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      * sharing one time limit, into a map from the address a card's keys are at to
      * the card. A registry or card that cannot be read is logged and skipped,
      * because a card only adds description to a result that is already decided.
-     * The time limit holds for a client that never answers as well. A warning
-     * for each registry says how many of its cards could not be read, if any, and
-     * another says where the time limit left a registry unread.
+     * The time limit holds for a client that never answers as well. The read of
+     * a registry ends with a warning that says how many of its cards could not be
+     * read, if any, and each registry the time limit left unread has a warning.
      *
      * @returns {Promise<Map<string, object>>} The cards, by key address.
      */
     loadCards(): Promise<Map<string, object>>;
     /**
+     * Log how many of the cards a registry lists could not be read, if any, once
+     * its read has ended.
+     *
+     * @param {{url: string, listed: number, unread: number}} count The registry's
+     * address, how many cards it lists, and how many of them are unread.
+     */
+    logUnreadCards({ url, listed, unread }: {
+        url: string;
+        listed: number;
+        unread: number;
+    }): void;
+    /**
      * Read the registries and their cards into `cards` until the deadline.
      *
      * @param {Map<string, object>} cards The cards read, by key address.
      * @param {number} deadline The time the reading is abandoned at.
-     * @param {object} reading Given how many cards each registry read lists and
-     * how many of them are unread, and the card being fetched. The caller sets
-     * `stopped` to end the reading.
+     * @param {object} reading Holds the registries left to read, and is given the
+     * registry being fetched, or the count of the one whose cards are being read
+     * and the card being fetched. The caller sets `stopped` to end the reading,
+     * and logs what it was on.
      * @returns {Promise<void>} Settles once the reading has ended.
      */
     readRegistries(cards: Map<string, object>, deadline: number, reading: object): Promise<void>;

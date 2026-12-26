@@ -62,7 +62,6 @@ export let MESSAGE_REACHABILITY_BAD: string;
 export let MESSAGE_REGISTRY_IGNORED: string;
 export let MESSAGE_DIRECTORY_FETCH_FAILED: string;
 export let MESSAGE_CARD_FETCH_FAILED: string;
-export let MESSAGE_REGISTRIES_CUT_SHORT: string;
 export let MESSAGE_MILLISECOND_KEY_TIMES: string;
 export let MESSAGE_SHARED_SECRET: string;
 export let MESSAGE_REGISTRY_CARDS_UNREAD: string;

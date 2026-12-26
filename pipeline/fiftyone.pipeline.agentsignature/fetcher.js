@@ -384,34 +384,37 @@ class Fetcher {
    * @param {string} url The registry's address.
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds since the Unix epoch.
+   * @param {object} [attempt] Given the address, for a caller that gives the
+   * fetch up to pass to registryFailed.
    * @returns {Promise<string[]>} The card addresses, or none.
    */
-  async fetchRegistry (url, deadline) {
+  async fetchRegistry (url, deadline, attempt = {}) {
+    attempt.url = url;
     if (!isSafeUrl(url)) {
-      return this.registryFailed(url, 'the address may not be fetched');
+      return this.registryFailed(attempt, 'the address may not be fetched');
     }
     let response;
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.registryFailed(url, reasonText(reason));
+      return this.registryFailed(attempt, reasonText(reason));
     }
     try {
       if (response.status === undefined) {
-        return this.registryFailed(url, 'the fetch did not complete');
+        return this.registryFailed(attempt, 'the fetch did not complete');
       }
       const refused = refusal(response, url);
       if (refused !== null) {
-        return this.registryFailed(url, refused);
+        return this.registryFailed(attempt, refused);
       }
       const body = this.readBody(response);
       if (body === null) {
-        return this.registryFailed(url, 'the document was too long to read');
+        return this.registryFailed(attempt, 'the document was too long to read');
       }
       return parseRegistry(body.toString('utf8'));
     } catch (error) {
       // The client gave no response, or a body that holds no bytes.
-      return this.registryFailed(url, 'the fetch did not complete');
+      return this.registryFailed(attempt, 'the fetch did not complete');
     }
   }
 
@@ -503,15 +506,18 @@ class Fetcher {
   }
 
   /**
-   * No card addresses, once the reason has been logged.
+   * No card addresses, once the reason has been logged, the first time only.
    *
-   * @param {string} url The registry's address.
+   * @param {{url: string}} attempt The attempt given to fetchRegistry.
    * @param {string} reason Why the registry could not be read.
    * @returns {string[]} No addresses.
    */
-  registryFailed (url, reason) {
-    this.log('warn', format(
-      C.MESSAGE_REGISTRY_FETCH_FAILED, loggable(url), loggable(reason)));
+  registryFailed (attempt, reason) {
+    if (!attempt.stopped) {
+      attempt.stopped = true;
+      this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED,
+        loggable(attempt.url), loggable(reason)));
+    }
     return [];
   }
 

@@ -246,7 +246,8 @@ describe('Reading the registries once', () => {
       expect(propertyOf(flowData, 'agentsignaturename')).toBeNull();
       // The reading has ended, so a later request does not wait for it.
       expect((await element._cardsByKeyUrl).size).toBe(0);
-      expect(warnings).toEqual([expect.stringContaining('40 ms')]);
+      expect(warnings).toEqual([expect.stringContaining(
+        `'${REGISTRY_URL}' could not be read because the fetch timed out.`)]);
     });
 
   test('a log listener that throws does not end the reading', async () => {
@@ -419,14 +420,56 @@ describe('The agent cards of a registry that cannot be read', () => {
       unread('warn', cardUrl('a'), 'the fetch did not complete'), closing(1, 2)]);
   });
 
-  test('leave the warning that a registry was not reached', async () => {
-    const { element, lines } = reading([cardUrl('stalled')],
-      () => new Promise(() => {}), [REGISTRY_URL, NEXT_REGISTRY_URL]);
+  const notReached = (url) => ['warn',
+    `The agent card registry at '${url}' could not be read because the fetch ` +
+    'timeout ran out before it was read. The signature status is unaffected.'];
+
+  test.each([
+    ['its card never answers', false],
+    ['its card answers as the time is up', true]
+  ])('leave a warning for each registry not reached, where %s', async (_, answers) => {
+    let now = 1000;
+    const { element, lines } = reading([cardUrl('last')], () => {
+      if (answers) {
+        now += 60000; // The time for the registries runs out.
+        down();
+      }
+      return new Promise(() => {});
+    }, [REGISTRY_URL, NEXT_REGISTRY_URL, `${NEXT_REGISTRY_URL}/2`], () => now);
     await element.loadCards();
     expect(lines).toEqual([
-      unread('warn', cardUrl('stalled'), 'the fetch timed out'),
+      unread('warn', cardUrl('last'),
+        answers ? 'the network is down' : 'the fetch timed out'),
       closing(1, 1),
-      ['warn', expect.stringContaining('200 ms')]]);
+      notReached(NEXT_REGISTRY_URL),
+      notReached(`${NEXT_REGISTRY_URL}/2`)]);
+  });
+
+  test('are counted before the next registry is read', async () => {
+    const { element, lines } = reading([cardUrl('a')], (url) =>
+      url === NEXT_REGISTRY_URL
+        ? ok(url, 'text/plain', cardUrl('b'))
+        : down(), [REGISTRY_URL, NEXT_REGISTRY_URL]);
+    await element.loadCards();
+    expect(lines).toEqual([
+      unread('warn', cardUrl('a')),
+      closing(1, 1),
+      unread('warn', cardUrl('b')),
+      ['warn', closing(1, 1)[1].replace(REGISTRY_URL, NEXT_REGISTRY_URL)]]);
+  });
+
+  test('are not asked for where the registry fails after the time is up', async () => {
+    let fail;
+    const { element, lines } = reading([], () =>
+      new Promise((resolve, reject) => { fail = reject; }), [NEXT_REGISTRY_URL]);
+    await element.loadCards();
+    const expected = [['warn', expect.stringContaining(
+      `'${NEXT_REGISTRY_URL}' could not be read because the fetch timed out.`)]];
+    expect(lines).toEqual(expected);
+    // The registry has the one line, whatever its fetch does after that.
+    fail(new Error('the connection was lost'));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(lines).toEqual(expected);
   });
 
   test('take no warning from a card a request names, nor give one', async () => {

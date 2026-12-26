@@ -486,33 +486,53 @@ class AgentSignatureElement extends FlowElement {
    * sharing one time limit, into a map from the address a card's keys are at to
    * the card. A registry or card that cannot be read is logged and skipped,
    * because a card only adds description to a result that is already decided.
-   * The time limit holds for a client that never answers as well. A warning
-   * for each registry says how many of its cards could not be read, if any, and
-   * another says where the time limit left a registry unread.
+   * The time limit holds for a client that never answers as well. The read of
+   * a registry ends with a warning that says how many of its cards could not be
+   * read, if any, and each registry the time limit left unread has a warning.
    *
    * @returns {Promise<Map<string, object>>} The cards, by key address.
    */
   async loadCards () {
     const cards = new Map();
     const deadline = this.clock() + this.fetchTimeout;
-    const reading = { registries: [], attempt: null, stopped: false };
+    const reading = {
+      left: [...this.registries],
+      registry: null,
+      count: null,
+      attempt: null,
+      stopped: false
+    };
     await settlesWithin(
       this.readRegistries(cards, deadline, reading), this.fetchTimeout);
     reading.stopped = true;
     if (reading.attempt !== null) {
       this.fetcher.cardFailed(reading.attempt, 'the fetch timed out');
     }
-    for (const { registry, listed, unread } of reading.registries) {
-      if (unread > 0) {
-        this._log('warn', format(C.MESSAGE_REGISTRY_CARDS_UNREAD,
-          unread, listed, loggable(registry)));
-      }
+    if (reading.count !== null) {
+      this.logUnreadCards(reading.count);
     }
-    if (reading.registries.length < this.registries.length) {
-      this._log('warn',
-        format(C.MESSAGE_REGISTRIES_CUT_SHORT, this.fetchTimeout));
+    if (reading.registry !== null) {
+      this.fetcher.registryFailed(reading.registry, 'the fetch timed out');
+    }
+    for (const url of reading.left) {
+      this.fetcher.registryFailed(
+        { url }, 'the fetch timeout ran out before it was read');
     }
     return cards;
+  }
+
+  /**
+   * Log how many of the cards a registry lists could not be read, if any, once
+   * its read has ended.
+   *
+   * @param {{url: string, listed: number, unread: number}} count The registry's
+   * address, how many cards it lists, and how many of them are unread.
+   */
+  logUnreadCards ({ url, listed, unread }) {
+    if (unread > 0) {
+      this._log('warn', format(
+        C.MESSAGE_REGISTRY_CARDS_UNREAD, unread, listed, loggable(url)));
+    }
   }
 
   /**
@@ -520,22 +540,26 @@ class AgentSignatureElement extends FlowElement {
    *
    * @param {Map<string, object>} cards The cards read, by key address.
    * @param {number} deadline The time the reading is abandoned at.
-   * @param {object} reading Given how many cards each registry read lists and
-   * how many of them are unread, and the card being fetched. The caller sets
-   * `stopped` to end the reading.
+   * @param {object} reading Holds the registries left to read, and is given the
+   * registry being fetched, or the count of the one whose cards are being read
+   * and the card being fetched. The caller sets `stopped` to end the reading,
+   * and logs what it was on.
    * @returns {Promise<void>} Settles once the reading has ended.
    */
   async readRegistries (cards, deadline, reading) {
-    const ended = () => reading.stopped || this.clock() >= deadline;
-    for (const registry of this.registries) {
-      if (ended()) {
+    const ended = () => this.clock() >= deadline;
+    while (reading.left.length > 0 && !ended()) {
+      const url = reading.left.shift();
+      reading.registry = {};
+      const cardUrls = await this.fetcher.fetchRegistry(
+        url, deadline, reading.registry);
+      if (reading.stopped) {
+        // The registry was logged as unread when the time was up.
         return;
       }
-      const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
-      const count = {
-        registry, listed: cardUrls.length, unread: cardUrls.length
-      };
-      reading.registries.push(count);
+      reading.registry = null;
+      const count = { url, listed: cardUrls.length, unread: cardUrls.length };
+      reading.count = count;
       for (const cardUrl of cardUrls) {
         if (ended()) {
           // The cards left are counted as unread.
@@ -557,6 +581,8 @@ class AgentSignatureElement extends FlowElement {
           }
         }
       }
+      reading.count = null;
+      this.logUnreadCards(count);
     }
   }
 

@@ -126,7 +126,6 @@ module.exports = {
   MESSAGE_REGISTRY_IGNORED: "The agent card registry at '{0}' is ignored. The element reads a registry only at an HTTPS address that carries no user information and is globally reachable. The signature status is unaffected.",
   MESSAGE_DIRECTORY_FETCH_FAILED: "The key directory at '{0}' could not be read because {1}. The request reports the Unverified status, which is not evidence against the agent.",
   MESSAGE_CARD_FETCH_FAILED: "The agent card at '{0}' could not be read because {1}. The signature status is unaffected.",
-  MESSAGE_REGISTRIES_CUT_SHORT: 'The agent card registries were not read to the end within the fetch timeout of {0} ms, so some agent cards are not available until the process restarts. The signature status is unaffected.',
   MESSAGE_MILLISECOND_KEY_TIMES: "The key directory at '{0}' carried key times in milliseconds where the standard uses seconds, so the times were divided by 1,000.",
   MESSAGE_SHARED_SECRET: "A request was signed with the shared secret algorithm '{0}' using key id '{1}'. The Web Bot Auth protocol forbids shared secrets, so the signature was not verified. This points at a misconfigured agent and is worth an operator's attention.",
   MESSAGE_REGISTRY_CARDS_UNREAD: "{0} of the {1} agent cards in the registry at '{2}' could not be read.",

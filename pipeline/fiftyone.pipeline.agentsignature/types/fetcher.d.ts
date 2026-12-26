@@ -142,9 +142,11 @@ export class Fetcher {
      * @param {string} url The registry's address.
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds since the Unix epoch.
+     * @param {object} [attempt] Given the address, for a caller that gives the
+     * fetch up to pass to registryFailed.
      * @returns {Promise<string[]>} The card addresses, or none.
      */
-    fetchRegistry(url: string, deadline: number): Promise<string[]>;
+    fetchRegistry(url: string, deadline: number, attempt?: object): Promise<string[]>;
     send(url: any, accept: any, deadline: any): Promise<any>;
     /**
      * The body, or null where it is longer than the limit, whether the response
@@ -189,13 +191,15 @@ export class Fetcher {
         since: number;
     }): void;
     /**
-     * No card addresses, once the reason has been logged.
+     * No card addresses, once the reason has been logged, the first time only.
      *
-     * @param {string} url The registry's address.
+     * @param {{url: string}} attempt The attempt given to fetchRegistry.
      * @param {string} reason Why the registry could not be read.
      * @returns {string[]} No addresses.
      */
-    registryFailed(url: string, reason: string): string[];
+    registryFailed(attempt: {
+        url: string;
+    }, reason: string): string[];
     /**
      * Log a directory whose key times were in milliseconds, which the drafts
      * give in seconds.
