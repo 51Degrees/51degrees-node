@@ -21,7 +21,8 @@
  * ********************************************************************* */
 
 // The three request line values reach the Evidence exactly as the request
-// line carried them, byte for byte, with no decoding and no normalisation,
+// line carried them, byte for byte, with no decoding and no normalization,
+// except that the path of a full URL that has none is /,
 // and all three are there on every request with the query empty where the
 // request line had none (web-integration.md lines 100 to 114).
 
@@ -44,7 +45,7 @@ const read = (method, target, headers = {}) => {
   return flowData.evidence.get(Constants.evidenceHttpRequest);
 };
 
-// Each target, with the path and the query the request line carried. None
+// Each target, with the path and the query it gives. None
 // of them is decoded or tidied on the way through.
 const TARGETS = [
   ['a percent-encoded slash in the path', '/a%2Fb/c?x=1', '/a%2Fb/c', 'x=1'],
@@ -69,7 +70,7 @@ const TARGETS = [
 ];
 
 describe.each(TARGETS)('with %s', (name, target, path, query) => {
-  test('the path is the bytes the request line carried', () => {
+  test('the path is undecoded, and / for a full URL that has none', () => {
     expect(read('GET', target)['server.request-path']).toBe(path);
   });
 
@@ -88,7 +89,8 @@ describe.each(TARGETS)('with %s', (name, target, path, query) => {
 });
 
 // Each target, with the Host header and the host the evidence gives. The host
-// of a full URL is used rather than the Host header (RFC 9112 section 3.2.2).
+// of a full URL is used rather than the Host header (RFC 9112 sections 3.2.2
+// and 3.3).
 test.each([
   ['a full URL with the same host', 'http://h.example/p', 'h.example', 'h.example'],
   ['a full URL with a different host', 'http://h.example/p', 'other.example', 'h.example'],

@@ -601,7 +601,8 @@ describe('Agent signature element verifies a real signature', () => {
   });
 
   test.each([
-    [['header.signature', 'header.signature-input'], 'NoSignature'],
+    [['header.signature'], 'Malformed'],
+    [['header.signature-input'], 'Malformed'],
     [['header.signature-agent'], 'NoAgent'],
     [['header.host'], 'ComponentUnavailable']
   ])('reads no header from the request view, %s', async (missing, expected) => {

@@ -296,7 +296,8 @@ class Evidence {
    * is ignored with a warning, and the rest of the request is still added.
    *
    * Where the request line's target is a full URL, header.host is the host
-   * of that URL rather than the Host header, as RFC 9112 section 3.2.2 says.
+   * of that URL rather than the Host header, as RFC 9112 sections 3.2.2 and
+   * 3.3 say.
    *
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
@@ -455,10 +456,10 @@ class Evidence {
       httpRequest[key] = value;
     }
 
-    // The request line is part of the request as well, exactly as the
-    // request line has it. All three values are always on the view, with
-    // the query empty where there was none, so an absent key says the
-    // request line was not supplied rather than that it had no query.
+    // The request line is part of the request as well, undecoded. All three
+    // values are always on the view, with the query empty where there was
+    // none, so an absent key says the request line was not supplied rather
+    // than that it had no query. A full URL with no path gives /.
     httpRequest['server.request-method'] =
       typeof request.method === 'string' ? request.method : '';
     httpRequest['server.request-path'] = requestLine.path;
