@@ -176,7 +176,7 @@ async function evaluateCandidate (
   // This is checked before anything else about the signature.
   if (coversAComponentTwice(candidate)) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
-      C.NO_VALUE_DETAIL_REPEATED_COMPONENT);
+      C.NO_VALUE_DETAIL_MALFORMED);
   }
 
   // 5. A time outside the range the element can hold is not a time at all.
@@ -232,8 +232,7 @@ async function evaluateCandidate (
   // larger than the size the element checks.
   const base = buildSignatureBase(candidate, resolve);
   if (base.tooLarge) {
-    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE,
-      C.NO_VALUE_DETAIL_BASE_TOO_LARGE);
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE);
   }
   if (base.text === null) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);

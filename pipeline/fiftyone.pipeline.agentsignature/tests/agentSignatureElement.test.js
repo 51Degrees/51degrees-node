@@ -624,13 +624,6 @@ describe('Agent signature element says why a property has no value', () => {
   const NOT_READ = 'The signature was not verified so the directory was not read';
   const NOT_STATED = 'The agent does not say what its keys are for';
   const NO_CARD = 'No agent card available';
-  // The messages the other language packages add to those.
-  const REPEATED =
-    'The signature listed one part of the request more than once, so it was ' +
-    'not checked.';
-  const TOO_LARGE =
-    'The signature covered more of the request than this element checks, so it ' +
-    'was not checked.';
 
   const NO_PURPOSE_DIRECTORY = PARITY_DIRECTORY.replace(',"purpose":"parity"', '');
   const messagesOf = async (evidence, directory = PARITY_DIRECTORY) => {
@@ -681,10 +674,10 @@ describe('Agent signature element says why a property has no value', () => {
           'http-message-signatures-directory+json;base64,e30="'
       }, 'InlineDirectory', INLINE],
     ['a component covered twice',
-      withInput('"@authority" ' + COMPONENTS), 'Malformed', REPEATED],
+      withInput('"@authority" ' + COMPONENTS), 'Malformed', MALFORMED],
     ['a base over the size checked',
       { ...withInput('"@query" ' + COMPONENTS), 'server.request-query': 'a'.repeat(65536) },
-      'BaseTooLarge', TOO_LARGE],
+      'BaseTooLarge', NOT_SENT],
     ['a detail the signature did not carry',
       withInput(COMPONENTS, 'created=1;tag="web-bot-auth"'),
       'MissingParameter', NOT_SENT]

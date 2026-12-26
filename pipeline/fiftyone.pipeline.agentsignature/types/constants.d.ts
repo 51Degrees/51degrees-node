@@ -51,8 +51,6 @@ export let NO_VALUE_DETAIL_WRONG_TAG: string;
 export let NO_VALUE_DETAIL_NO_AGENT: string;
 export let NO_VALUE_DETAIL_UNBOUND: string;
 export let NO_VALUE_DETAIL_INLINE_DIRECTORY: string;
-export let NO_VALUE_DETAIL_REPEATED_COMPONENT: string;
-export let NO_VALUE_DETAIL_BASE_TOO_LARGE: string;
 export let NO_VALUE_PURPOSE_NOT_READ: string;
 export let NO_VALUE_PURPOSE_NOT_STATED: string;
 export let NO_VALUE_NO_CARD: string;
