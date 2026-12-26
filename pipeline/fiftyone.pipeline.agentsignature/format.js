@@ -20,6 +20,48 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { MAXIMUM_LOGGED_CHARACTERS } = require('./constants');
+
+// A character that does not print, being any control, format, or separator
+// character but the space, a backslash, which starts the escape of one, and the
+// quote mark, which ends an address in a message.
+const ESCAPED = /[\p{C}\\']|(?! )\p{Z}/gu;
+
+/**
+ * Text from a request or a response as a log line carries it, on one line and
+ * of a limited length. A quote mark, and a character that does not print, is
+ * written as an escape, and a backslash as two, so an escape and the same
+ * characters sent as text read apart.
+ *
+ * @param {string} text The text.
+ * @returns {string} The text to log.
+ */
+function loggable (text) {
+  const escaped = String(text).replace(ESCAPED, escapeCharacter);
+  return escaped.length > MAXIMUM_LOGGED_CHARACTERS
+    ? escaped.substring(0, MAXIMUM_LOGGED_CHARACTERS) + '...'
+    : escaped;
+}
+
+/**
+ * The escape of one character.
+ *
+ * @param {string} character The character.
+ * @returns {string} The escape.
+ */
+function escapeCharacter (character) {
+  if (character === '\\') {
+    return '\\\\';
+  }
+  const hex = character.codePointAt(0).toString(16);
+  if (hex.length <= 2) {
+    return '\\x' + hex.padStart(2, '0');
+  }
+  return hex.length <= 4
+    ? '\\u' + hex.padStart(4, '0')
+    : '\\U' + hex.padStart(8, '0');
+}
+
 /**
  * A message with its numbered placeholders, {0}, {1} and so on, replaced by the
  * given values, as the other language packages format their log messages.
@@ -36,5 +78,6 @@ function format (template, ...values) {
 }
 
 module.exports = {
-  format
+  format,
+  loggable
 };

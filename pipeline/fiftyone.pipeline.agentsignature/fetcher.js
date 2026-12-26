@@ -40,7 +40,7 @@ const {
   asciiBytes
 } = require('./signatureBase');
 const { resolveAlgorithm, verify } = require('./verify');
-const { format } = require('./format');
+const { format, loggable } = require('./format');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
@@ -164,6 +164,8 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
+    // The addresses a warning has been written for, as they were logged.
+    this.warnedAddresses = new Set();
   }
 
   /**
@@ -218,7 +220,7 @@ class Fetcher {
     }
     const type = mediaType(response);
     if (!isAcceptableMediaType(type, agentType)) {
-      return this.failed(url, `the media type was '${type || 'absent'}'`);
+      return this.failed(url, `the media type was ${type || 'absent'}`);
     }
     const body = this.readBody(response);
     if (body === null) {
@@ -246,9 +248,9 @@ class Fetcher {
    * @returns {Promise<object>} The directory entry, carrying the card.
    */
   async fetchCardAndKeys (url, deadline) {
-    const card = await this.fetchCard(url, deadline);
+    const { card, reason } = await this.readCard(url, deadline);
     if (card === null) {
-      return this.failed(url, 'the agent card could not be read');
+      return this.failed(url, `the agent card could not be read because ${reason}`);
     }
     if (card.jwks !== null) {
       this.logKeyTimes(url, card.jwks);
@@ -266,32 +268,47 @@ class Fetcher {
   }
 
   /**
-   * Fetch an agent card, or null where it cannot be read. A card is read only
-   * from a 200 that was not redirected and is within the response limit.
+   * Fetch an agent card a registry lists, or null where it cannot be read, once
+   * the reason has been logged.
    *
    * @param {string} url The agent card's address.
    * @param {number} deadline The time the fetch is abandoned at.
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
    */
   async fetchCard (url, deadline) {
+    const { card, reason } = await this.readCard(url, deadline);
+    if (card === null) {
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, url, reason);
+    }
+    return card;
+  }
+
+  /**
+   * Fetch an agent card. A card is read only from a 200 that was not redirected
+   * and is within the response limit.
+   *
+   * @param {string} url The agent card's address.
+   * @param {number} deadline The time the fetch is abandoned at.
+   * @returns {Promise<{card: (object|null), reason: (string|null)}>} The card,
+   * or null and the reason it could not be read.
+   */
+  async readCard (url, deadline) {
     let response;
     try {
       response = await this.send(url, JSON_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.cardFailed(url, reasonText(reason));
+      return { card: null, reason: reasonText(reason) };
     }
     const refused = refusal(response, url);
     if (refused !== null) {
-      return this.cardFailed(url, refused);
+      return { card: null, reason: refused };
     }
     const body = this.readBody(response);
     if (body === null) {
-      return this.cardFailed(url, 'the document was too long to read');
+      return { card: null, reason: 'the document was too long to read' };
     }
     const card = parseAgentCard(body.toString('utf8'), url);
-    return card === null
-      ? this.cardFailed(url, 'the card could not be read')
-      : card;
+    return { card, reason: card === null ? 'it is not an agent card' : null };
   }
 
   /**
@@ -370,20 +387,27 @@ class Fetcher {
    * @returns {object} The entry.
    */
   failed (url, reason) {
-    this.log('warn', format(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason));
+    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason);
     return failed(this.clock(), reason);
   }
 
   /**
-   * No card, once the reason has been logged.
+   * Log a key directory or an agent card that could not be read. The first time
+   * for each address is a warning, for as many addresses as are remembered, and
+   * every other time is a debug message.
    *
-   * @param {string} url The card's address.
-   * @param {string} reason Why the card could not be read.
-   * @returns {null} No card.
+   * @param {string} message The message template.
+   * @param {string} url The address that was asked for.
+   * @param {string} reason Why it could not be read.
    */
-  cardFailed (url, reason) {
-    this.log('warn', format(C.MESSAGE_CARD_FETCH_FAILED, url, reason));
-    return null;
+  logUnread (message, url, reason) {
+    const address = loggable(url);
+    const warns = this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
+      !this.warnedAddresses.has(address);
+    if (warns) {
+      this.warnedAddresses.add(address);
+    }
+    this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
   }
 
   /**
@@ -394,7 +418,8 @@ class Fetcher {
    * @returns {string[]} No addresses.
    */
   registryFailed (url, reason) {
-    this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED, url, reason));
+    this.log('warn', format(
+      C.MESSAGE_REGISTRY_FETCH_FAILED, loggable(url), loggable(reason)));
     return [];
   }
 
@@ -407,7 +432,7 @@ class Fetcher {
    */
   logKeyTimes (url, directory) {
     if (directory.timesInMilliseconds) {
-      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, url));
+      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, loggable(url)));
     }
   }
 }

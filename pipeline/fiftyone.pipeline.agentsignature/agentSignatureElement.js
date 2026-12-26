@@ -35,7 +35,7 @@ const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const { HMAC_SHA256 } = require('./verify');
-const { format } = require('./format');
+const { format, loggable } = require('./format');
 const C = require('./constants');
 
 /**
@@ -511,7 +511,7 @@ class AgentSignatureElement extends FlowElement {
       } else {
         this._log('error', format(
           C.MESSAGE_REACHABILITY_BAD, url,
-          entry.failureReason || 'no reason was given'));
+          loggable(entry.failureReason || 'no reason was given')));
       }
     })();
   }

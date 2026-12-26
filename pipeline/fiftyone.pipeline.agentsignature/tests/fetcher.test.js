@@ -207,7 +207,7 @@ describe('Logging what a fetch found', () => {
     const logs = await fetchLogged({ status: 200, url: CARD_URL, headers: [], body: '{}' },
       (fetcher) => fetcher.fetchCard(CARD_URL, 9999));
     expect(logs).toEqual([['warn', expect.stringContaining(
-      `'${CARD_URL}' could not be read because the card could not be read`)]]);
+      `'${CARD_URL}' could not be read because it is not an agent card`)]]);
   });
 
   test('a registry that cannot be read is a warning with the reason', async () => {
@@ -215,6 +215,59 @@ describe('Logging what a fetch found', () => {
       (fetcher) => fetcher.fetchRegistry(CARD_URL, 9999));
     expect(logs).toEqual([['warn', expect.stringContaining(
       `registry at '${CARD_URL}' could not be read because the response status was 404`)]]);
+  });
+
+  // Fetches of each address in turn, each of which fails, and what they log.
+  const failuresOf = async (addresses, agentType) => {
+    const logs = [];
+    const fetcher = new Fetcher({
+      client: clientRejecting(new Error('line one\nline\\two')),
+      clock: () => 1000,
+      maxResponseBytes: 262144,
+      log: (level, message) => logs.push([level, message])
+    });
+    for (const address of addresses) {
+      if (agentType === 'registry card') {
+        await fetcher.fetchCard(address, 9999);
+      } else {
+        await fetcher.fetch(address, agentType, 9999);
+      }
+    }
+    return logs;
+  };
+  const levelsOf = (logs) => logs.map(([level]) => level);
+  const TYPES = ['directory', 'jwks_uri', 'cimd', 'registry card'];
+
+  test.each(TYPES)('a %s address that keeps failing is a warning once', async (type) => {
+    const logs = await failuresOf([CARD_URL, CARD_URL, CARD_URL], type);
+    expect(levelsOf(logs)).toEqual(['warn', 'debug', 'debug']);
+  });
+
+  test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {
+    const logs = await failuresOf(
+      Array.from({ length: 1500 }, (_, i) =>
+        `https://10.0.0.1/${i}/x' could not be read. FAKE\n\\`), type);
+    expect(logs).toHaveLength(1500);
+    expect(levelsOf(logs).filter((level) => level === 'warn')).toHaveLength(1000);
+    expect(levelsOf(logs.slice(1000))).toEqual(new Array(500).fill('debug'));
+    logs.forEach(([, message], i) => expect(message).toContain(
+      ` at 'https://10.0.0.1/${i}/x\\x27 could not be read. FAKE\\x0a\\\\' ` +
+      'could not be read because '));
+  });
+
+  test('an address and a reason are logged on one line, and cut', async () => {
+    const [[, message]] = await failuresOf(
+      ['https://a.example/' + 'k'.repeat(300)], 'directory');
+    expect(message).toContain(
+      `'https://a.example/${'k'.repeat(182)}...' could not be read because ` +
+      'line one\\x0aline\\\\two.');
+  });
+
+  test('a card for a request is logged once, with why it could not be read', async () => {
+    const logs = await failuresOf([CARD_URL], 'cimd');
+    expect(logs).toEqual([['warn', expect.stringContaining(
+      `key directory at '${CARD_URL}' could not be read because the agent card ` +
+      'could not be read because line one')]]);
   });
 
   test('key times in milliseconds are a debug message', async () => {

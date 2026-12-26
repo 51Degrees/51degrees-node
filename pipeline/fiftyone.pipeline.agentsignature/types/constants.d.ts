@@ -42,6 +42,8 @@ export let TAG_DIRECTORY: string;
 export let COMPONENT_SIGNATURE_AGENT: string;
 export let MAXIMUM_SIGNATURES_CHECKED: number;
 export let MAXIMUM_LOGGED_KEYS: number;
+export let MAXIMUM_LOGGED_ADDRESSES: number;
+export let MAXIMUM_LOGGED_CHARACTERS: number;
 export let EARLIEST_UNIX_SECONDS: number;
 export let LATEST_UNIX_SECONDS: number;
 export let NO_VALUE_DETAIL_ABSENT: string;
