@@ -904,6 +904,15 @@ describe('Agent signature element with a log listener that throws', () => {
     expect(await reasonFrom(pipeline)).toBe('Verified');
   });
 
+  test('writes to each other pipeline the element is in', () => {
+    const element = elementWith(async ({ url }) => answer(url));
+    const lines = [];
+    build(element).on('warn', throwing);
+    build(element).on('warn', (message) => lines.push(message));
+    element.reportSharedSecret('hmac-sha256', 'k1');
+    expect(lines).toEqual([expect.stringContaining("key id 'k1'")]);
+  });
+
   test('builds the pipeline where the element is out of place', async () => {
     const pipeline = build(elementWith(async ({ url }) => answer(url)),
       deviceElement());

@@ -439,12 +439,15 @@ class AgentSignatureElement extends FlowElement {
    * Log a message to each pipeline the element is in. Most of what the element
    * logs is written from a timer or while a fetch holds its place, so what a
    * site's log listener throws is dropped, and the fetch finishes all the same.
+   * Each pipeline is written to on its own, so the others still get the message.
    *
    * @param {string} type The log level.
    * @param {*} message The message.
    */
   _log (type, message) {
-    quietly(() => super._log(type, message));
+    for (const pipeline of this.pipelines || []) {
+      quietly(() => pipeline.log(type, message));
+    }
   }
 
   /**
