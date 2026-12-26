@@ -1,4 +1,4 @@
-# 51Degrees Geo-Location Engines
+# 51Degrees Geo-Location for Node.js
 
 ![51Degrees](https://raw.githubusercontent.com/51Degrees/51degrees-node/main/.github/images/logo-160.png "Data rewards the curious") **Pipeline API**
 
