@@ -257,50 +257,92 @@ class Transactions {
  * @returns {string} the text without them
  */
 function hide (text, withheld) {
-  const forms = [];
+  const forms = new Set();
   for (const secret of withheld) {
     if (typeof secret === 'string' && secret !== '') {
-      forms.push(secret, encodeURIComponent(secret));
+      forms.add(secret).add(encodeURIComponent(secret));
     }
   }
-  // Longer forms first, so a secret inside another is not left in part.
-  forms.sort((a, b) => b.length - a.length);
-  return replaceForms(String(text), forms, hidden);
+  return replaceForms(String(text), [...forms], hidden);
 }
 
 /**
- * The text with each form replaced, in upper or lower case. The forms are
- * searched for and not made into an expression, because a sealed result can
- * be any length, and the error for an expression that is too long quotes
- * all of it.
+ * The text with every match of every form replaced at once, in upper or
+ * lower case. Each form is looked for in the text as it came, and matches
+ * that overlap or touch are replaced as one, so hiding one value can't leave
+ * part of another.
  *
  * @param {string} text the text
- * @param {string[]} forms the forms to find, none of them empty, the ones to
- * find first before the others
- * @param {string} replacement what to write in place of each
+ * @param {string[]} forms the forms to find, none of them empty
+ * @param {string} replacement what to write in place of each match
  * @returns {string} the text without them
  */
 function replaceForms (text, forms, replacement) {
-  // Only A to Z change, so each character stays at the same place.
-  const lower = (value) =>
-    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-  let result = text;
-  for (const form of forms) {
-    const within = lower(result);
-    const sought = lower(form);
-    let kept = '';
-    let from = 0;
-    let at = within.indexOf(sought);
-    while (at !== -1) {
-      kept += result.slice(from, at) + replacement;
-      from = at + sought.length;
-      at = within.indexOf(sought, from);
+  const within = lowerCase(text);
+  const matches = forms.flatMap((form) => matchesOf(within, lowerCase(form)))
+    .sort((a, b) => a.start - b.start);
+  let kept = '';
+  let from = 0;
+  for (let i = 0; i < matches.length;) {
+    const { start } = matches[i];
+    let { end } = matches[i];
+    for (i++; i < matches.length && matches[i].start <= end; i++) {
+      end = Math.max(end, matches[i].end);
     }
-    if (from > 0) {
-      result = kept + result.slice(from);
+    kept += text.slice(from, start) + replacement;
+    from = end;
+  }
+  return kept + text.slice(from);
+}
+
+/**
+ * The text with A to Z alone in lower case, so each character stays at the
+ * same place.
+ *
+ * @param {string} text the text
+ * @returns {string} the text in lower case
+ */
+function lowerCase (text) {
+  return text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+/**
+ * Where the value is in the text. A sealed result comes from the browser and
+ * can be any length, so no expression is made from a value, because the
+ * error for one that is too long quotes all of it. The text is read once and
+ * never gone back over, as indexOf does after a part match, so no value can
+ * make this slow (the Knuth-Morris-Pratt search).
+ *
+ * @param {string} text the text to look in
+ * @param {string} value the value to look for, not empty
+ * @returns {Array<{start: number, end: number}>} every match, the ones that
+ * overlap included
+ */
+function matchesOf (text, value) {
+  const matches = [];
+  if (value.length > text.length) {
+    return matches;
+  }
+  // For each part match, the longest shorter one that ends at the same place.
+  const shorter = new Int32Array(value.length);
+  const next = (matched, code) => {
+    while (matched > 0 && value.charCodeAt(matched) !== code) {
+      matched = shorter[matched - 1];
+    }
+    return value.charCodeAt(matched) === code ? matched + 1 : matched;
+  };
+  for (let i = 1, matched = 0; i < value.length; i++) {
+    matched = next(matched, value.charCodeAt(i));
+    shorter[i] = matched;
+  }
+  for (let i = 0, matched = 0; i < text.length; i++) {
+    matched = next(matched, text.charCodeAt(i));
+    if (matched === value.length) {
+      matches.push({ start: i + 1 - value.length, end: i + 1 });
+      matched = shorter[matched - 1];
     }
   }
-  return result;
+  return matches;
 }
 
 /**

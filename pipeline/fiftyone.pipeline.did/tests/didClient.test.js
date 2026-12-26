@@ -1633,15 +1633,42 @@ describe('DidClient verifyDetailed', () => {
     }
   });
 
-  test('hides the license key beside a sealed result of any length', async () => {
-    const sealed = 'Ab1.'.repeat(100000);
+  // Each takes about 0.2 seconds, and the limit leaves room for a busy
+  // machine.
+  test.each([
+    ['letters', 'Ab1.'.repeat(250000)],
+    ['characters an expression escapes', '+'.repeat(1000000)],
+    ['one that nearly matches everywhere',
+      'a'.repeat(500000) + 'b' + 'a'.repeat(499999)]
+  ])('hides the license key beside a sealed result of a million ' +
+    'characters: %s', async (_, sealed) => {
+    const almost = 'a'.repeat(1000000);
     const { client } = verifyClient(400,
-      { errors: ['Refused ' + LICENCE + ' ' + sealed] }, { licenseKey: LICENCE });
+      { errors: [`Refused ${LICENCE} and ${sealed} ${almost}`] },
+      { licenseKey: LICENCE });
+    const started = Date.now();
     const error = await client.redeem(fod, sealed)
       .then(() => undefined, (e) => e);
+    expect(Date.now() - started).toBeLessThan(5000);
     expect(error).toBeInstanceOf(DidArgumentError);
-    expect(error.message).toBe('Refused (hidden) (hidden)');
-  });
+    expect(error.message.startsWith('Refused (hidden) and (hidden) a'))
+      .toBe(true);
+  }, 30000);
+
+  test('hides all of the license key where the sealed result overlaps it',
+    async () => {
+      for (const [sealed, shown] of [
+        [LICENCE.slice(-1) + ' for this account, sorry', 'The key (hidden)'],
+        ['The key ' + LICENCE.slice(0, 1), '(hidden) for this account, sorry']
+      ]) {
+        const { client } = verifyClient(400,
+          { errors: [`The key ${LICENCE} for this account, sorry`] },
+          { licenseKey: LICENCE });
+        const error = await client.redeem(fod, sealed)
+          .then(() => undefined, (e) => e);
+        expect(error.message).toBe(shown);
+      }
+    });
 
   test('another status raises DidClientError with the licence key hidden', async () => {
     const masked = '(hidden)';
