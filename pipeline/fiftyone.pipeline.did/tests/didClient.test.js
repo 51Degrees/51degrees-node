@@ -1614,6 +1614,25 @@ describe('DidClient verifyDetailed', () => {
       .not.toContain(LICENCE);
   });
 
+  test.each([400, 401, 500])('hides each license key of several in any letter ' +
+    'case, for a %d', async (status) => {
+    for (const sent of ['FIRSTKEY1', 'secondkey2', 'firstkey1%2csecondkey2']) {
+      for (const body of [{ errors: ['Refused ' + sent] }, 'Refused ' + sent]) {
+        const { client } = verifyClient(status, body, {
+          licenseKey: 'FIRSTKEY1,SECONDKEY2'
+        });
+        for (const call of [
+          () => client.verifyDetailed(fod), () => client.redeem(fod, 'sealed')
+        ]) {
+          const error = await call().then(() => undefined, (e) => e);
+          expect(error).toBeInstanceOf(DidClientError);
+          expect(error.message).toContain('Refused (hidden)');
+          expect(error.message + error.body).not.toMatch(/key[12]/i);
+        }
+      }
+    }
+  });
+
   test('another status raises DidClientError with the licence key hidden', async () => {
     const masked = '(hidden)';
     const { client } = verifyClient(401, 'Refused ' + LICENCE, {
