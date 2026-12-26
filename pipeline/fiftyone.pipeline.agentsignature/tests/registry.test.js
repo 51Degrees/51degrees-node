@@ -382,22 +382,33 @@ describe('The agent cards of a registry that cannot be read', () => {
     ]);
   });
 
-  test('count one the time limit stopped, and one it left out', async () => {
+  test.each([
+    ['fails', ({ reject }) => reject(new Error('the connection was lost'))],
+    ['answers', ({ resolve }) => resolve(card(cardUrl('stalled')))]
+  ])('count one the time limit stopped that then %s, and one it left out', async (_, end) => {
     const urls = [cardUrl('read'), cardUrl('stalled'), cardUrl('left')];
-    let fail;
-    const { element, lines } = reading(urls, (url) => url === cardUrl('stalled')
-      ? new Promise((resolve, reject) => { fail = reject; })
-      : card(url));
-    expect((await element.loadCards()).size).toBe(1);
+    const asked = [];
+    let stalled;
+    const { element, lines } = reading(urls, (url) => {
+      asked.push(url);
+      return url === cardUrl('stalled')
+        ? new Promise((resolve, reject) => { stalled = { resolve, reject }; })
+        : card(url);
+    });
+    const cards = await element.loadCards();
+    expect(cards.size).toBe(1);
     const expected = [
       unread('warn', cardUrl('stalled'), 'the fetch timed out'),
       closing(2, 3)
     ];
     expect(lines).toEqual(expected);
-    // What the fetch does after that adds no line.
-    fail(new Error('the connection was lost'));
+    // What the fetch does after that adds no line and no card, and the card
+    // left out is not asked for.
+    end(stalled);
     await new Promise((resolve) => setImmediate(resolve));
     expect(lines).toEqual(expected);
+    expect(cards.size).toBe(1);
+    expect(asked).toEqual(urls.slice(0, 2));
   });
 
   test('count one whose answer is not a response', async () => {

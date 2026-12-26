@@ -544,6 +544,11 @@ class AgentSignatureElement extends FlowElement {
         reading.attempt = {};
         const card = await this.fetcher.fetchCard(
           cardUrl, deadline, reading.attempt);
+        if (reading.stopped) {
+          // The card was logged as unread when the time was up, so one that
+          // answers after that is left out.
+          return;
+        }
         reading.attempt = null;
         if (card !== null) {
           count.unread--;
