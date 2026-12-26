@@ -186,6 +186,21 @@ class CloudEngine extends Engine {
   }
 
   /**
+   * A cloud response parsed from JSON, with the License Key left out of its
+   * values, its reasons and any error, because the cloud's text can name the
+   * key it was sent.
+   *
+   * @param {string} text the response
+   * @returns {*} the response parsed
+   */
+  parseAnswer (text) {
+    const request = this._cloudRequestEngine;
+    return request && request.parseAnswer
+      ? request.hideInAnswer(request.parseAnswer(text))
+      : JSON.parse(text);
+  }
+
+  /**
    * Internal process method for all cloud engines
    *
    * @param {FlowData} flowData FlowData to process
@@ -209,7 +224,7 @@ class CloudEngine extends Engine {
       if (response === undefined) {
         return;
       }
-      const cloudData = JSON.parse(response);
+      const cloudData = engine.parseAnswer(response);
       const elementData = cloudData
         ? memberIgnoringCase(cloudData, engine.dataKey)
         : undefined;
@@ -243,7 +258,8 @@ class CloudEngine extends Engine {
           result[key] = new AspectPropertyValue();
 
           if (elementData[key + 'nullreason']) {
-            result[key].noValueMessage = elementData[key + 'nullreason'];
+            result[key].noValueMessage =
+              String(elementData[key + 'nullreason']);
           } else {
             result[key].value = value;
           }

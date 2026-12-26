@@ -194,6 +194,34 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      */
     hideSecrets(text: any, withheld?: Array<string | undefined>): string;
     /**
+     * A cloud response parsed from JSON. The error for one that is not JSON
+     * quotes the start of the text, which can be part of the License Key, so
+     * where the engine has a License Key the error says only that it is not
+     * JSON.
+     *
+     * @param {string} text the response
+     * @returns {*} the response parsed
+     * @throws {SyntaxError} where the response is not JSON
+     */
+    parseAnswer(text: string): any;
+    /**
+     * A cloud response with the License Key left out of every string in it, at
+     * any depth, because a value or a reason can be sent to the page. The
+     * response is changed in place.
+     *
+     * @param {*} answer the response, parsed
+     * @returns {*} the response without the key
+     */
+    hideInAnswer(answer: any): any;
+    /**
+     * The headers of a cloud response for an error to hold, with the License
+     * Key left out of each value.
+     *
+     * @param {*} headers the headers
+     * @returns {*} the headers without the key
+     */
+    hideInHeaders(headers: any): any;
+    /**
      * Logs each entry of the warnings array of a cloud response as a warning,
      * with the License Key left out, because the cloud's text can name the
      * key it was sent.

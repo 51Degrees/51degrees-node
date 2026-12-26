@@ -45,6 +45,9 @@ module.exports = {
     'value from the cloud service.',
   // warning message to be shown for conflicted evidences
   evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
+  // Given in place of the parser's own error where the engine has a license
+  // key, because that error quotes the start of the answer.
+  answerNotJson: 'The cloud service gave an answer that is not JSON.',
   // Refused when the engine is built, each saying why the cloud service
   // would refuse every request.
   noCredential: 'CloudRequestEngine needs a resourceKey or a licenseKey ' +
