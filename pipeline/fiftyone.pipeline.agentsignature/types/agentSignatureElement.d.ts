@@ -12,6 +12,7 @@ declare const AgentSignatureElement_base: typeof import("fiftyone.pipeline.core/
 declare class AgentSignatureElement extends AgentSignatureElement_base {
     constructor(options?: {}, ...args: any[]);
     clock: any;
+    monotonicClock: any;
     clockSkew: number;
     maxLifetime: number;
     allowLegacySignatureAgent: boolean;
