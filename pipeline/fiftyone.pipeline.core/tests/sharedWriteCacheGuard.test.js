@@ -58,9 +58,9 @@ const plainDeviceEngine = () => new FlowElement({
 
 // An element that writes device.IsCrawler, as the agent signature element
 // does, by naming the device data key in sharedDataKeys.
-const sharingElement = () => new FlowElement({
+const sharingElement = (sharedDataKeys = ['device']) => new FlowElement({
   dataKey: 'agent',
-  sharedDataKeys: ['device'],
+  sharedDataKeys,
   processInternal: function (flowData) {
     flowData.setElementData(new ElementDataDictionary(
       { flowElement: this, contents: { ok: true } }));
@@ -79,6 +79,18 @@ describe('A results cache on data another element writes', () => {
   test('the Pipeline refuses to build', () => {
     expect(() => build(cachedDeviceEngine(), sharingElement()))
       .toThrow(/cache/i);
+  });
+
+  test('the Pipeline refuses to build whatever the case of the key', () => {
+    // The write finds the data without regard to case, so the guard does too.
+    expect(() => build(cachedDeviceEngine(), sharingElement(['Device'])))
+      .toThrow(/cache/i);
+  });
+
+  test('a cache cannot be put on later whatever the case of the key', () => {
+    const device = plainDeviceEngine();
+    build(device, sharingElement(['DEVICE']));
+    expect(() => { device.cache = resultsCache(); }).toThrow();
   });
 
   test('the Pipeline builds where the written engine has no cache', () => {

@@ -32,9 +32,10 @@ const errorMessages = require('./errorMessages');
 // undefined, because the proxy takes a missing field for a property name.
 const noLazyProperties = Object.freeze({});
 
-// Held by Element Data in which no flow element has set a value. A frozen
-// empty Map, so a read never finds a value in it and no write can reach it,
-// and the one instance is shared until a flow element sets a value.
+// Held by Element Data in which no flow element has set a value. The one
+// instance is shared by all such data and stays empty, because the first value
+// set gives the data a Map of its own. Freezing does not stop a Map being
+// written to, so nothing may write to this one.
 const noOverrides = Object.freeze(new Map());
 
 // The result of looking for an override where there is none, shared so a read

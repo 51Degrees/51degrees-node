@@ -205,16 +205,22 @@ class Pipeline {
     // device.IsCrawler. The Pipeline refuses to build where an engine holds
     // a cache and another element writes into its data, and once built it
     // fixes the cache, the data key and the shared keys the guard reads.
+    // FlowData.setValue finds the data without regard to the letter case of
+    // the key, so the guard compares keys the same way.
+    const foldCase = (key) =>
+      typeof key === 'string' ? key.toLowerCase() : key;
     const writtenKeys = new Set();
     Object.values(this.flowElements).forEach((element) => {
-      (element.sharedDataKeys || []).forEach((key) => writtenKeys.add(key));
+      (element.sharedDataKeys || []).forEach((key) =>
+        writtenKeys.add(foldCase(key)));
     });
     Object.values(this.flowElements).forEach((element) => {
       // The cache is read by duck typing, so any version of the engines
       // package is covered. A cache that stored a copy of the data and gave
       // each request its own would keep the rule, but none in this package
       // does, so any cache on written data is refused.
-      if (element.cache != null && writtenKeys.has(element.dataKey)) {
+      if (element.cache != null &&
+          writtenKeys.has(foldCase(element.dataKey))) {
         throw new Error(util.format(errorMessages.cacheOnSharedData,
           element.dataKey));
       }
@@ -242,7 +248,7 @@ class Pipeline {
       // The cache is locked only on an engine whose data another element
       // writes, so adding a cache to it after the build is refused too. A
       // cache elsewhere shares no written data, so it is left alone.
-      if (writtenKeys.has(element.dataKey)) {
+      if (writtenKeys.has(foldCase(element.dataKey))) {
         lock(element, 'cache', element.cache);
       }
     });
