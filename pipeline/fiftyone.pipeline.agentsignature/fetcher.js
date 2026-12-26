@@ -423,9 +423,8 @@ class Fetcher {
    * A failed directory entry, once the reason has been logged, unless the fetch
    * was stopped, which was logged then.
    *
-   * @param {{url: string, agentType: string, stopped: (boolean|undefined)}}
-   * attempt The address that was asked for, the kind of document it was asked
-   * for as, and whether the fetch was stopped.
+   * @param {object} attempt The address that was asked for, the kind of document
+   * it was asked for as, and whether the fetch was stopped.
    * @param {string} reason Why the directory could not be read.
    * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
    * @returns {object} The entry.

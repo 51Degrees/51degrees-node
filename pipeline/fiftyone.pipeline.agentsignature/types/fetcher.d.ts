@@ -139,18 +139,13 @@ export class Fetcher {
      * A failed directory entry, once the reason has been logged, unless the fetch
      * was stopped, which was logged then.
      *
-     * @param {{url: string, agentType: string, stopped: (boolean|undefined)}}
-     * attempt The address that was asked for, the kind of document it was asked
-     * for as, and whether the fetch was stopped.
+     * @param {object} attempt The address that was asked for, the kind of document
+     * it was asked for as, and whether the fetch was stopped.
      * @param {string} reason Why the directory could not be read.
      * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
      */
-    failed(attempt: {
-        url: string;
-        agentType: string;
-        stopped: (boolean | undefined);
-    }, reason: string, tried?: boolean): object;
+    failed(attempt: object, reason: string, tried?: boolean): object;
     /**
      * Log a key directory or an agent card that could not be read. The first time
      * a fetch of each address was tried for each kind of document is a warning,
