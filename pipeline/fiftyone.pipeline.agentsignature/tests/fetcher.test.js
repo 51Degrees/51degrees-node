@@ -272,8 +272,7 @@ describe('Logging what a fetch found', () => {
     expect(await fetchAs('directory')).toBe('warn');
     // The keys a card names are a JWKS.
     expect(await levelOf(fetcher.fetch(CARD_URL, 'cimd', 9999))).toBe('warn');
-    // A card a registry names is the same kind as one a request names.
-    expect(await levelOf(fetcher.fetchCard(URL_DIRECTORY, 9999))).toBe('warn');
+    expect(await fetchAs('cimd')).toBe('warn');
     for (const type of ['directory', 'jwks_uri', 'cimd']) {
       expect(await fetchAs(type)).toBe('debug');
     }
@@ -287,8 +286,11 @@ describe('Logging what a fetch found', () => {
       log: () => {}
     });
     await fetcher.fetch(`${URL_DIRECTORY}?${'a'.repeat(5000)}`, 'directory', 9999);
-    const [key] = [...fetcher.warnedAddresses];
-    expect(key.length).toBeLessThan(250);
+    await fetcher.fetchCard(`${CARD_URL}?${'a'.repeat(5000)}`, 9999);
+    for (const { keys } of [fetcher.warned, fetcher.warnedCards]) {
+      expect(keys.size).toBe(1);
+      expect([...keys][0].length).toBeLessThan(250);
+    }
   });
 
   test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {

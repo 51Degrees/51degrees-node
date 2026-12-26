@@ -42,8 +42,14 @@ export class Fetcher {
     maxResponseBytes: number;
     userAgent: string;
     log: Function;
-    warnedAddresses: Set<any>;
-    warnedSince: number;
+    warned: {
+        keys: Set<any>;
+        since: number;
+    };
+    warnedCards: {
+        keys: Set<any>;
+        since: number;
+    };
     /**
      * Fetch the keys at `url` for a member of type `agentType`, abandoning the
      * fetch at `deadline`. Never throws on what the response holds, and gives a
@@ -97,9 +103,20 @@ export class Fetcher {
      *
      * @param {string} url The agent card's address.
      * @param {number} deadline The time the fetch is abandoned at.
+     * @param {object} [attempt] Given the address, for a caller that gives the
+     * fetch up to pass to cardFailed.
      * @returns {Promise<object|null>} The card, or null where it cannot be read.
      */
-    fetchCard(url: string, deadline: number): Promise<object | null>;
+    fetchCard(url: string, deadline: number, attempt?: object): Promise<object | null>;
+    /**
+     * No card, once the reason has been logged, the first time only.
+     *
+     * @param {object} attempt The attempt given to fetchCard.
+     * @param {string} reason Why the card could not be read.
+     * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
+     * @returns {null} No card.
+     */
+    cardFailed(attempt: object, reason: string, tried?: boolean): null;
     /**
      * Fetch an agent card. A card is read only from a 200 that was not redirected
      * and is within the response limit.
@@ -161,11 +178,16 @@ export class Fetcher {
      * asked for, and the kind of document it was asked for as.
      * @param {string} reason Why it could not be read.
      * @param {boolean} tried Whether a fetch was tried.
+     * @param {{keys: Set<string>, since: number}} [warned] What has been warned
+     * of, and when the first of it was.
      */
     logUnread(message: string, attempt: {
         url: string;
         agentType: string;
-    }, reason: string, tried: boolean): void;
+    }, reason: string, tried: boolean, warned?: {
+        keys: Set<string>;
+        since: number;
+    }): void;
     /**
      * No card addresses, once the reason has been logged.
      *

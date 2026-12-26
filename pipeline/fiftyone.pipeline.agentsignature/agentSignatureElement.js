@@ -483,17 +483,29 @@ class AgentSignatureElement extends FlowElement {
    * sharing one time limit, into a map from the address a card's keys are at to
    * the card. A registry or card that cannot be read is logged and skipped,
    * because a card only adds description to a result that is already decided.
-   * The time limit holds for a client that never answers as well, and a warning
-   * says where it cut the reading short.
+   * The time limit holds for a client that never answers as well. A warning
+   * for each registry says how many of its cards could not be read, if any, and
+   * another says where the time limit left a registry unread.
    *
    * @returns {Promise<Map<string, object>>} The cards, by key address.
    */
   async loadCards () {
     const cards = new Map();
     const deadline = this.clock() + this.fetchTimeout;
-    const finished = await settlesWithin(
-      this.readRegistries(cards, deadline), this.fetchTimeout);
-    if (!finished) {
+    const reading = { registries: [], attempt: null, stopped: false };
+    await settlesWithin(
+      this.readRegistries(cards, deadline, reading), this.fetchTimeout);
+    reading.stopped = true;
+    if (reading.attempt !== null) {
+      this.fetcher.cardFailed(reading.attempt, 'the fetch timed out');
+    }
+    for (const { registry, listed, unread } of reading.registries) {
+      if (unread > 0) {
+        this._log('warn', format(C.MESSAGE_REGISTRY_CARDS_UNREAD,
+          unread, listed, loggable(registry)));
+      }
+    }
+    if (reading.registries.length < this.registries.length) {
       this._log('warn',
         format(C.MESSAGE_REGISTRIES_CUT_SHORT, this.fetchTimeout));
     }
@@ -505,25 +517,39 @@ class AgentSignatureElement extends FlowElement {
    *
    * @param {Map<string, object>} cards The cards read, by key address.
    * @param {number} deadline The time the reading is abandoned at.
-   * @returns {Promise<boolean>} Whether everything listed was asked for.
+   * @param {object} reading Given how many cards each registry read lists and
+   * how many of them are unread, and the card being fetched. The caller sets
+   * `stopped` to end the reading.
+   * @returns {Promise<void>} Settles once the reading has ended.
    */
-  async readRegistries (cards, deadline) {
+  async readRegistries (cards, deadline, reading) {
+    const ended = () => reading.stopped || this.clock() >= deadline;
     for (const registry of this.registries) {
-      if (this.clock() >= deadline) {
-        return false;
+      if (ended()) {
+        return;
       }
       const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
+      const count = {
+        registry, listed: cardUrls.length, unread: cardUrls.length
+      };
+      reading.registries.push(count);
       for (const cardUrl of cardUrls) {
-        if (this.clock() >= deadline) {
-          return false;
+        if (ended()) {
+          // The cards left are counted as unread.
+          break;
         }
-        const card = await this.fetcher.fetchCard(cardUrl, deadline);
-        if (card !== null && card.jwksUri) {
-          cards.set(card.jwksUri, card);
+        reading.attempt = {};
+        const card = await this.fetcher.fetchCard(
+          cardUrl, deadline, reading.attempt);
+        reading.attempt = null;
+        if (card !== null) {
+          count.unread--;
+          if (card.jwksUri) {
+            cards.set(card.jwksUri, card);
+          }
         }
       }
     }
-    return true;
   }
 
   /**
@@ -730,21 +756,21 @@ function readsIsCrawler (flowData) {
 }
 
 /**
- * What the reading of the registries resolves to, or false where it does not
- * settle within the limit or fails.
+ * Wait for the reading of the registries to end or fail, for no longer than the
+ * limit.
  *
- * @param {Promise<boolean>} promise The reading of the registries.
+ * @param {Promise<void>} promise The reading of the registries.
  * @param {number} limitMs The longest to wait, in milliseconds.
- * @returns {Promise<boolean>} Whether the reading finished.
+ * @returns {Promise<void>} Settles once the wait is over.
  */
 function settlesWithin (promise, limitMs) {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(false), limitMs);
-    const finish = (value) => {
+    const timer = setTimeout(resolve, limitMs);
+    const finish = () => {
       clearTimeout(timer);
-      resolve(value);
+      resolve();
     };
-    promise.then(finish, () => finish(false));
+    promise.then(finish, finish);
   });
 }
 

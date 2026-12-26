@@ -65,6 +65,7 @@ export let MESSAGE_CARD_FETCH_FAILED: string;
 export let MESSAGE_REGISTRIES_CUT_SHORT: string;
 export let MESSAGE_MILLISECOND_KEY_TIMES: string;
 export let MESSAGE_SHARED_SECRET: string;
+export let MESSAGE_REGISTRY_CARDS_UNREAD: string;
 export let MESSAGE_REGISTRY_FETCH_FAILED: string;
 export let MESSAGE_DEVICE_AFTER: string;
 export let MESSAGE_IN_PARALLEL_GROUP: string;

@@ -173,9 +173,10 @@ class Fetcher {
     this.log = options.log || (() => {});
     // The kind of document and the address, as it was logged, of each fetch a
     // warning has been written for, and when the first of them was, by the
-    // monotonic clock.
-    this.warnedAddresses = new Set();
-    this.warnedSince = 0;
+    // monotonic clock. The agent cards a registry lists are held apart, so they
+    // take no place from what a request names.
+    this.warned = { keys: new Set(), since: 0 };
+    this.warnedCards = { keys: new Set(), since: 0 };
   }
 
   /**
@@ -309,15 +310,35 @@ class Fetcher {
    *
    * @param {string} url The agent card's address.
    * @param {number} deadline The time the fetch is abandoned at.
+   * @param {object} [attempt] Given the address, for a caller that gives the
+   * fetch up to pass to cardFailed.
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
    */
-  async fetchCard (url, deadline) {
-    const { card, reason, tried } = await this.readCard(url, deadline);
-    if (card === null) {
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED,
-        { url, agentType: AGENT_TYPE_CIMD }, reason, tried);
+  async fetchCard (url, deadline, attempt = {}) {
+    Object.assign(attempt, { url, agentType: AGENT_TYPE_CIMD });
+    try {
+      const { card, reason, tried } = await this.readCard(url, deadline);
+      return card === null ? this.cardFailed(attempt, reason, tried) : card;
+    } catch (error) {
+      return this.cardFailed(attempt, 'the fetch did not complete');
     }
-    return card;
+  }
+
+  /**
+   * No card, once the reason has been logged, the first time only.
+   *
+   * @param {object} attempt The attempt given to fetchCard.
+   * @param {string} reason Why the card could not be read.
+   * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
+   * @returns {null} No card.
+   */
+  cardFailed (attempt, reason, tried = true) {
+    if (!attempt.stopped) {
+      attempt.stopped = true;
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, attempt, reason, tried,
+        this.warnedCards);
+    }
+    return null;
   }
 
   /**
@@ -451,22 +472,24 @@ class Fetcher {
    * asked for, and the kind of document it was asked for as.
    * @param {string} reason Why it could not be read.
    * @param {boolean} tried Whether a fetch was tried.
+   * @param {{keys: Set<string>, since: number}} [warned] What has been warned
+   * of, and when the first of it was.
    */
-  logUnread (message, attempt, reason, tried) {
+  logUnread (message, attempt, reason, tried, warned = this.warned) {
     const address = loggable(attempt.url);
     const key = `${attempt.agentType} ${address}`;
     const now = this.monotonicClock();
-    if (now - this.warnedSince >= WARNINGS_RESET_MS) {
-      this.warnedAddresses.clear();
+    if (now - warned.since >= WARNINGS_RESET_MS) {
+      warned.keys.clear();
     }
     const warns = tried &&
-      this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
-      !this.warnedAddresses.has(key);
+      warned.keys.size < C.MAXIMUM_LOGGED_ADDRESSES &&
+      !warned.keys.has(key);
     if (warns) {
-      if (this.warnedAddresses.size === 0) {
-        this.warnedSince = now;
+      if (warned.keys.size === 0) {
+        warned.since = now;
       }
-      this.warnedAddresses.add(key);
+      warned.keys.add(key);
     }
     this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
   }

@@ -91,7 +91,7 @@ module.exports = {
 
   // The most key directory and agent card addresses a warning is written for
   // when they cannot be read, an address counting once for each kind of document
-  // fetched from it. Any after them are logged at debug level, until the
+  // fetched from it. The agent cards registries list have as many again. Any after them are logged at debug level, until the
   // addresses warned of are forgotten.
   MAXIMUM_LOGGED_ADDRESSES: 1000,
 
@@ -129,6 +129,7 @@ module.exports = {
   MESSAGE_REGISTRIES_CUT_SHORT: 'The agent card registries were not read to the end within the fetch timeout of {0} ms, so some agent cards are not available until the process restarts. The signature status is unaffected.',
   MESSAGE_MILLISECOND_KEY_TIMES: "The key directory at '{0}' carried key times in milliseconds where the standard uses seconds, so the times were divided by 1,000.",
   MESSAGE_SHARED_SECRET: "A request was signed with the shared secret algorithm '{0}' using key id '{1}'. The Web Bot Auth protocol forbids shared secrets, so the signature was not verified. This points at a misconfigured agent and is worth an operator's attention.",
+  MESSAGE_REGISTRY_CARDS_UNREAD: "{0} of the {1} agent cards in the registry at '{2}' could not be read.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
   MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
   MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
