@@ -1,0 +1,275 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { EventEmitter } = require('events');
+const { createHttpsClient, checkedLookup } = require('../httpsClient');
+
+// A stand-in for https.request that plays a scripted response, so the client's
+// own logic is tested with no network.
+const fakeRequest = (script) => (options, responseCallback) => {
+  const request = new EventEmitter();
+  request.end = () => {
+    process.nextTick(() => {
+      if (script.capture) {
+        script.capture(options);
+      }
+      if (script.errorOnRequest) {
+        request.emit('error', new Error(script.errorOnRequest));
+        return;
+      }
+      if (script.emitTimeout) {
+        request.emit('timeout');
+        return;
+      }
+      const response = new EventEmitter();
+      response.statusCode = script.status === undefined ? 200 : script.status;
+      response.headers = script.headers || {};
+      responseCallback(response);
+      for (const chunk of script.chunks || []) {
+        response.emit('data', chunk);
+      }
+      response.emit('end');
+    });
+  };
+  request.destroy = (error) => {
+    if (error) {
+      request.emit('error', error);
+    }
+  };
+  return request;
+};
+
+const GET = {
+  url: 'https://agent.example/keys',
+  accept: 'application/json',
+  userAgent: 'test',
+  timeout: 1000,
+  maxResponseBytes: 100
+};
+
+// The resolver is asked for every address, so it answers with a list of
+// address and family pairs, as dns.lookup does with the all option.
+const resolvesTo = (...addresses) => (hostname, callback) =>
+  callback(null, addresses.map((address) => ({ address, family: 4 })));
+
+describe('The checked DNS lookup', () => {
+  test('refuses when every resolved address is not globally reachable',
+    (done) => {
+      const lookup = checkedLookup(resolvesTo('10.0.0.1'));
+      lookup('agent.example', { all: true }, (error, addresses) => {
+        expect(error).toBeInstanceOf(Error);
+        expect(addresses).toBeUndefined();
+        done();
+      });
+    });
+
+  test('returns every globally reachable address when all are wanted',
+    (done) => {
+      // Node asks a custom lookup for every address since autoSelectFamily,
+      // and expects a list of address and family pairs in return.
+      const lookup = checkedLookup(resolvesTo('10.0.0.1', '8.8.8.8', '1.1.1.1'));
+      lookup('agent.example', { all: true }, (error, addresses) => {
+        expect(error).toBeNull();
+        expect(addresses).toEqual([
+          { address: '8.8.8.8', family: 4 },
+          { address: '1.1.1.1', family: 4 }
+        ]);
+        done();
+      });
+    });
+
+  test('returns one address where one is wanted', (done) => {
+    const lookup = checkedLookup(resolvesTo('8.8.8.8'));
+    lookup('agent.example', { all: false }, (error, address, family) => {
+      expect(error).toBeNull();
+      expect(address).toBe('8.8.8.8');
+      expect(family).toBe(4);
+      done();
+    });
+  });
+
+  test('passes a resolver failure through', (done) => {
+    const lookup = checkedLookup((hostname, callback) =>
+      callback(new Error('no such host')));
+    lookup('agent.example', { all: true }, (error, addresses) => {
+      expect(error).toBeInstanceOf(Error);
+      expect(addresses).toBeUndefined();
+      done();
+    });
+  });
+});
+
+describe('The HTTPS client against the real request', () => {
+  test('refuses a host that resolves to a loopback address', async () => {
+    // This goes through the real https.request and the real resolver, so it
+    // catches a lookup that does not answer in the form Node expects. The host
+    // resolves to a loopback address, which is not globally reachable, so the
+    // fetch is refused rather than made.
+    const client = createHttpsClient();
+    await expect(client.get({
+      url: 'https://localhost/keys',
+      accept: 'application/json',
+      userAgent: 'test',
+      timeout: 2000,
+      maxResponseBytes: 1000
+    })).rejects.toThrow(/may not be fetched/);
+  });
+});
+
+describe('The HTTPS client', () => {
+  test('reads a normal response', async () => {
+    const client = createHttpsClient({
+      request: fakeRequest({
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+        chunks: [Buffer.from('he'), Buffer.from('llo')]
+      })
+    });
+    const response = await client.get(GET);
+    expect(response.status).toBe(200);
+    expect(response.url).toBe(GET.url);
+    expect(response.headers['content-type']).toBe('application/json');
+    expect(response.body.toString()).toBe('hello');
+  });
+
+  test('stops reading a body that runs over the limit', async () => {
+    const client = createHttpsClient({
+      request: fakeRequest({ chunks: [Buffer.alloc(60), Buffer.alloc(60)] })
+    });
+    const response = await client.get(GET);
+    // The body is over the limit, which the fetcher reads as too long.
+    expect(response.body.length).toBeGreaterThan(GET.maxResponseBytes);
+  });
+
+  test('rejects when the request times out', async () => {
+    const client = createHttpsClient({
+      request: fakeRequest({ emitTimeout: true })
+    });
+    await expect(client.get(GET)).rejects.toThrow();
+  });
+
+  test('abandons a response that never finishes, after the total deadline',
+    async () => {
+      // A response that keeps the socket busy without ever ending would hold
+      // it past the timeout, since the socket timeout only measures idleness.
+      const dripRequest = (options, responseCallback) => {
+        const request = new EventEmitter();
+        request.end = () => {
+          process.nextTick(() => {
+            const response = new EventEmitter();
+            response.statusCode = 200;
+            response.headers = {};
+            responseCallback(response);
+            response.emit('data', Buffer.from('x'));
+            // The response never emits 'end'.
+          });
+        };
+        request.destroy = (error) => {
+          if (error) {
+            request.emit('error', error);
+          }
+        };
+        return request;
+      };
+      const client = createHttpsClient({ request: dripRequest });
+      await expect(client.get({ ...GET, timeout: 40 })).rejects.toThrow();
+    });
+
+  test('rejects a connection failure', async () => {
+    const client = createHttpsClient({
+      request: fakeRequest({ errorOnRequest: 'ECONNREFUSED' })
+    });
+    await expect(client.get(GET)).rejects.toThrow();
+  });
+
+  test('does not follow a redirect', async () => {
+    const client = createHttpsClient({
+      request: fakeRequest({
+        status: 302,
+        headers: { location: 'https://evil.example/' },
+        chunks: []
+      })
+    });
+    const response = await client.get(GET);
+    // The redirect status is returned as it is, and the reported address is
+    // still the one asked for, so the fetcher sees it was not followed.
+    expect(response.status).toBe(302);
+    expect(response.url).toBe(GET.url);
+  });
+
+  test('connects by the host name with the checked lookup', async () => {
+    let captured;
+    const client = createHttpsClient({
+      request: fakeRequest({
+        chunks: [Buffer.from('x')],
+        capture: (options) => { captured = options; }
+      })
+    });
+    await client.get({
+      url: 'https://agent.example:8443/keys?q=1',
+      accept: 'application/json',
+      userAgent: 'test',
+      timeout: 1000,
+      maxResponseBytes: 100
+    });
+    expect(captured.hostname).toBe('agent.example');
+    expect(String(captured.port)).toBe('8443');
+    expect(captured.path).toBe('/keys?q=1');
+    expect(captured.servername).toBe('agent.example');
+    expect(captured.headers.Host).toBe('agent.example:8443');
+    expect(typeof captured.lookup).toBe('function');
+    // No connection pool, so every fetch goes through the checked lookup.
+    expect(captured.agent).toBe(false);
+  });
+
+  test('connects to an IPv6 literal without its brackets', async () => {
+    let captured;
+    const client = createHttpsClient({
+      request: fakeRequest({
+        chunks: [Buffer.from('x')],
+        capture: (options) => { captured = options; }
+      })
+    });
+    await client.get({
+      url: 'https://[2606:4700::1111]/keys',
+      accept: 'application/json',
+      userAgent: 'test',
+      timeout: 1000,
+      maxResponseBytes: 100
+    });
+    // The connection address drops the brackets, which otherwise fail to
+    // resolve, while the Host header keeps them as HTTP requires.
+    expect(captured.hostname).toBe('2606:4700::1111');
+    expect(captured.headers.Host).toBe('[2606:4700::1111]');
+    // An IP address is not a server name.
+    expect(captured.servername).toBeUndefined();
+  });
+
+  test.each(['10.0.0.1', '[::1]'])(
+    'refuses %s written in the address, and makes no request', async (host) => {
+      const request = jest.fn();
+      await expect(createHttpsClient({ request })
+        .get({ ...GET, url: `https://${host}/keys` }))
+        .rejects.toThrow(/may not be fetched/);
+      expect(request).not.toHaveBeenCalled();
+    });
+});

@@ -1,0 +1,257 @@
+{
+  "about": "The agent-signature cases from the cross-implementation parity corpus (51Degrees specifications), with the status, reason and IsCrawler each case must report. Directories are served by the test in place of the network, as the parity program serves them.",
+  "cases": [
+    {
+      "id": "agent-signature-absent",
+      "about": "A request with no signature, which is the ordinary case.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "query.session-id": "parity-agent-signature-absent"
+      },
+      "expected": {
+        "status": "Absent",
+        "reason": "NoSignature",
+        "isCrawler": false
+      }
+    },
+    {
+      "id": "agent-signature-verified",
+      "about": "A request signed with the Ed25519 test key of RFC 9421 Appendix B.1.4, covering the authority, the method, the path and the agent, with the agent's key directory served by the program.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-verified"
+      },
+      "expected": {
+        "status": "Verified",
+        "reason": "Verified",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-changed-path",
+      "about": "The signed request of agent-signature-verified arriving at a different path.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/other",
+        "server.request-query": "",
+        "header.signature": "sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-changed-path"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "SignatureMismatch",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-timeout",
+      "about": "A signed request from an agent whose key directory answers after the wait budget.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:0X3CnYtIk/r4g5q8dG8auK6lF1ni5sjXBYrnKgMKoFH22ViwD7pAn5ccsxxfa8ydx+a/1saW+7Le7dQNlrcXCQ==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://slow-agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-timeout"
+      },
+      "expected": {
+        "status": "Timeout",
+        "reason": "DirectoryPending",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-malformed",
+      "about": "A Signature header with no Signature-Input header.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:",
+        "query.session-id": "parity-agent-signature-malformed"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "Malformed",
+        "isCrawler": false
+      }
+    },
+    {
+      "id": "agent-signature-tag-mismatch",
+      "about": "A signature made under a tag other than web-bot-auth.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:AwdwJoh9YJ2W0ygMBKQVqCVDIvDZ8kFOZaIYLzg2IaYL7i/6tAxhu2qvJ3PFv+QGbWslC0MSxDo9lIPvo+YZCg==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"other\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-tag-mismatch"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "TagMismatch",
+        "isCrawler": false
+      }
+    },
+    {
+      "id": "agent-signature-no-agent",
+      "about": "A signature that does not cover the Signature-Agent header the request carries.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:k5igXl7gkkB8k0ktzyefj7x/jydP0JO+N64iiyvLtGIJWg/3ZszeMl4i0bmifYdHRHwyMaeWVy4DHMZSjU3XDA==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-no-agent"
+      },
+      "expected": {
+        "status": "Unverified",
+        "reason": "NoAgent",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-unbound",
+      "about": "A signature covering the agent but neither the authority nor the target address.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:OhwCQehxVHdJmZhpbqYpVkI31OEwIfD+X5MJSfhSrw4GHYkXxzpNFxO81yeCBTeyu3Kq1gtDXUVKEgP6xmNPDQ==:",
+        "header.signature-input": "sig1=(\"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-unbound"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "UnboundSignature",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-unknown-key",
+      "about": "A signature naming a key the agent's directory does not hold.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:ly6YWDfNS5NV8rlBdCNuK+imnRizxjlbtt6KmrBocVCTV3poURmpbfYcuiSfMLn5/jZbH54Hj+HIBFAM+rxBDg==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"withdrawn\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-unknown-key"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "UnknownKey",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-component-unavailable",
+      "about": "A signature covering the query, with no request line in the evidence.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "header.signature": "sig1=:7rUhRsdKgXCJJINcShy9i4HxQ2PjPkJuUbNZZnJBV3LKTCErqFAbBu8XivXROxF9D3i1w4cj7pf64iPefHnmBA==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"@query\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-component-unavailable"
+      },
+      "expected": {
+        "status": "Unverified",
+        "reason": "ComponentUnavailable",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-expired",
+      "about": "A signature that expired in November 2023.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:ZuHzBhvNN8Qa6ED0AGsKifIq/6b4alx9BKHOkdfyQWMQVtFyKnRMi+pjlhZSwS6Tl2TUzY9T3eN1RTTR4fSZAQ==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1700000000;expires=1700000600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-expired"
+      },
+      "expected": {
+        "status": "Invalid",
+        "reason": "Expired",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-inline-directory",
+      "about": "An agent carrying its key set inline in a data: URI, which the element refuses by default.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "header.signature": "sig1=:A+nUCqdAu24nyfRJeW2K3bkaChQcHAoK3u8HTiiWbX+3KmnHpvfOWtmZprFU2zGb40UvlEh6izqCbAkQgG6ECQ==:",
+        "header.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "header.signature-agent": "agent1=\"data:application/http-message-signatures-directory+json;base64,eyJrZXlzIjpbeyJrdHkiOiJPS1AiLCJjcnYiOiJFZDI1NTE5IiwieCI6IkpyUUxqNVBfODlpWEVTOS12RmdySXkyOWNsRjlDQ19vUFBzdzNjNUQwYnMifV19\"",
+        "query.session-id": "parity-agent-signature-inline-directory"
+      },
+      "expected": {
+        "status": "Unverified",
+        "reason": "InlineDirectory",
+        "isCrawler": true
+      }
+    },
+    {
+      "id": "agent-signature-query-string",
+      "about": "The signed request of agent-signature-verified put in the query string, which the element does not trust by default.",
+      "evidence": {
+        "header.host": "example.com",
+        "header.protocol": "https",
+        "server.request-method": "GET",
+        "server.request-path": "/articles/rust",
+        "server.request-query": "",
+        "query.signature": "sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:",
+        "query.signature-input": "sig1=(\"@authority\" \"@method\" \"@path\" \"signature-agent\";key=\"agent1\");created=1735689600;expires=4889289600;keyid=\"poqkLGiymh_W0uP6PZFw-dvez3QJT5SolqXBCW38r0U\";alg=\"ed25519\";nonce=\"parity-nonce\";tag=\"web-bot-auth\"",
+        "query.signature-agent": "agent1=\"https://agent.parity.test\"",
+        "query.session-id": "parity-agent-signature-query-string"
+      },
+      "expected": {
+        "status": "Absent",
+        "reason": "NoSignature",
+        "isCrawler": false
+      }
+    }
+  ]
+}

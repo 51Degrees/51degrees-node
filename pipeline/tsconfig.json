@@ -1,6 +1,7 @@
 {
   "files": [],
   "references": [
+    { "path": "./fiftyone.pipeline.agentsignature" },
     { "path": "./fiftyone.pipeline.cloudrequestengine" },
     { "path": "./fiftyone.pipeline.core" },
     { "path": "./fiftyone.pipeline.did" },
