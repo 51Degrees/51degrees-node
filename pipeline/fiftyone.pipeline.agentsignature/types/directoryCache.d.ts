@@ -12,7 +12,7 @@ export class DirectoryCache {
      * Builds the cache from its dependencies and cache periods.
      *
      * @param {object} options The cache's dependencies.
-     * @param {object} options.fetcher The fetcher, with `fetch`, `timedOut`,
+     * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
      * `logUnread` and `readInline`.
      * @param {Function} [options.clock] Reads the time in milliseconds.
      * @param {number} options.size The most directories held.

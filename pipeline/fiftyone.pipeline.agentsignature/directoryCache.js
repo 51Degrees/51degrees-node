@@ -108,7 +108,7 @@ class DirectoryCache {
    * Builds the cache from its dependencies and cache periods.
    *
    * @param {object} options The cache's dependencies.
-   * @param {object} options.fetcher The fetcher, with `fetch`, `timedOut`,
+   * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
    * `logUnread` and `readInline`.
    * @param {Function} [options.clock] Reads the time in milliseconds.
    * @param {number} options.size The most directories held.
@@ -202,8 +202,7 @@ class DirectoryCache {
       return await fetchWithLimit(
         this.fetcher.fetch(url, agentType, deadline, attempt),
         this.times.fetchTimeout,
-        () => this.fetcher.timedOut(attempt),
-        this.clock);
+        (reason) => this.fetcher.abandoned(attempt, reason));
     } finally {
       this.running--;
     }
@@ -344,17 +343,17 @@ function shorter (lifetime, maxAge) {
  *
  * @param {Promise<object>} promise The fetch.
  * @param {number} limitMs The longest to wait, in milliseconds.
- * @param {Function} timedOut Gives the entry for a fetch stopped at the limit.
- * @param {Function} clock Reads the time in milliseconds.
+ * @param {Function} abandoned Gives the entry for a fetch that did not settle
+ * within the limit, or that threw, from the reason.
  * @returns {Promise<object>} The directory entry.
  */
-function fetchWithLimit (promise, limitMs, timedOut, clock) {
+function fetchWithLimit (promise, limitMs, abandoned) {
   return new Promise((resolve) => {
     let settled = false;
     const timer = setTimeout(() => {
       if (!settled) {
         settled = true;
-        resolve(timedOut());
+        resolve(abandoned('the fetch timed out'));
       }
     }, Math.min(limitMs, MAXIMUM_TIMER_MS));
     const finish = (entry) => {
@@ -366,7 +365,7 @@ function fetchWithLimit (promise, limitMs, timedOut, clock) {
     };
     promise.then(
       (entry) => finish(entry),
-      () => finish(failed(clock(), 'the fetch did not complete')));
+      () => finish(abandoned('the fetch did not complete')));
   });
 }
 

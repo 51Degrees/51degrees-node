@@ -54,18 +54,20 @@ export class Fetcher {
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds since the Unix epoch.
      * @param {object} [attempt] Given the address the fetch is on and the kind of
-     * document asked for there, for the caller to stop the fetch with timedOut.
+     * document asked for there, for a caller that gives the fetch up to pass to
+     * abandoned.
      * @returns {Promise<object>} The directory entry.
      */
     fetch(url: string, agentType: string, deadline: number, attempt?: object): Promise<object>;
     /**
-     * The entry for a fetch stopped at its time limit, once that has been logged.
-     * The fetch logs no failure of its own after this.
+     * The entry for a fetch the caller gives up, once that has been logged. The
+     * fetch is not cancelled, but logs no failure of its own after this.
      *
      * @param {object} attempt The attempt given to fetch.
+     * @param {string} reason Why the fetch was given up.
      * @returns {object} The entry.
      */
-    timedOut(attempt: object): object;
+    abandoned(attempt: object, reason: string): object;
     /**
      * Read a directory the agent carried inline in a data: URI.
      *
@@ -137,10 +139,10 @@ export class Fetcher {
     readBody(response: object): Buffer | null;
     /**
      * A failed directory entry, once the reason has been logged, unless the fetch
-     * was stopped, which was logged then.
+     * was given up, which was logged then.
      *
      * @param {object} attempt The address that was asked for, the kind of document
-     * it was asked for as, and whether the fetch was stopped.
+     * it was asked for as, and whether the fetch was given up.
      * @param {string} reason Why the directory could not be read.
      * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
