@@ -746,3 +746,59 @@ describe('Agent signature element warns of a shared secret', () => {
     ]);
   });
 });
+
+describe('Agent signature element answers a request with no signature', () => {
+  test('from the same values each time, which no reader can change', async () => {
+    const element = new AgentSignatureElement();
+    const pipeline = build(element);
+    const absent = async () => {
+      const flowData = pipeline.createFlowData();
+      await flowData.process();
+      return flowData.get('agent-signature');
+    };
+    const [first, second] = [await absent(), await absent()];
+    expect(first).not.toBe(second);
+    for (const name of Object.keys(element.properties)) {
+      const value = first.get(name);
+      expect(value).toBe(second.get(name));
+      expect(() => { value.value = 'changed'; }).toThrow(TypeError);
+    }
+    expect(first.get('agentsignature').value).toBe('Absent');
+    expect(first.get('agentsignaturereason').value).toBe('NoSignature');
+  });
+});
+
+describe('Agent signature element reads forwarded evidence where trusted', () => {
+  // The parity request as a service that received it forwarded sees it, with
+  // every key under the query prefix and its own call under the header prefix.
+  const FORWARDED = { 'header.host': 'service.example', 'header.protocol': 'http' };
+  for (const [key, value] of Object.entries(PARITY_EVIDENCE)) {
+    FORWARDED['query.' + key.split('.')[1]] = value;
+  }
+  const process = (evidence, trustForwardedEvidence) => run(evidence, [
+    deviceElement(),
+    new AgentSignatureElement({
+      cache: parityCache(),
+      clock: () => 1735689600000 + 1000,
+      trustForwardedEvidence
+    })
+  ]);
+
+  test('wholly from the query keys', async () => {
+    const flowData = await process(FORWARDED, true);
+    expect(statusOf(flowData)).toBe('Verified');
+    expect(isCrawler(flowData)).toBe(true);
+  });
+
+  test('and never fills a missing query key from the header keys', async () => {
+    const evidence = { ...PARITY_EVIDENCE, ...FORWARDED };
+    delete evidence['query.host'];
+    expect(reasonOf(await process(evidence, true))).toBe('ComponentUnavailable');
+  });
+
+  test('and not where it is not trusted', async () => {
+    const flowData = await process(FORWARDED, false);
+    expect(statusOf(flowData)).toBe('Absent');
+    expect(isCrawler(flowData)).toBe(false);
+  });
+});

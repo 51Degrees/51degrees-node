@@ -114,6 +114,12 @@ function propertiesOf (outcome) {
   };
 }
 
+// The answer for a request with no signature, which nearly every request is.
+// It is made once and frozen, because every such request is given the same
+// values.
+const ABSENT_PROPERTIES = Object.freeze(propertiesOf(absentOutcome()));
+Object.values(ABSENT_PROPERTIES).forEach(Object.freeze);
+
 /**
  * Reads the three HTTP headers an automated agent sends when it signs its
  * request under the IETF Web Bot Auth protocol, checks the signature against
@@ -234,7 +240,40 @@ class AgentSignatureElement extends FlowElement {
     };
   }
 
-  async processInternal (flowData) {
+  processInternal (flowData) {
+    // Nearly every request has no signature at all, which is never evidence
+    // against the request, so the headers are looked for before anything is
+    // parsed.
+    const evidence = flowData.evidence;
+    if (!hasSignatureHeader(evidence, HEADER_KEYS) &&
+        !(this.trustForwardedEvidence &&
+          hasSignatureHeader(evidence, QUERY_KEYS))) {
+      this.setProperties(flowData, ABSENT_PROPERTIES);
+      return undefined;
+    }
+    return this.checkSignature(flowData);
+  }
+
+  /**
+   * Give the flow data this element's properties.
+   *
+   * @param {FlowData} flowData The flow data being processed.
+   * @param {object} properties The property values by property name.
+   */
+  setProperties (flowData, properties) {
+    flowData.setElementData(new ElementDataDictionary({
+      flowElement: this,
+      contents: { ...properties }
+    }));
+  }
+
+  /**
+   * Check the signature of a request that carries either signature header, and
+   * report what it proves.
+   *
+   * @param {FlowData} flowData The flow data being processed.
+   */
+  async checkSignature (flowData) {
     // A real request made through Evidence.addFromRequest carries the method,
     // path and query on the request view, not where evidence get reads them
     // directly, so a value absent there is looked for on the view, under the
@@ -265,47 +304,32 @@ class AgentSignatureElement extends FlowElement {
     // Forwarded evidence stands in for a header a trusted service moved into
     // the query, used only where the caller trusts it.
     const useQuery = this.trustForwardedEvidence &&
-      (readString(QUERY_KEYS.signature) !== undefined ||
-       readString(QUERY_KEYS.input) !== undefined);
+      hasSignatureHeader(flowData.evidence, QUERY_KEYS);
     const keys = useQuery ? QUERY_KEYS : HEADER_KEYS;
     const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
 
-    const signatureText = readString(keys.signature);
-    const inputText = readString(keys.input);
-
-    let outcome;
-    if (signatureText === undefined && inputText === undefined) {
-      // Nearly every request has no signature at all, which is never evidence
-      // against the request.
-      outcome = absentOutcome();
-    } else {
-      outcome = await evaluate({
-        signatureText,
-        inputText,
-        agentHeader: readString(keys.agent),
-        getEvidence: read,
-        source,
-        cache: this.cache,
-        clock: this.clock,
-        // One wait budget for the whole request, counted from here, shared
-        // across the directory, the card and every signature it carries.
-        waitDeadline: this.clock() + this.waitBudget,
-        clockSkew: this.clockSkew,
-        maxLifetime: this.maxLifetime,
-        allowLegacySignatureAgent: this.allowLegacySignatureAgent,
-        allowInlineDirectory: this.allowInlineDirectory,
-        findCardInRegistries: (keyUrl, budget) =>
-          this.findCardInRegistries(keyUrl, budget)
-      });
-      if (outcome.reason === C.REASON_UNSUPPORTED_ALGORITHM) {
-        this.reportSharedSecret(outcome.algorithm, outcome.keyId);
-      }
+    const outcome = await evaluate({
+      signatureText: readString(keys.signature),
+      inputText: readString(keys.input),
+      agentHeader: readString(keys.agent),
+      getEvidence: read,
+      source,
+      cache: this.cache,
+      clock: this.clock,
+      // One wait budget for the whole request, counted from here, shared
+      // across the directory, the card and every signature it carries.
+      waitDeadline: this.clock() + this.waitBudget,
+      clockSkew: this.clockSkew,
+      maxLifetime: this.maxLifetime,
+      allowLegacySignatureAgent: this.allowLegacySignatureAgent,
+      allowInlineDirectory: this.allowInlineDirectory,
+      findCardInRegistries: (keyUrl, budget) =>
+        this.findCardInRegistries(keyUrl, budget)
+    });
+    if (outcome.reason === C.REASON_UNSUPPORTED_ALGORITHM) {
+      this.reportSharedSecret(outcome.algorithm, outcome.keyId);
     }
-
-    flowData.setElementData(new ElementDataDictionary({
-      flowElement: this,
-      contents: propertiesOf(outcome)
-    }));
+    this.setProperties(flowData, propertiesOf(outcome));
 
     if (outcome.webBotAuth) {
       this.setIsCrawler(flowData);
@@ -491,6 +515,18 @@ class AgentSignatureElement extends FlowElement {
       }
     })();
   }
+}
+
+/**
+ * Whether the evidence holds either of the two signature headers as text.
+ *
+ * @param {object} evidence The request's evidence.
+ * @param {object} keys The evidence keys of the signature headers.
+ * @returns {boolean} Whether either is there.
+ */
+function hasSignatureHeader (evidence, keys) {
+  return typeof evidence.get(keys.signature) === 'string' ||
+    typeof evidence.get(keys.input) === 'string';
 }
 
 /**
