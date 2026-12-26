@@ -58,6 +58,27 @@ describe('Signature-Agent directory members', () => {
   });
 });
 
+describe('Signature-Agent member types', () => {
+  test('a type is read as a String or a Token', () => {
+    for (const type of ['directory', '"directory"']) {
+      const agents = parseSignatureAgents(
+        `a="https://signer.example";type=${type}`, true);
+      expect(agents[0].agentType).toBe('directory');
+    }
+  });
+
+  // The type defaults to directory only where the parameter is absent, so a
+  // type that is there and is not one of the three makes the header unreadable.
+  for (const type of ['=""', '=5', '=1.5', '=?1', '=?0', '=:AA==:', '']) {
+    test(`a member with the parameter ;type${type} is unreadable`, () => {
+      expect(parseSignatureAgents(
+        `a="https://signer.example";type${type}`, true)).toBeNull();
+      expect(parseSignatureAgents(
+        `"https://signer.example";type${type}`, true)).toBeNull();
+    });
+  }
+});
+
 describe('Signature-Agent jwks_uri and cimd members', () => {
   test('a jwks_uri member is fetched exactly as it is given', () => {
     const agents = parseSignatureAgents(

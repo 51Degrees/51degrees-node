@@ -104,7 +104,12 @@ function create (label, item) {
     return null;
   }
   const value = item.value;
-  const agentType = item.getStringParameter('type') || AGENT_TYPE_DIRECTORY;
+  // The type is directory only where the parameter is absent. One that is there
+  // names a type, as a String or a Token, and any value but the three types,
+  // an empty one or one of another kind included, makes the header unreadable.
+  const agentType = item.tryGetParameter('type').found
+    ? item.getStringParameter('type')
+    : AGENT_TYPE_DIRECTORY;
   if (!AGENT_TYPES.includes(agentType)) {
     return null;
   }
