@@ -302,10 +302,10 @@ function coversAComponentTwice (candidate) {
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
  * component through `resolve`. A signature base is ASCII text, as RFC 9421
  * section 2.5 has it, so a component whose value holds any other character
- * cannot be rebuilt, and each character of the base is one byte. The length is added up as each value is found
- * and nothing is joined until it is known, so a base over the size the element
- * checks is not built, and the components after the one that passes the limit
- * are not read.
+ * cannot be rebuilt, and each character of the base is one byte. The length is
+ * added up as each value is found and nothing is joined until it is known, so
+ * a base over the size the element checks is not built, and the components
+ * after the one that passes the limit are not read.
  *
  * @param {import('./signatureInput').SignatureCandidate} candidate The
  * signature whose base to build.

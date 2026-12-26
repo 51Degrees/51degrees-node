@@ -127,7 +127,8 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
     findCardInRegistries(keyUrl: string, budget?: number): Promise<object | null>;
     /**
      * Warn once for each key id of a signature made with a shared secret, which
-     * the protocol forbids and which points at a misconfigured agent.
+     * the protocol forbids and which points at a misconfigured agent. Where as
+     * many key ids are held as are remembered, the oldest makes room for the next.
      *
      * @param {string} algorithm The algorithm the signature was made with.
      * @param {string} keyId The key id the signature named.

@@ -53,10 +53,12 @@ export function buildAuthority(host: string, scheme: string): string | null;
 export function componentResolver(get: (key: string) => (string | undefined), source: object): (component: import("./structuredField").SfItem) => (string | null);
 /**
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
- * component through `resolve`. The length is added up as each value is found
- * and nothing is joined until it is known, so a base over the size the element
- * checks is not built, and the components after the one that passes the limit
- * are not read.
+ * component through `resolve`. A signature base is ASCII text, as RFC 9421
+ * section 2.5 has it, so a component whose value holds any other character
+ * cannot be rebuilt, and each character of the base is one byte. The length is
+ * added up as each value is found and nothing is joined until it is known, so
+ * a base over the size the element checks is not built, and the components
+ * after the one that passes the limit are not read.
  *
  * @param {import('./signatureInput').SignatureCandidate} candidate The
  * signature whose base to build.
@@ -82,8 +84,8 @@ export function buildSignatureBase(candidate: import("./signatureInput").Signatu
  */
 export function coversAComponentTwice(candidate: import("./signatureInput").SignatureCandidate): boolean;
 /**
- * The bytes a signature is checked over: the base as ASCII, with any character
- * above 127 mapped to a question mark, as the reference encoders do.
+ * The bytes a signature is checked over, being one for each character of the
+ * base, because {@link buildSignatureBase} builds a base of ASCII alone.
  *
  * @param {string} base The signature base.
  * @returns {Buffer} The ASCII bytes of the base.

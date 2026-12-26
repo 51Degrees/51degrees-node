@@ -38,6 +38,7 @@ export class Fetcher {
     maxResponseBytes: number;
     userAgent: string;
     log: Function;
+    warnedAddresses: Set<any>;
     /**
      * Fetch the keys at `url` for a member of type `agentType`, abandoning the
      * fetch at `deadline`. Never throws on what the response holds, and gives a
@@ -70,14 +71,27 @@ export class Fetcher {
      */
     fetchCardAndKeys(url: string, deadline: number): Promise<object>;
     /**
-     * Fetch an agent card, or null where it cannot be read. A card is read only
-     * from a 200 that was not redirected and is within the response limit.
+     * Fetch an agent card a registry lists, or null where it cannot be read, once
+     * the reason has been logged.
      *
      * @param {string} url The agent card's address.
      * @param {number} deadline The time the fetch is abandoned at.
      * @returns {Promise<object|null>} The card, or null where it cannot be read.
      */
     fetchCard(url: string, deadline: number): Promise<object | null>;
+    /**
+     * Fetch an agent card. A card is read only from a 200 that was not redirected
+     * and is within the response limit.
+     *
+     * @param {string} url The agent card's address.
+     * @param {number} deadline The time the fetch is abandoned at.
+     * @returns {Promise<{card: (object|null), reason: (string|null)}>} The card,
+     * or null and the reason it could not be read.
+     */
+    readCard(url: string, deadline: number): Promise<{
+        card: (object | null);
+        reason: (string | null);
+    }>;
     /**
      * Read the addresses of the agent cards a registry lists. A registry is a
      * plain text document, one address to a line, and is read only from an
@@ -109,13 +123,15 @@ export class Fetcher {
      */
     failed(url: string, reason: string): object;
     /**
-     * No card, once the reason has been logged.
+     * Log a key directory or an agent card that could not be read. The first time
+     * for each address is a warning, for as many addresses as are remembered, and
+     * every other time is a debug message.
      *
-     * @param {string} url The card's address.
-     * @param {string} reason Why the card could not be read.
-     * @returns {null} No card.
+     * @param {string} message The message template.
+     * @param {string} url The address that was asked for.
+     * @param {string} reason Why it could not be read.
      */
-    cardFailed(url: string, reason: string): null;
+    logUnread(message: string, url: string, reason: string): void;
     /**
      * No card addresses, once the reason has been logged.
      *

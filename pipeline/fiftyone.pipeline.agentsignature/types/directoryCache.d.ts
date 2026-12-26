@@ -93,7 +93,8 @@ export class Pending {
     get(): object | null;
     /**
      * Wait for the result for at most `budget` milliseconds, returning null
-     * where it is still being worked out after that.
+     * where it is still being worked out after that. A budget longer than a Node
+     * timer can run for is held to that, about 24.8 days.
      *
      * @param {number} budget The wait budget in milliseconds.
      * @returns {Promise<object|null>} The result, or null where it is not ready.
