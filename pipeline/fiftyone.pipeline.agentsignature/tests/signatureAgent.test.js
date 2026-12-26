@@ -150,3 +150,43 @@ describe('Signature-Agent inline directories', () => {
     expect(parseSignatureAgents(header, true)).toBeNull();
   });
 });
+
+describe('A Signature-Agent address is read as it is written', () => {
+  // The address as a String, with each backslash escaped.
+  const parse = (address, type = '') => parseSignatureAgents(
+    `a="${address.replace(/\\/g, '\\\\')}"${type}`, true);
+  const TYPES = ['', ';type=jwks_uri', ';type=cimd'];
+
+  test.each([
+    ['a backslash for each slash', 'https:\\\\agent.example'],
+    ['a backslash at the end', 'https://agent.example\\'],
+    ['a space in front', ' https://agent.example'],
+    ['a space at the end', 'https://agent.example '],
+    ['no slashes', 'https:agent.example'],
+    ['one slash', 'https:/agent.example'],
+    ['three slashes', 'https:///agent.example'],
+    ['a brace in the host', 'https://agent.exam{ple']
+  ])('%s makes the header unreadable', (name, address) => {
+    for (const type of TYPES) {
+      expect(parse(address, type)).toBeNull();
+    }
+  });
+
+  test.each([
+    'https://@agent.example', 'https://:@agent.example',
+    'https://agent.example/.', 'https://agent.example/..',
+    'https://agent.example/a/..', 'https://agent.example/%2e'
+  ])('%s is not a bare origin', (address) => {
+    expect(parse(address)).toBeNull();
+  });
+
+  test('an origin is read with or without the path /, in any case', () => {
+    for (const address of [
+      'https://agent.example', 'https://agent.example/', 'HTTPS://Agent.Example:443'
+    ]) {
+      expect(parse(address)[0].keyUrl).toBe('https://agent.example' + DIRECTORY_PATH);
+    }
+    expect(parse('https://agent.example/a/../keys?b#c', ';type=jwks_uri')[0].keyUrl)
+      .toBe('https://agent.example/a/../keys?b#c');
+  });
+});

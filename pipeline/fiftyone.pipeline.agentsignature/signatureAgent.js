@@ -37,6 +37,14 @@ const DIRECTORY_MEDIA_TYPE = 'application/http-message-signatures-directory+json
 // The text before the media type of a data: URI, and the marker that its
 // content is base64.
 const DATA_SCHEME_PREFIX = 'data:';
+
+// The authority of an https URI, and what follows it. RFC 3986 has the two
+// slashes and the authority written out, where a URL parser supplies them.
+const HTTPS_URI = /^https:\/\/([^/?#]+)(.*)$/i;
+// The characters a URL parser takes in an https address though RFC 3986 has
+// none of them in a URI, being a space, a backslash, and those in an authority.
+const NOT_IN_URI = /[ \\]/;
+const NOT_IN_AUTHORITY = /["<>^`{|}]/;
 const BASE64_MARKER = ';base64';
 
 /**
@@ -134,22 +142,20 @@ function create (label, item) {
   }
 
   // A key fetched over plain HTTP proves nothing about the agent, so HTTPS is
-  // required even though the protocol draft allows HTTP.
-  if (url.protocol !== 'https:') {
+  // required even though the protocol draft allows HTTP. The text is checked as
+  // it was sent, because a URL parser changes it to one it can read.
+  const parts = HTTPS_URI.exec(value);
+  if (parts === null || NOT_IN_URI.test(value) ||
+      NOT_IN_AUTHORITY.test(parts[1])) {
     return null;
   }
+  const [, authority, rest] = parts;
 
   let keyUrl;
   if (agentType === AGENT_TYPE_DIRECTORY) {
-    // The member carries an origin and nothing else. The well known path is
-    // joined on as text, so a member ending in '?' or '#', or carrying a path,
-    // a user or a password, would otherwise let the sender choose the whole
-    // address fetched.
-    if (url.pathname !== '/' ||
-        url.username !== '' ||
-        url.password !== '' ||
-        value.includes('?') ||
-        value.includes('#')) {
+    // The member carries an origin and nothing else, with at most the path '/'.
+    // An '@' in the authority ends a user part, even an empty one.
+    if ((rest !== '' && rest !== '/') || authority.includes('@')) {
       return null;
     }
     keyUrl = url.origin + DIRECTORY_PATH;

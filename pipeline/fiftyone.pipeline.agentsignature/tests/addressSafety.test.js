@@ -160,6 +160,12 @@ describe('Addresses that are https with no user information', () => {
     expect(isHttpsWithoutUserInfo('https://agent.example')).toBe(true);
   });
 
+  test('an empty user part fails, and an @ after the authority passes', () => {
+    expect(isHttpsWithoutUserInfo('https://@agent.example/keys')).toBe(false);
+    expect(isHttpsWithoutUserInfo('https://:@agent.example/keys')).toBe(false);
+    expect(isHttpsWithoutUserInfo('https://agent.example/@keys?a=@')).toBe(true);
+  });
+
   test('http, user information or a bad address fails', () => {
     expect(isHttpsWithoutUserInfo('http://agent.example')).toBe(false);
     expect(isHttpsWithoutUserInfo('https://user@agent.example')).toBe(false);

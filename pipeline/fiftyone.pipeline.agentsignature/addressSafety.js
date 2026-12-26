@@ -22,6 +22,10 @@
 
 const net = require('net');
 
+// The start of an address with an '@' in its authority, which ends a user part
+// even where that part is empty and a URL parser reports none.
+const USER_PART = /^\s*https:[/\\]*[^/?#\\]*@/i;
+
 /**
  * Whether an address may be fetched. It must be HTTPS with no user
  * information, and a host written as an IP address must be globally reachable.
@@ -96,8 +100,7 @@ function parseHttpsWithoutUserInfo (url) {
     return null;
   }
   if (parsed.protocol !== 'https:' ||
-      parsed.username !== '' ||
-      parsed.password !== '') {
+      USER_PART.test(url)) {
     return null;
   }
   return parsed;
