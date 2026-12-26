@@ -310,6 +310,17 @@ describe('HumanConfidenceClient.redeem', () => {
       expect(server.requests).toHaveLength(1);
     });
 
+  test('hides each license key of several in any letter case', async () => {
+    const server = await started(answering(400,
+      { errors: ['Refused secondkey2'] }));
+    const error = await new HumanConfidenceClient({
+      licenseKey: 'FIRSTKEY1|SECONDKEY2', endpoint: server.base
+    }).redeem(SEALED, TRANSACTION).then(() => undefined, (e) => e);
+
+    expect(error).toBeInstanceOf(DidClientError);
+    expect(error.message).toContain('Refused (hidden)');
+  });
+
   test('raises an error where the request does not complete, with no secret',
     async () => {
       const server = await started(answering(200, {}));
