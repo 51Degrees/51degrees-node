@@ -323,7 +323,7 @@ describe('One wait budget across a request', () => {
     };
     await evaluate(ctx({
       cache,
-      clock: () => now,
+      monotonicClock: () => now,
       waitDeadline: START + WAIT_BUDGET,
       findCardInRegistries
     }));
@@ -351,7 +351,7 @@ describe('One wait budget across a request', () => {
       'sig2=:' + Buffer.alloc(64, 7).toString('base64') + ':';
     await evaluate(ctx({
       cache,
-      clock: () => now,
+      monotonicClock: () => now,
       waitDeadline: START + WAIT_BUDGET,
       signatureText: SIGNATURE + ', ' + secondSignature,
       inputText: PARITY_INPUT + ', ' + secondInput
@@ -463,7 +463,7 @@ describe('The wait for a registry card', () => {
       let now = START;
       const waits = [];
       const outcome = await evaluate(twoSignatures({
-        clock: () => now,
+        monotonicClock: () => now,
         cache: {
           lookup: async (agent, budget) => {
             waits.push(['directory', agent.label, budget]);

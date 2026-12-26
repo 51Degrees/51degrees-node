@@ -138,8 +138,8 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
-    // A clock that setting the system clock does not move limits each fetch, and
-    // says how long what was warned of is remembered.
+    // A clock that setting the system clock does not move limits each fetch and
+    // each request's waits, and says how long what was warned of is remembered.
     this.monotonicClock = options.monotonicClock || (() => performance.now());
     // A configuration read from text may give a number or a flag as a string,
     // so each is read for its type. A period or a size that cannot be used is
@@ -333,7 +333,8 @@ class AgentSignatureElement extends FlowElement {
       clock: this.clock,
       // One wait budget for the whole request, counted from here, shared
       // across the directory, the card and every signature it carries.
-      waitDeadline: this.clock() + this.waitBudget,
+      monotonicClock: this.monotonicClock,
+      waitDeadline: this.monotonicClock() + this.waitBudget,
       clockSkew: this.clockSkew,
       maxLifetime: this.maxLifetime,
       allowLegacySignatureAgent: this.allowLegacySignatureAgent,
@@ -539,7 +540,8 @@ class AgentSignatureElement extends FlowElement {
    * Read the registries and their cards into `cards` until the deadline.
    *
    * @param {Map<string, object>} cards The cards read, by key address.
-   * @param {number} deadline The time the reading is abandoned at.
+   * @param {number} deadline The time the reading is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @param {object} reading Holds the registries left to read, and is given the
    * registry being fetched, or the count of the one whose cards are being read
    * and the card being fetched. The caller sets `stopped` to end the reading,

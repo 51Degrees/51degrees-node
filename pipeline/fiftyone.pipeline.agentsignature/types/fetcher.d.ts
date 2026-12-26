@@ -91,7 +91,8 @@ export class Fetcher {
      *
      * @param {{url: string, agentType: string}} attempt The agent card's address,
      * and the member type.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @returns {Promise<object>} The directory entry, carrying the card.
      */
     fetchCardAndKeys(attempt: {
@@ -103,7 +104,8 @@ export class Fetcher {
      * the reason has been logged.
      *
      * @param {string} url The agent card's address.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address, for a caller that gives the
      * fetch up to pass to cardFailed.
      * @returns {Promise<object|null>} The card, or null where it cannot be read.
@@ -123,7 +125,8 @@ export class Fetcher {
      * and is within the response limit.
      *
      * @param {string} url The agent card's address.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @returns {Promise<{card: (object|null), reason: (string|null),
      * tried: boolean}>} The card, or null and the reason it could not be read, and
      * whether a fetch of it was tried.

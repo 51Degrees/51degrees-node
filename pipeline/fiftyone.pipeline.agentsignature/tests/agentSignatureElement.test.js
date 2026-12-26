@@ -978,6 +978,43 @@ describe('Agent signature element time limit for a card and its keys', () => {
     });
 });
 
+describe('Agent signature element wait budget', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  test.each([-HOUR, 0, HOUR])(
+    'is the same where the system clock moves by %i while a request waits', async (step) => {
+      let now = 5000;
+      let system = 1735689600000 + 2 * HOUR;
+      const waits = [];
+      const element = new AgentSignatureElement({
+        cache: {
+          // The directory takes 100.25 of the budget to read.
+          lookup: async (agent, budget) => {
+            waits.push(budget);
+            now += 100.25;
+            system += step;
+            return parityCache().lookup(agent);
+          }
+        },
+        clock: () => system,
+        monotonicClock: () => now,
+        waitBudget: 500
+      });
+      element.findCardInRegistries = async (keyUrl, budget) => {
+        waits.push(budget);
+        return null;
+      };
+      const flowData = build(element).createFlowData();
+      for (const key of Object.keys(PARITY_EVIDENCE)) {
+        flowData.evidence.add(key, PARITY_EVIDENCE[key]);
+      }
+      await flowData.process();
+      expect(reasonOf(flowData)).toBe('Verified');
+      // What is left for the card is a whole number, rounded up.
+      expect(waits).toEqual([500, 400]);
+    });
+});
+
 describe('Agent signature element with a client that uses AbortSignal.timeout', () => {
   const CHECK_URL = 'https://check.example/keys';
   const CARD_URL = 'https://cards.example/bot';
