@@ -32,7 +32,8 @@ const path = require('path');
 
 // On 26 December 2026 the slowest of 17,880 answers, 1,490 on each entry of
 // ci/options.json, took 1.73 seconds. All but 0.02 of that went on connecting,
-// from macOS. The limit is more than five times that.
+// from macOS. Each file ran alone, where a nightly build runs one after another
+// in the same process. The limit is more than five times the slowest.
 const SECONDS = 10;
 
 /**
