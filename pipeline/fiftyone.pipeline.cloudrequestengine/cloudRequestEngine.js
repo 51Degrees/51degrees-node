@@ -1588,6 +1588,10 @@ class CloudRequestEngine extends Engine {
       ? this.baseURL + this.resourceKey + '.json'
       : this.baseURL + sharedValues.licenseDataPath;
 
+    // The address as an error names it, with the resource key left out, as
+    // errors are often logged or shown.
+    const shownUrl = this.hideSecrets(url, [this.resourceKey]);
+
     const self = this;
 
     return new Promise(function (resolve, reject) {
@@ -1620,7 +1624,7 @@ class CloudRequestEngine extends Engine {
         content.values = values.join(',');
       }
 
-      timedRequest(engine, url, (options) => engine.requestClient.post(
+      timedRequest(engine, shownUrl, (options) => engine.requestClient.post(
         url,
         content,
         engine.cloudRequestOrigin,
@@ -1633,7 +1637,7 @@ class CloudRequestEngine extends Engine {
             answer = undefined;
           }
           engine.logWarnings(answer, [logTo.pipeline], withheld);
-          const failures = clean(engine.answerErrors(body, url));
+          const failures = clean(engine.answerErrors(body, shownUrl));
           if (failures.length > 0) {
             if (redeems && humanConfidence.errorsNameValue(answer)) {
               humanConfidence.markNotCovered(failures);
@@ -1658,7 +1662,8 @@ class CloudRequestEngine extends Engine {
 
           resolve(body);
         }).catch(function (response) {
-          const failures = clean(engine.getErrorsFromResponse(response, url));
+          const failures = clean(engine.getErrorsFromResponse(response,
+            shownUrl));
           if (redeems && response !== null && typeof response === 'object' &&
             typeof response.content === 'string') {
             let answer;
