@@ -62,6 +62,13 @@ const QUERY_KEYS = {
 // path and query that Evidence.add does not surface on their own.
 const HTTP_REQUEST_VIEW = 'server.http-request';
 
+// The evidence keys of the request line.
+const REQUEST_LINE_KEYS = [
+  HEADER_SOURCE.method,
+  HEADER_SOURCE.path,
+  HEADER_SOURCE.query
+];
+
 /**
  * A property value holding `value`, or the message saying why there is none
  * where `value` is null or empty.
@@ -290,21 +297,13 @@ class AgentSignatureElement extends FlowElement {
   async checkSignature (flowData) {
     // A real request made through Evidence.addFromRequest carries the method,
     // path and query on the request view, not where evidence get reads them
-    // directly, so a value absent there is looked for on the view, under the
-    // same key. Without this a signature covering the request line could never
-    // be rebuilt from a real request.
-    const requestView = flowData.evidence.get(HTTP_REQUEST_VIEW);
-    const read = (key) => {
-      const value = flowData.evidence.get(key);
-      if (value !== undefined) {
-        return value;
-      }
-      if (requestView !== null && typeof requestView === 'object' &&
-          Object.prototype.hasOwnProperty.call(requestView, key)) {
-        return requestView[key];
-      }
-      return undefined;
-    };
+    // directly, so the three are read from the view where the evidence does
+    // not have them all. Every header is read from the evidence alone, as the
+    // specification requires.
+    const requestLine = requestLineOf(flowData.evidence);
+    const read = (key) => REQUEST_LINE_KEYS.includes(key)
+      ? requestLine[key]
+      : flowData.evidence.get(key);
 
     // A signature header read as anything but a string, which a form parser or
     // evidence added by hand could produce, is treated as absent, because the
@@ -640,6 +639,29 @@ function quietly (write) {
 function hasSignatureHeader (evidence, keys) {
   return typeof evidence.get(keys.signature) === 'string' ||
     typeof evidence.get(keys.input) === 'string';
+}
+
+/**
+ * The method, path and query of the request, by their evidence keys. The three
+ * come from one place, being the evidence where it has them all, then the web
+ * request view where that has them all, and otherwise whatever the evidence
+ * has, so a signature is never checked against parts of both.
+ *
+ * @param {object} evidence The flow data's evidence.
+ * @returns {object} The values, undefined where there is none.
+ */
+function requestLineOf (evidence) {
+  const own = {};
+  for (const key of REQUEST_LINE_KEYS) {
+    own[key] = evidence.get(key);
+  }
+  const view = evidence.get(HTTP_REQUEST_VIEW);
+  const hasAll = (values) => REQUEST_LINE_KEYS.every((key) =>
+    values[key] !== undefined && values[key] !== null);
+  return hasAll(own) || view === null || typeof view !== 'object' ||
+    hasAll(view) === false
+    ? own
+    : view;
 }
 
 /**

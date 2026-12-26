@@ -567,6 +567,44 @@ describe('Agent signature element verifies a real signature', () => {
       expect(isCrawler(flowData)).toBe(true);
     });
 
+  // The evidence of a request for the target the parity signature signs, as
+  // addFromRequest gives it, with the changes given.
+  const viewedReason = async (view, evidence) => {
+    const flowData = await run(
+      { 'server.http-request': Object.freeze({ ...PARITY_EVIDENCE, ...view }), ...evidence },
+      [new AgentSignatureElement({
+        cache: parityCache(), clock: () => 1735689600000 + 1000
+      })]
+    );
+    return reasonOf(flowData);
+  };
+  const HEADERS = Object.fromEntries(Object.entries(PARITY_EVIDENCE)
+    .filter(([key]) => key.startsWith('header.')));
+
+  test('reads the whole request line from one place', async () => {
+    // The view answers where the evidence lacks a part.
+    expect(await viewedReason({}, HEADERS)).toBe('Verified');
+    expect(await viewedReason({}, { ...HEADERS, 'server.request-path': '/other' }))
+      .toBe('Verified');
+    // The evidence answers where it has all three.
+    expect(await viewedReason({ 'server.request-path': '/other' }, PARITY_EVIDENCE))
+      .toBe('Verified');
+    // Two places that each lack a part are not put together.
+    expect(await viewedReason({ 'server.request-path': undefined },
+      { ...HEADERS, 'server.request-path': '/articles/rust' }))
+      .toBe('ComponentUnavailable');
+  });
+
+  test.each([
+    [['header.signature', 'header.signature-input'], 'NoSignature'],
+    [['header.signature-agent'], 'NoAgent'],
+    [['header.host'], 'ComponentUnavailable']
+  ])('reads no header from the request view, %s', async (missing, expected) => {
+    const evidence = Object.fromEntries(Object.entries(HEADERS)
+      .filter(([key]) => missing.includes(key) === false));
+    expect(await viewedReason({}, evidence)).toBe(expected);
+  });
+
   test('without a reachable directory a real signature is Unverified', async () => {
     const element = new AgentSignatureElement({
       // A client that reaches nothing stands in for a deployment with no
