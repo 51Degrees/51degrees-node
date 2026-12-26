@@ -67,6 +67,15 @@ declare class CloudEngine extends CloudEngine_base {
      */
     ignoreCache(warn: Function): void;
     /**
+     * A cloud response parsed from JSON, with the License Key left out of its
+     * values, its reasons and any error, because the cloud's text can name the
+     * key it was sent.
+     *
+     * @param {string} text the response
+     * @returns {*} the response parsed
+     */
+    parseAnswer(text: string): any;
+    /**
      * Processes every request without a cache. A cache set on the engine
      * since it was made is dropped, with the warning logged to the Pipeline,
      * and never read from or stored in.

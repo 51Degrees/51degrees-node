@@ -132,7 +132,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
       cloud.hasPendingLazyProperties()) {
       return engine.readResponse(flowData).then(function (response) {
         if (response !== undefined) {
-          engine.setProfiles(flowData, JSON.parse(response));
+          engine.setProfiles(flowData, engine.parseAnswer(response));
         }
       });
     }
@@ -149,7 +149,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
       }
       throw e;
     }
-    engine.setProfiles(flowData, JSON.parse(response));
+    engine.setProfiles(flowData, engine.parseAnswer(response));
   }
 
   /**

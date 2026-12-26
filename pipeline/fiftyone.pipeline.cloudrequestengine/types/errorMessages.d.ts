@@ -2,6 +2,7 @@ export let humanConfidencePageNeedsResourceKey: string;
 export let derivedKeyTaken: string;
 export let missingPropertyNoCloudRequestEngine: string;
 export let evidenceConflict: string;
+export let answerNotJson: string;
 export let noCredential: string;
 export let licenseKeyNeedsProperties: string;
 export let discoveryTriedAgain: string;
