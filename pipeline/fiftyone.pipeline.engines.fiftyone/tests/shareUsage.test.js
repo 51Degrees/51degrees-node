@@ -36,13 +36,13 @@ let received = [];
 // test checks there are none of once it has finished.
 let receiveErrors = [];
 // Local server used to capture usage sent, on a port the system chooses so
-// that nothing else on the machine can send to it.
+// that no other test or program is likely to share it.
 let server = null;
 // The address of the local server, which each test gives the element.
 let receiverUrl = null;
 
-// The longest a test waits for the usage it expects. It arrives within a
-// few milliseconds, so this leaves room for a slow runner.
+// The longest a test waits for the usage it expects. It usually
+// arrives within 100 milliseconds, so this leaves room for a slow runner.
 const ARRIVAL_LIMIT_MS = 10000;
 // How long a test waits once the usage it expects has arrived, so that usage
 // that should not have been sent arrives before the test checks the count.
@@ -77,12 +77,40 @@ function afterReceiving (count) {
 }
 
 /**
- * Local server used to capture usage data sent.
+ * Waits until the element has sent every full message it has queued, so that
+ * none is sent once the test has ended. Rejects when that takes longer than
+ * ARRIVAL_LIMIT_MS.
  *
- * @param {http.IncomingMessage} req the request
- * @param {http.ServerResponse} res the response
+ * @param {ShareUsage} usageEngine the element that sends the usage
+ * @returns {Promise<void>} resolves once the element has stopped sending
  */
-const requestListener = function (req, res) {
+function afterSending (usageEngine) {
+  const started = Date.now();
+  return new Promise((resolve, reject) => {
+    const check = () => {
+      if (usageEngine.sending === false) {
+        resolve();
+      } else if (Date.now() - started >= ARRIVAL_LIMIT_MS) {
+        reject(new Error(`${usageEngine.shareData.length} entries were still ` +
+          `queued after ${ARRIVAL_LIMIT_MS} ms`));
+      } else {
+        setTimeout(check, 10);
+      }
+    };
+    check();
+  });
+}
+
+/**
+ * Makes the listener of a local server, which captures the usage data sent.
+ * It keeps the arrays it is given, so a message that arrives after its test
+ * has ended isn't counted in the next one.
+ *
+ * @param {Array<string>} messages gets the text of each message
+ * @param {Array<Error>} errors gets each error met unzipping a message
+ * @returns {Function} the listener
+ */
+const requestListener = (messages, errors) => function (req, res) {
   let data = '';
   // Unzip the data.
   const gunzip = zlib.createGunzip();
@@ -93,13 +121,13 @@ const requestListener = function (req, res) {
     data += chunk;
   });
   gunzip.on('error', (e) => {
-    receiveErrors.push(e);
+    errors.push(e);
     res.writeHead(500);
     res.end();
   });
   // Return an OK response.
   gunzip.on('end', () => {
-    received.push(data);
+    messages.push(data);
     res.writeHead(200);
     res.end();
   });
@@ -110,7 +138,7 @@ beforeEach(done => {
   receiveErrors = [];
   // Set up the local server. This is HTTP rather than HTTPS to avoid
   // having to use local certificates.
-  server = http.createServer(requestListener);
+  server = http.createServer(requestListener(received, receiveErrors));
   server.listen(0, '127.0.0.1', () => {
     receiverUrl = `http://127.0.0.1:${server.address().port}/`;
     done();
@@ -589,9 +617,11 @@ test('share usage - send  more than once', done => {
  * Check that small portion sharing is done correctly.
  */
 test('share usage - low percentage', function (done) {
+  const requests = 10000;
   const usageEngine = new ShareUsage({
     requestedPackageSize: 10,
     sharePercentage: 0.1,
+    maximumQueueSize: requests,
     endpoint: receiverUrl
   });
 
@@ -599,24 +629,24 @@ test('share usage - low percentage', function (done) {
     .add(usageEngine)
     .build();
 
-  let requiredEvents = 0;
-  while (received.length === 0 && requiredEvents < 10000) {
+  for (let n = 0; n < requests; n++) {
     const flowData = pipeline.createFlowData();
     flowData.evidence.add('server.client-ip', '1.2.3.4');
-    flowData.evidence.add('header.user-agent', `ua ${requiredEvents}`);
+    flowData.evidence.add('header.user-agent', `ua ${n}`);
     usageEngine.processInternal(flowData);
-    requiredEvents++;
   }
 
-  // The requests from usage sharing are asynchronous, so wait until more
-  // than 10 have arrived.
-  afterReceiving(11).then(() => {
-    // On average, the number of required events should be around
-    // 100. However, as it's chance based it can vary
-    // significantly. We only want to catch any gross errors so just
-    // make sure the value is of the expected order of magnitude.
-    expect(received.length).toBeGreaterThan(10);
-    expect(received.length).toBeLessThan(1000);
+  // The requests from usage sharing are asynchronous, so wait until all of
+  // them have been sent.
+  afterSending(usageEngine).then(() => {
+    // On average 1,000 requests are shared. It's chance based, with a standard
+    // deviation of 30, so the limits are more than six of those away. Fewer
+    // than 10 stay queued, as they don't fill a message.
+    const sent = received.join('').split('</Device>').length - 1;
+    const shared = sent + usageEngine.shareData.length;
+    expect(usageEngine.shareData.length).toBeLessThan(10);
+    expect(shared).toBeGreaterThan(800);
+    expect(shared).toBeLessThan(1200);
     done();
   }).catch(done);
 });
