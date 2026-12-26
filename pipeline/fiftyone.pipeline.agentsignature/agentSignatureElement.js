@@ -215,8 +215,10 @@ class AgentSignatureElement extends FlowElement {
     }
     this._cardsByKeyUrl = null;
 
-    // The key ids a shared secret warning has been written for, as logged.
+    // The key ids a shared secret warning has been written for, as logged, and
+    // when the first of them was, in milliseconds since the Unix epoch.
     this._sharedSecretKeys = new Set();
+    this._sharedSecretSince = 0;
 
     this.registrationCallbacks.push((pipeline) => this.onRegistered(pipeline));
 
@@ -431,7 +433,8 @@ class AgentSignatureElement extends FlowElement {
    * Log a signature made with a shared secret, which the protocol forbids and
    * which points at a misconfigured agent. The first time for each key id is a
    * warning, for as many key ids as are remembered, and every other time is a
-   * debug message.
+   * debug message. The key ids are all forgotten an hour after the first of them
+   * was warned of.
    *
    * @param {string} algorithm The algorithm the signature was made with.
    * @param {string} keyId The key id the signature named.
@@ -441,9 +444,16 @@ class AgentSignatureElement extends FlowElement {
       return;
     }
     const logged = loggable(keyId);
+    const now = this.clock();
+    if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
+      this._sharedSecretKeys.clear();
+    }
     const warns = this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
       !this._sharedSecretKeys.has(logged);
     if (warns) {
+      if (this._sharedSecretKeys.size === 0) {
+        this._sharedSecretSince = now;
+      }
       this._sharedSecretKeys.add(logged);
     }
     this._log(warns ? 'warn' : 'debug',

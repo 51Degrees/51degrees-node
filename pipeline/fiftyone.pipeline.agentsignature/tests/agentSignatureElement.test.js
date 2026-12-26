@@ -762,6 +762,26 @@ describe('Agent signature element warns of a shared secret', () => {
       (id, i) => [i < 1000 ? 'warn' : 'debug', id]));
   });
 
+  test('again after an hour, when the key ids warned of are forgotten', () => {
+    const HOUR = 60 * 60 * 1000;
+    const START = 1735689600000;
+    let now = START;
+    const element = new AgentSignatureElement({ clock: () => now });
+    const levels = [];
+    element._log = (level) => levels.push(level);
+    const levelOf = (keyId) => {
+      element.reportSharedSecret('hmac-sha256', keyId);
+      return levels.pop();
+    };
+    for (let i = 0; i < 1000; i++) {
+      expect(levelOf(`k${i}`)).toBe('warn');
+    }
+    now = START + HOUR - 1;
+    expect(['k0', 'new'].map(levelOf)).toEqual(['debug', 'debug']);
+    now = START + HOUR;
+    expect(['k0', 'new', 'k0'].map(levelOf)).toEqual(['warn', 'warn', 'debug']);
+  });
+
   test('with a key id cut to 200 characters and on one line', () => {
     expect(loggedOf(['k'.repeat(300), 'a\\b'])).toEqual(
       [['warn', 'k'.repeat(200) + '...'], ['warn', 'a\\\\b']]);

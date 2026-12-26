@@ -86,7 +86,7 @@ module.exports = {
   MAXIMUM_SIGNATURES_CHECKED: 3,
 
   // The most key ids a shared secret warning is written for. Any after them are
-  // logged at debug level.
+  // logged at debug level, until the key ids warned of are forgotten.
   MAXIMUM_LOGGED_KEYS: 1000,
 
   // The most key directory and agent card addresses a warning is written for
