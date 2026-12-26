@@ -80,6 +80,12 @@ processInternal (flowData) {
 }
 ```
 
+## Setting a value in another element's data
+
+A Flow Element can set a named Property in the Element Data of another. It lists the data keys of that data in its `sharedDataKeys` option, and calls `flowData.setValue(dataKey, name, value)` while it processes. The call returns true once the value is set, and false where no element has added data under the key. It throws an error where the element does not list the key, and where the element is a member of a parallel group. Keys and Property names are matched without regard to case. The element has to come after the one whose data it writes.
+
+Building a Pipeline fixes the `dataKey` and `sharedDataKeys` of every element in it, so assigning either afterwards throws an error in strict mode. An engine whose data another element writes may not hold a results cache, because the cache would give the written value to other requests. The Pipeline refuses to build where it does, and a cache cannot be added to that engine afterwards.
+
 ## Tests
 
 To run tests you will need to install the `jest` library.

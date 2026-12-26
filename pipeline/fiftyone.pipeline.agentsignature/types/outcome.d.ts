@@ -1,0 +1,46 @@
+/**
+ * Work out what one request's Web Bot Auth signature proves. Returns a plain
+ * outcome object the element turns into its data. The element never fails a
+ * request, so every problem is reported through the status and the reason.
+ *
+ * @param {object} context Everything the checks read.
+ * @param {string|undefined} context.signatureText The Signature header.
+ * @param {string|undefined} context.inputText The Signature-Input header.
+ * @param {string|undefined} context.agentHeader The Signature-Agent header.
+ * @param {Function} context.getEvidence Reads an evidence value by its key.
+ * @param {object} context.source The evidence source for the signature base,
+ * one of the signatureBase sources.
+ * @param {object} context.cache The directory cache, with `lookup`.
+ * @param {Function} context.clock Reads the time in milliseconds.
+ * @param {number} context.clockSkew The tolerance on the times, in ms.
+ * @param {number} context.maxLifetime The longest a signature may be valid
+ * for, in ms, where zero is no limit.
+ * @param {boolean} context.allowLegacySignatureAgent Whether the bare quoted
+ * string Signature-Agent form is read.
+ * @param {boolean} context.allowInlineDirectory Whether an inline key set is
+ * accepted.
+ * @param {Function} [context.findCardInRegistries] Finds a card describing the
+ * agent at a key address in a configured registry, or null where there is none.
+ * @returns {Promise<object>} The outcome.
+ */
+export function evaluate(context: {
+    signatureText: string | undefined;
+    inputText: string | undefined;
+    agentHeader: string | undefined;
+    getEvidence: Function;
+    source: object;
+    cache: object;
+    clock: Function;
+    clockSkew: number;
+    maxLifetime: number;
+    allowLegacySignatureAgent: boolean;
+    allowInlineDirectory: boolean;
+    findCardInRegistries?: Function;
+}): Promise<object>;
+/**
+ * The outcome of a request that carries no signature at all, which nearly every
+ * request is and which is never evidence against it.
+ *
+ * @returns {object} The outcome.
+ */
+export function absentOutcome(): object;

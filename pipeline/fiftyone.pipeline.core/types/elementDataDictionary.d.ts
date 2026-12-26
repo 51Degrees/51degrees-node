@@ -18,7 +18,6 @@ declare class ElementDataDictionary extends ElementData {
         flowElement: FlowElement;
         contents: object;
     }, ...args: any[]);
-    contents: object;
     /**
      * Return value from elementData dictionary
      *

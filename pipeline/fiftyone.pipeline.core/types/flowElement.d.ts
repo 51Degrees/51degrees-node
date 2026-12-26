@@ -28,13 +28,17 @@ declare class FlowElement {
      * @param {EvidenceKeyFilter} [options.keptEvidenceKeyFilter] the evidence
      * the element reads without it changing its results, which the flow data
      * keeps but which is not accepted evidence
+     * @param {string[]} [options.sharedDataKeys] the data keys of other
+     * elements' data this element shares, so it may set named properties in
+     * that data while it processes, through FlowData.setValue
      */
-    constructor({ processInternal, dataKey, properties, evidenceKeyFilter, keptEvidenceKeyFilter }?: {
+    constructor({ processInternal, dataKey, properties, evidenceKeyFilter, keptEvidenceKeyFilter, sharedDataKeys }?: {
         dataKey: string;
         processInternal: Function;
         properties: object;
         evidenceKeyFilter: EvidenceKeyFilter;
         keptEvidenceKeyFilter?: EvidenceKeyFilter;
+        sharedDataKeys?: string[];
     });
     dataKey: string;
     /**
@@ -47,6 +51,7 @@ declare class FlowElement {
      */
     processInternal(flowData: FlowData): any;
     properties: object;
+    sharedDataKeys: string[];
     evidenceKeyFilter: import("./evidenceKeyFilter");
     /**
      * Evidence the flow data keeps for the element, though it is not

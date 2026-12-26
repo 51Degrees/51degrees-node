@@ -40,5 +40,11 @@ module.exports = {
   usageSharingMoved: 'The usage sharing element was moved to run last in ' +
     'the Pipeline, outside any parallel group, so that it shares the ' +
     'Evidence every other Flow Element adds. Add it after every other Flow ' +
-    'Element to avoid this warning.'
+    'Element to avoid this warning.',
+  elementDataNotShared: 'Element data under key "%s" cannot be written, ' +
+    'because the element now processing neither provides nor shares it.',
+  cacheOnSharedData: 'The element under key "%s" has a results cache, and ' +
+    'another element in the pipeline writes a value into its data. An ' +
+    'element may not hold a results cache on data another element writes. ' +
+    'Remove the cache from this element, or the shared write from the other.'
 };

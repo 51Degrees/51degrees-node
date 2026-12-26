@@ -1,0 +1,720 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const crypto = require('crypto');
+
+const { isSafeUrl } = require('./addressSafety');
+const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
+const { parseAgentCard } = require('./agentCard');
+const {
+  AGENT_TYPE_JWKS_URI,
+  AGENT_TYPE_CIMD,
+  DIRECTORY_MEDIA_TYPE
+} = require('./signatureAgent');
+const { tryParseDictionary } = require('./structuredFieldParser');
+const { tryGetParameter } = require('./structuredField');
+const { tryBuildDirectoryCandidate } = require('./signatureInput');
+const {
+  buildSignatureBase,
+  buildAuthority,
+  asciiBytes
+} = require('./signatureBase');
+const { resolveAlgorithm, verify } = require('./verify');
+const { format } = require('./format');
+const C = require('./constants');
+const packageVersion = require('./package.json').version;
+
+// The status a directory response must have, and the media type a set of keys
+// named directly may use in place of the directory media type.
+const STATUS_OK = 200;
+const JSON_MEDIA_TYPE = 'application/json';
+const TEXT_MEDIA_TYPE = 'text/plain';
+// The content digest member the response signature's body is checked against.
+const DIGEST_SHA_256 = 'sha-256';
+
+/**
+ * What one fetch of a key directory found. A successful entry holds the
+ * directory; a failed entry holds the reason, which the element reports as the
+ * Unverified status, not as evidence against the agent.
+ *
+ * @param {object|null} directory The directory, or null where the fetch failed.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch, which the cache ages the entry from.
+ * @param {string|null} failureReason Why the fetch failed, or null on success.
+ * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @param {object|null} card The agent card the keys came from, for a cimd
+ * member, or null.
+ * @returns {object} The entry.
+ */
+function directoryEntry (directory, fetchedAt, failureReason, maxAge, card) {
+  return {
+    directory,
+    fetchedAt,
+    failureReason,
+    maxAge,
+    card: card || null,
+    isSuccess: directory !== null
+  };
+}
+
+/**
+ * A successful directory entry holding the directory that was read.
+ *
+ * @param {object} directory The directory that was read.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @param {object} [card] The agent card the keys came from, for a cimd member.
+ * @returns {object} The entry.
+ */
+function succeeded (directory, fetchedAt, maxAge, card) {
+  return directoryEntry(directory, fetchedAt, null, maxAge, card || null);
+}
+
+/**
+ * A failed directory entry holding the reason the fetch did not complete.
+ *
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {string} reason Why the fetch failed.
+ * @returns {object} The entry.
+ */
+function failed (fetchedAt, reason) {
+  return directoryEntry(null, fetchedAt, reason, null);
+}
+
+/**
+ * The value of the named header, joined with ', ' where it appears more than
+ * once, or null where the response does not carry it. Names are matched
+ * without regard to case. The response's headers may be an array of
+ * `[name, value]` pairs or a plain object.
+ *
+ * @param {object} response The response.
+ * @param {string} name The header name.
+ * @returns {string|null} The header value, or null where it is absent.
+ */
+function headerValue (response, name) {
+  const headers = response.headers;
+  const lower = name.toLowerCase();
+  const values = [];
+  if (Array.isArray(headers)) {
+    for (const [key, value] of headers) {
+      if (String(key).toLowerCase() === lower) {
+        values.push(value);
+      }
+    }
+  } else if (headers && typeof headers === 'object') {
+    for (const key of Object.keys(headers)) {
+      if (key.toLowerCase() === lower) {
+        values.push(headers[key]);
+      }
+    }
+  }
+  return values.length === 0 ? null : values.join(', ');
+}
+
+/**
+ * Fetches and reads the key directories an agent publishes, checking every
+ * response before it is used. The HTTP client is given in, so the element is
+ * tested without a network and a host supplies its own client.
+ *
+ * A directory response that carries its own signature under the directory tag
+ * is checked against the key the signature names in the body. A response with
+ * no signature is accepted, because the directory draft only recommends
+ * signing one. A cimd member is read as an agent card and the keys it points
+ * to, and a registry of cards is read one address to a line.
+ */
+class Fetcher {
+  /**
+   * Builds the fetcher from its HTTP client and limits.
+   *
+   * @param {object} options The fetcher's dependencies.
+   * @param {{get: Function}} options.client The HTTP client, whose `get`
+   * takes a request and resolves with a response or rejects with a reason.
+   * @param {Function} [options.clock] Reads the time in milliseconds since the
+   * Unix epoch.
+   * @param {number} options.maxResponseBytes The most of a body that is read.
+   * @param {string} [options.userAgent] The User-Agent header value.
+   * @param {Function} [options.log] Writes a message at a log level.
+   */
+  constructor (options) {
+    this.client = options.client;
+    this.clock = options.clock || (() => Date.now());
+    this.maxResponseBytes = options.maxResponseBytes;
+    this.userAgent = options.userAgent ||
+      `fiftyone.pipeline.agentsignature/${packageVersion}`;
+    this.log = options.log || (() => {});
+  }
+
+  /**
+   * Fetch the keys at `url` for a member of type `agentType`, abandoning the
+   * fetch at `deadline`. Never throws on what the response holds, and gives a
+   * failed entry for anything that goes wrong.
+   *
+   * @param {string} url The address to fetch.
+   * @param {string} agentType The member type.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds since the Unix epoch.
+   * @returns {Promise<object>} The directory entry.
+   */
+  async fetch (url, agentType, deadline) {
+    if (!isSafeUrl(url)) {
+      return this.failed(url, 'the address may not be fetched');
+    }
+    if (agentType === AGENT_TYPE_CIMD) {
+      return this.fetchCardAndKeys(url, deadline);
+    }
+    return this.fetchDirectory(url, agentType, deadline);
+  }
+
+  /**
+   * Read a directory the agent carried inline in a data: URI.
+   *
+   * @param {string} url The data: URI.
+   * @param {Buffer} content The directory bytes.
+   * @returns {object} The directory entry.
+   */
+  readInline (url, content) {
+    // The address is the whole key set, so a log line says what it is instead.
+    const name = 'data:';
+    const directory = parseDirectory(content.toString('utf8'));
+    if (directory === null) {
+      return this.failed(name, 'the directory could not be read');
+    }
+    this.logKeyTimes(name, directory);
+    return succeeded(directory, this.clock(), null);
+  }
+
+  async fetchDirectory (url, agentType, deadline, card) {
+    let response;
+    try {
+      response = await this.send(url, DIRECTORY_MEDIA_TYPE, deadline);
+    } catch (reason) {
+      return this.failed(url, reasonText(reason));
+    }
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.failed(url, refused);
+    }
+    const type = mediaType(response);
+    if (!isAcceptableMediaType(type, agentType)) {
+      return this.failed(url, `the media type was '${type || 'absent'}'`);
+    }
+    const body = this.readBody(response);
+    if (body === null) {
+      return this.failed(url, 'the document was too long to read');
+    }
+    const directory = parseDirectory(body.toString('utf8'));
+    if (directory === null) {
+      return this.failed(url, 'the directory could not be read');
+    }
+    const reason = verifyResponseSignature(url, response, body, directory);
+    if (reason !== null) {
+      return this.failed(url, reason);
+    }
+    this.logKeyTimes(url, directory);
+    return succeeded(directory, this.clock(), maxAge(response), card || null);
+  }
+
+  /**
+   * Fetch an agent card and the keys it points to, for a cimd member. The card
+   * may carry its keys inline, or name an address they are fetched from, which
+   * is checked as the member's own address was.
+   *
+   * @param {string} url The agent card's address.
+   * @param {number} deadline The time the fetch is abandoned at.
+   * @returns {Promise<object>} The directory entry, carrying the card.
+   */
+  async fetchCardAndKeys (url, deadline) {
+    const card = await this.fetchCard(url, deadline);
+    if (card === null) {
+      return this.failed(url, 'the agent card could not be read');
+    }
+    if (card.jwks !== null) {
+      this.logKeyTimes(url, card.jwks);
+      return succeeded(card.jwks, this.clock(), null, card);
+    }
+    if (card.jwksUri === null || card.jwksUri === '') {
+      return this.failed(url, 'the agent card names no keys');
+    }
+    // The card was fetched because of a header the sender wrote, so the address
+    // it names is checked as the header's own is.
+    if (!isSafeUrl(card.jwksUri)) {
+      return this.failed(url, 'the agent card names an address that may not be fetched');
+    }
+    return this.fetchDirectory(card.jwksUri, AGENT_TYPE_JWKS_URI, deadline, card);
+  }
+
+  /**
+   * Fetch an agent card, or null where it cannot be read. A card is read only
+   * from a 200 that was not redirected and is within the response limit.
+   *
+   * @param {string} url The agent card's address.
+   * @param {number} deadline The time the fetch is abandoned at.
+   * @returns {Promise<object|null>} The card, or null where it cannot be read.
+   */
+  async fetchCard (url, deadline) {
+    let response;
+    try {
+      response = await this.send(url, JSON_MEDIA_TYPE, deadline);
+    } catch (reason) {
+      return this.cardFailed(url, reasonText(reason));
+    }
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.cardFailed(url, refused);
+    }
+    const body = this.readBody(response);
+    if (body === null) {
+      return this.cardFailed(url, 'the document was too long to read');
+    }
+    const card = parseAgentCard(body.toString('utf8'), url);
+    return card === null
+      ? this.cardFailed(url, 'the card could not be read')
+      : card;
+  }
+
+  /**
+   * Read the addresses of the agent cards a registry lists. A registry is a
+   * plain text document, one address to a line, and is read only from an
+   * address that may be fetched and a 200 within the response limit. Nothing
+   * is thrown: anything that goes wrong gives no addresses, because a registry
+   * only adds description to a result that is already decided.
+   *
+   * @param {string} url The registry's address.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds since the Unix epoch.
+   * @returns {Promise<string[]>} The card addresses, or none.
+   */
+  async fetchRegistry (url, deadline) {
+    if (!isSafeUrl(url)) {
+      return this.registryFailed(url, 'the address may not be fetched');
+    }
+    let response;
+    try {
+      response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
+    } catch (reason) {
+      return this.registryFailed(url, reasonText(reason));
+    }
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.registryFailed(url, refused);
+    }
+    const body = this.readBody(response);
+    if (body === null) {
+      return this.registryFailed(url, 'the document was too long to read');
+    }
+    return parseRegistry(body.toString('utf8'));
+  }
+
+  async send (url, accept, deadline) {
+    const timeout = deadline - this.clock();
+    if (timeout <= 0) {
+      throw new Error('the fetch timed out');
+    }
+    return this.client.get({
+      url,
+      accept,
+      userAgent: this.userAgent,
+      timeout,
+      maxResponseBytes: this.maxResponseBytes
+    });
+  }
+
+  /**
+   * The body, or null where it is longer than the limit, whether the response
+   * declared the length or not.
+   *
+   * @param {object} response The response.
+   * @returns {Buffer|null} The body, or null where it is too long.
+   */
+  readBody (response) {
+    const declared = headerValue(response, 'content-length');
+    if (declared !== null) {
+      const length = Number(declared.trim());
+      if (Number.isFinite(length) && length > this.maxResponseBytes) {
+        return null;
+      }
+    }
+    const body = response.body === undefined || response.body === null
+      ? Buffer.alloc(0)
+      : Buffer.from(response.body);
+    return body.length > this.maxResponseBytes ? null : body;
+  }
+
+  /**
+   * A failed directory entry, once the reason has been logged.
+   *
+   * @param {string} url The address that was asked for.
+   * @param {string} reason Why the directory could not be read.
+   * @returns {object} The entry.
+   */
+  failed (url, reason) {
+    this.log('warn', format(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason));
+    return failed(this.clock(), reason);
+  }
+
+  /**
+   * No card, once the reason has been logged.
+   *
+   * @param {string} url The card's address.
+   * @param {string} reason Why the card could not be read.
+   * @returns {null} No card.
+   */
+  cardFailed (url, reason) {
+    this.log('warn', format(C.MESSAGE_CARD_FETCH_FAILED, url, reason));
+    return null;
+  }
+
+  /**
+   * No card addresses, once the reason has been logged.
+   *
+   * @param {string} url The registry's address.
+   * @param {string} reason Why the registry could not be read.
+   * @returns {string[]} No addresses.
+   */
+  registryFailed (url, reason) {
+    this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED, url, reason));
+    return [];
+  }
+
+  /**
+   * Log a directory whose key times were in milliseconds, which the drafts
+   * give in seconds.
+   *
+   * @param {string} url The address the directory came from.
+   * @param {object} directory The directory.
+   */
+  logKeyTimes (url, directory) {
+    if (directory.timesInMilliseconds) {
+      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, url));
+    }
+  }
+}
+
+/**
+ * Why a response is not the document asked for, or null where it is. A
+ * document is read only from a 200 at the address asked for, because the
+ * address is what ties a key set or a card to its agent.
+ *
+ * @param {object} response The response.
+ * @param {string} url The address asked for.
+ * @returns {string|null} The reason, or null.
+ */
+function refusal (response, url) {
+  if (response.status !== STATUS_OK) {
+    return `the response status was ${response.status}`;
+  }
+  return wasRedirected(response, url) ? 'the request was redirected' : null;
+}
+
+/**
+ * Whether the response came from an address other than the one asked for. An
+ * address that is empty or cannot be read counts as another address, so a
+ * client that does not say where its answer came from is never trusted.
+ *
+ * @param {object} response The response.
+ * @param {string} url The address asked for.
+ * @returns {boolean} Whether the response was redirected.
+ */
+function wasRedirected (response, url) {
+  let asked;
+  let answered;
+  try {
+    asked = new URL(url);
+    answered = new URL(response.url);
+  } catch (error) {
+    return true;
+  }
+  asked.hash = '';
+  answered.hash = '';
+  return asked.href !== answered.href;
+}
+
+/**
+ * The media type of the response, without its parameters.
+ *
+ * @param {object} response The response.
+ * @returns {string|null} The media type, or null where it is absent.
+ */
+function mediaType (response) {
+  const value = headerValue(response, 'content-type');
+  return value === null ? null : value.split(';')[0].trim();
+}
+
+/**
+ * A directory must carry the directory media type. A set of keys named
+ * directly is an ordinary JSON document, so plain JSON is accepted for it.
+ *
+ * @param {string|null} type The response media type.
+ * @param {string} agentType The member type.
+ * @returns {boolean} Whether the media type is acceptable.
+ */
+function isAcceptableMediaType (type, agentType) {
+  if (type === null) {
+    return false;
+  }
+  const lower = type.toLowerCase();
+  return lower === DIRECTORY_MEDIA_TYPE ||
+    (agentType === AGENT_TYPE_JWKS_URI && lower === JSON_MEDIA_TYPE);
+}
+
+/**
+ * The max-age of a Cache-Control header, in milliseconds, or null where it is
+ * absent or unreadable.
+ *
+ * @param {object} response The response.
+ * @returns {number|null} The max-age in milliseconds, or null.
+ */
+function maxAge (response) {
+  const header = headerValue(response, 'cache-control');
+  if (header === null) {
+    return null;
+  }
+  for (const directive of header.split(',')) {
+    const equals = directive.indexOf('=');
+    if (equals < 0) {
+      continue;
+    }
+    const name = directive.substring(0, equals).trim();
+    if (name.toLowerCase() !== 'max-age') {
+      continue;
+    }
+    const value = directive.substring(equals + 1).trim().replace(/^"|"$/g, '');
+    return /^\d+$/.test(value) ? Number(value) * 1000 : null;
+  }
+  return null;
+}
+
+/**
+ * The message for a failure reason, whether it is an Error, a string, or
+ * neither.
+ *
+ * @param {*} reason The failure reason.
+ * @returns {string} The message describing the reason.
+ */
+function reasonText (reason) {
+  if (reason instanceof Error) {
+    return reason.message;
+  }
+  return typeof reason === 'string' ? reason : 'the fetch did not complete';
+}
+
+/**
+ * Check the signature a key directory response carries under the directory
+ * tag, with the key in the body its keyid names. A response with no signature
+ * headers is accepted, because the directory draft only recommends them, and
+ * one signed under another tag says nothing about the directory.
+ *
+ * @param {string} url The address the directory was fetched from.
+ * @param {object} response The response.
+ * @param {Buffer} body The response body.
+ * @param {object} directory The directory read from the body.
+ * @returns {string|null} The reason the signature is not acceptable, or null
+ * where the response is accepted.
+ */
+function verifyResponseSignature (url, response, body, directory) {
+  // The body digest is checked whenever a Content-Digest header is present,
+  // whether or not the response is signed. A header that cannot be read, or one
+  // with no sha-256 member, is not evidence against the response; a readable
+  // sha-256 member that does not match the body makes the directory unavailable.
+  const digestHeader = headerValue(response, 'content-digest');
+  if (digestHeader !== null && digestMismatches(digestHeader, body)) {
+    return 'the content digest did not match the body';
+  }
+  // A Signature-Input that is absent or cannot be read counts as no signature
+  // headers, so the response is accepted; the directory draft only recommends
+  // them.
+  const inputHeader = headerValue(response, 'signature-input');
+  if (inputHeader === null) {
+    return null;
+  }
+  const input = tryParseDictionary(inputHeader);
+  if (!input.found) {
+    return null;
+  }
+  // Only the label tagged for the directory matters. One under any other tag,
+  // or none at all, says nothing about the directory, so it is accepted.
+  const signatureHeader = headerValue(response, 'signature');
+  const signature = signatureHeader === null
+    ? null
+    : tryParseDictionary(signatureHeader);
+  const built = tryBuildDirectoryCandidate(
+    input.value,
+    signature !== null && signature.found ? signature.value : null,
+    C.TAG_DIRECTORY);
+  if (!built.directory) {
+    return null;
+  }
+  // A directory-tagged label is present, so the Signature header and that
+  // label's member must be readable for the signature check to pass.
+  if (built.value === null) {
+    return 'the response signature headers could not be read';
+  }
+  const candidate = built.value;
+  const base = buildSignatureBase(
+    candidate, responseResolver(response, requestAuthority(url)));
+  if (base.tooLarge) {
+    return 'the response signature covered more than is checked';
+  }
+  if (base.text === null) {
+    return 'a covered component of the response signature could not be rebuilt';
+  }
+  const key = findKey(directory, candidate.keyId || '');
+  if (key === null) {
+    return 'the response signature named a key the directory does not hold';
+  }
+  const jwk = keyToJwk(key);
+  const algorithm = resolveAlgorithm(jwk, candidate.algorithm);
+  if (!algorithm.supported ||
+      !verify(algorithm.name, asciiBytes(base.text), candidate.signature, jwk)) {
+    return 'the response signature did not check out';
+  }
+  return null;
+}
+
+/**
+ * A resolver for the covered components of a key directory response signature.
+ * The directory draft has the response cover the authority of the request,
+ * written with ;req, and otherwise covers its own response headers.
+ *
+ * @param {object} response The response.
+ * @param {string|null} authority The authority of the request.
+ * @returns {Function} A function resolving a covered component to its value.
+ */
+function responseResolver (response, authority) {
+  return (component) => {
+    if (typeof component.value !== 'string') {
+      return null;
+    }
+    const params = component.parameters || [];
+    const name = component.value;
+    if (name === '@authority') {
+      return hasParameter(params, 'req') ? authority : null;
+    }
+    // A request header or any other derived component is not carried back here.
+    if (name.startsWith('@') || hasParameter(params, 'req')) {
+      return null;
+    }
+    const value = headerValue(response, name);
+    return value === null ? null : value.trim();
+  };
+}
+
+/**
+ * Whether a Content-Digest header's sha-256 member matches the body. Only
+ * SHA-256 is checked, because that is what the directory draft uses, and a
+ * digest of any other kind is not evidence against the response.
+ *
+ * @param {string} header The Content-Digest header value.
+ * @param {Buffer} body The response body.
+ * @returns {boolean} Whether a readable sha-256 member does not match the body.
+ * A header that cannot be read, or one with no sha-256 member, is not evidence
+ * against the response, so it does not count as a mismatch.
+ */
+function digestMismatches (header, body) {
+  const dictionary = tryParseDictionary(header);
+  if (!dictionary.found) {
+    return false;
+  }
+  const member = dictionary.value.tryGetValue(DIGEST_SHA_256);
+  if (!member.found || member.value.isInnerList ||
+      !Buffer.isBuffer(member.value.item.value)) {
+    return false;
+  }
+  const actual = crypto.createHash('sha256').update(body).digest();
+  return Buffer.compare(member.value.item.value, actual) !== 0;
+}
+
+/**
+ * The authority of the request that fetched the directory, which its response
+ * signature covers with ;req.
+ *
+ * @param {string} url The address fetched.
+ * @returns {string|null} The authority, or null where the address cannot be
+ * read.
+ */
+function requestAuthority (url) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch (error) {
+    return null;
+  }
+  if (parsed.hostname === '') {
+    return null;
+  }
+  const authority = parsed.port === ''
+    ? parsed.hostname
+    : `${parsed.hostname}:${parsed.port}`;
+  return buildAuthority(authority, parsed.protocol.replace(':', ''));
+}
+
+/**
+ * Whether the parameters hold one of the given name.
+ *
+ * @param {Array} params The parameters.
+ * @param {string} name The parameter name.
+ * @returns {boolean} Whether a parameter of that name is present.
+ */
+function hasParameter (params, name) {
+  return tryGetParameter(params, name).found;
+}
+
+/**
+ * The card addresses a registry lists. A registry is a plain text document,
+ * one address to a line. Everything after a '#' on a line is a comment, a line
+ * with no address is skipped, and only an address that may be fetched is kept,
+ * because a registry chooses the addresses the element then reads.
+ *
+ * @param {string} text The registry text.
+ * @returns {string[]} The card addresses.
+ */
+function parseRegistry (text) {
+  const result = [];
+  if (!text) {
+    return result;
+  }
+  for (const rawLine of text.split('\n')) {
+    let line = rawLine;
+    const comment = line.indexOf('#');
+    if (comment >= 0) {
+      line = line.substring(0, comment);
+    }
+    line = line.trim();
+    if (line.length === 0) {
+      continue;
+    }
+    if (isSafeUrl(line)) {
+      result.push(line);
+    }
+  }
+  return result;
+}
+
+module.exports = {
+  Fetcher,
+  succeeded,
+  failed,
+  headerValue,
+  parseRegistry
+};

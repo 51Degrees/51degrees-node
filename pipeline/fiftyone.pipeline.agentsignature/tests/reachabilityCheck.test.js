@@ -1,0 +1,120 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const core = require('fiftyone.pipeline.core');
+const AgentSignatureElement = require('../agentSignatureElement');
+
+// A directory the reachability client answers with, under the directory media
+// type, so a fetch of it succeeds.
+const DIRECTORY =
+  '{"keys":[{"kty":"OKP","crv":"Ed25519","kid":"test-key-ed25519",' +
+  '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}]}';
+const DIRECTORY_MEDIA_TYPE =
+  'application/http-message-signatures-directory+json';
+const CHECK_URL =
+  'https://agent.example/.well-known/http-message-signatures-directory';
+
+// A client that answers the reachability address with a good directory.
+const reachableClient = () => ({
+  get: async (request) => ({
+    status: 200,
+    url: request.url,
+    headers: [['Content-Type', DIRECTORY_MEDIA_TYPE]],
+    body: Buffer.from(DIRECTORY)
+  })
+});
+
+// A client whose every request fails, as a deployment with no outbound access.
+const unreachableClient = () => ({
+  get: async () => {
+    throw new Error('the network is unreachable');
+  }
+});
+
+// Build a one-element pipeline and collect the messages it logs by level.
+const buildWithLog = (element) => {
+  const logs = { info: [], error: [], warn: [] };
+  const pipeline = new core.PipelineBuilder({
+    addJavaScriptBuilder: false,
+    suppressProcessExceptions: true
+  }).add(element).build();
+  pipeline.on('info', (message) => logs.info.push(message));
+  pipeline.on('error', (message) => logs.error.push(message));
+  pipeline.on('warn', (message) => logs.warn.push(message));
+  return { pipeline, logs };
+};
+
+describe('Agent signature reachability check', () => {
+  test('a reachable key directory is reported good at start up', async () => {
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: reachableClient()
+    });
+    const { logs } = buildWithLog(element);
+    await element.reachabilityCheckDone;
+    expect(logs.error).toEqual([]);
+    expect(logs.info.some((message) =>
+      message.includes(CHECK_URL) &&
+      message.includes('fetch the keys'))).toBe(true);
+  });
+
+  test('an unreachable key directory is reported bad at start up', async () => {
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: unreachableClient(),
+      fetchTimeout: 50
+    });
+    const { logs } = buildWithLog(element);
+    await element.reachabilityCheckDone;
+    expect(logs.info).toEqual([]);
+    expect(logs.error.some((message) =>
+      message.includes(CHECK_URL) &&
+      message.includes('could NOT reach'))).toBe(true);
+  });
+
+  test('with no address configured nothing is fetched and nothing is logged',
+    async () => {
+      const element = new AgentSignatureElement({
+        httpClient: reachableClient()
+      });
+      const { logs } = buildWithLog(element);
+      await element.reachabilityCheckDone;
+      expect(logs.info).toEqual([]);
+      expect(logs.error).toEqual([]);
+    });
+
+  test('the check does not stop the element reporting on a request',
+    async () => {
+      const element = new AgentSignatureElement({
+        reachabilityCheckUrl: CHECK_URL,
+        httpClient: unreachableClient(),
+        fetchTimeout: 50
+      });
+      const { pipeline } = buildWithLog(element);
+      const flowData = pipeline.createFlowData();
+      await flowData.process();
+      expect(Object.keys(flowData.errors)).toEqual([]);
+      expect(flowData.get('agent-signature').get('agentsignature').value)
+        .toBe('Absent');
+      await element.reachabilityCheckDone;
+    });
+});

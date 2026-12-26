@@ -53,13 +53,17 @@ class FlowElement {
    * @param {EvidenceKeyFilter} [options.keptEvidenceKeyFilter] the evidence
    * the element reads without it changing its results, which the flow data
    * keeps but which is not accepted evidence
+   * @param {string[]} [options.sharedDataKeys] the data keys of other
+   * elements' data this element shares, so it may set named properties in
+   * that data while it processes, through FlowData.setValue
    */
   constructor ({
     processInternal,
     dataKey,
     properties = {},
     evidenceKeyFilter,
-    keptEvidenceKeyFilter
+    keptEvidenceKeyFilter,
+    sharedDataKeys = []
   } = {}) {
     this.dataKey = dataKey;
 
@@ -68,6 +72,13 @@ class FlowElement {
     }
 
     this.properties = properties;
+
+    // The data keys of other elements' data this element shares, so it may
+    // set named properties in that data while it processes, through
+    // FlowData.setValue. The default shares nothing. A Flow Element whose
+    // specification says it writes named Properties of another's Element
+    // Data lists those data keys here, and writes only those Properties.
+    this.sharedDataKeys = sharedDataKeys;
 
     // The evidence the element accepts, being the evidence that can change
     // its results. Caching, the ETag and the Vary header are built from it.

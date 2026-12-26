@@ -1,0 +1,176 @@
+/**
+ * Fetches and reads the key directories an agent publishes, checking every
+ * response before it is used. The HTTP client is given in, so the element is
+ * tested without a network and a host supplies its own client.
+ *
+ * A directory response that carries its own signature under the directory tag
+ * is checked against the key the signature names in the body. A response with
+ * no signature is accepted, because the directory draft only recommends
+ * signing one. A cimd member is read as an agent card and the keys it points
+ * to, and a registry of cards is read one address to a line.
+ */
+export class Fetcher {
+    /**
+     * Builds the fetcher from its HTTP client and limits.
+     *
+     * @param {object} options The fetcher's dependencies.
+     * @param {{get: Function}} options.client The HTTP client, whose `get`
+     * takes a request and resolves with a response or rejects with a reason.
+     * @param {Function} [options.clock] Reads the time in milliseconds since the
+     * Unix epoch.
+     * @param {number} options.maxResponseBytes The most of a body that is read.
+     * @param {string} [options.userAgent] The User-Agent header value.
+     * @param {Function} [options.log] Writes a message at a log level.
+     */
+    constructor(options: {
+        client: {
+            get: Function;
+        };
+        clock?: Function;
+        maxResponseBytes: number;
+        userAgent?: string;
+        log?: Function;
+    });
+    client: {
+        get: Function;
+    };
+    clock: Function;
+    maxResponseBytes: number;
+    userAgent: string;
+    log: Function;
+    /**
+     * Fetch the keys at `url` for a member of type `agentType`, abandoning the
+     * fetch at `deadline`. Never throws on what the response holds, and gives a
+     * failed entry for anything that goes wrong.
+     *
+     * @param {string} url The address to fetch.
+     * @param {string} agentType The member type.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds since the Unix epoch.
+     * @returns {Promise<object>} The directory entry.
+     */
+    fetch(url: string, agentType: string, deadline: number): Promise<object>;
+    /**
+     * Read a directory the agent carried inline in a data: URI.
+     *
+     * @param {string} url The data: URI.
+     * @param {Buffer} content The directory bytes.
+     * @returns {object} The directory entry.
+     */
+    readInline(url: string, content: Buffer): object;
+    fetchDirectory(url: any, agentType: any, deadline: any, card: any): Promise<object>;
+    /**
+     * Fetch an agent card and the keys it points to, for a cimd member. The card
+     * may carry its keys inline, or name an address they are fetched from, which
+     * is checked as the member's own address was.
+     *
+     * @param {string} url The agent card's address.
+     * @param {number} deadline The time the fetch is abandoned at.
+     * @returns {Promise<object>} The directory entry, carrying the card.
+     */
+    fetchCardAndKeys(url: string, deadline: number): Promise<object>;
+    /**
+     * Fetch an agent card, or null where it cannot be read. A card is read only
+     * from a 200 that was not redirected and is within the response limit.
+     *
+     * @param {string} url The agent card's address.
+     * @param {number} deadline The time the fetch is abandoned at.
+     * @returns {Promise<object|null>} The card, or null where it cannot be read.
+     */
+    fetchCard(url: string, deadline: number): Promise<object | null>;
+    /**
+     * Read the addresses of the agent cards a registry lists. A registry is a
+     * plain text document, one address to a line, and is read only from an
+     * address that may be fetched and a 200 within the response limit. Nothing
+     * is thrown: anything that goes wrong gives no addresses, because a registry
+     * only adds description to a result that is already decided.
+     *
+     * @param {string} url The registry's address.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds since the Unix epoch.
+     * @returns {Promise<string[]>} The card addresses, or none.
+     */
+    fetchRegistry(url: string, deadline: number): Promise<string[]>;
+    send(url: any, accept: any, deadline: any): Promise<any>;
+    /**
+     * The body, or null where it is longer than the limit, whether the response
+     * declared the length or not.
+     *
+     * @param {object} response The response.
+     * @returns {Buffer|null} The body, or null where it is too long.
+     */
+    readBody(response: object): Buffer | null;
+    /**
+     * A failed directory entry, once the reason has been logged.
+     *
+     * @param {string} url The address that was asked for.
+     * @param {string} reason Why the directory could not be read.
+     * @returns {object} The entry.
+     */
+    failed(url: string, reason: string): object;
+    /**
+     * No card, once the reason has been logged.
+     *
+     * @param {string} url The card's address.
+     * @param {string} reason Why the card could not be read.
+     * @returns {null} No card.
+     */
+    cardFailed(url: string, reason: string): null;
+    /**
+     * No card addresses, once the reason has been logged.
+     *
+     * @param {string} url The registry's address.
+     * @param {string} reason Why the registry could not be read.
+     * @returns {string[]} No addresses.
+     */
+    registryFailed(url: string, reason: string): string[];
+    /**
+     * Log a directory whose key times were in milliseconds, which the drafts
+     * give in seconds.
+     *
+     * @param {string} url The address the directory came from.
+     * @param {object} directory The directory.
+     */
+    logKeyTimes(url: string, directory: object): void;
+}
+/**
+ * A successful directory entry holding the directory that was read.
+ *
+ * @param {object} directory The directory that was read.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {number|null} maxAge The response's max-age in milliseconds, or null.
+ * @param {object} [card] The agent card the keys came from, for a cimd member.
+ * @returns {object} The entry.
+ */
+export function succeeded(directory: object, fetchedAt: number, maxAge: number | null, card?: object): object;
+/**
+ * A failed directory entry holding the reason the fetch did not complete.
+ *
+ * @param {number} fetchedAt When the fetch finished, in milliseconds since the
+ * Unix epoch.
+ * @param {string} reason Why the fetch failed.
+ * @returns {object} The entry.
+ */
+export function failed(fetchedAt: number, reason: string): object;
+/**
+ * The value of the named header, joined with ', ' where it appears more than
+ * once, or null where the response does not carry it. Names are matched
+ * without regard to case. The response's headers may be an array of
+ * `[name, value]` pairs or a plain object.
+ *
+ * @param {object} response The response.
+ * @param {string} name The header name.
+ * @returns {string|null} The header value, or null where it is absent.
+ */
+export function headerValue(response: object, name: string): string | null;
+/**
+ * The card addresses a registry lists. A registry is a plain text document,
+ * one address to a line. Everything after a '#' on a line is a comment, a line
+ * with no address is skipped, and only an address that may be fetched is kept,
+ * because a registry chooses the addresses the element then reads.
+ *
+ * @param {string} text The registry text.
+ * @returns {string[]} The card addresses.
+ */
+export function parseRegistry(text: string): string[];

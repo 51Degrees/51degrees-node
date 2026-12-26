@@ -1,0 +1,76 @@
+![51Degrees](https://raw.githubusercontent.com/51Degrees/51degrees-node/main/.github/images/logo-160.png "Data rewards the curious") **51Degrees Pipeline Agent Signature**
+
+[Developer Documentation](https://51degrees.com/documentation/_pipeline_api__concepts__pipeline_basics.html?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.agentsignature&utm_term=top "developer documentation")
+
+## Introduction
+
+The 51Degrees Pipeline API is a generic web request intelligence and data processing solution with the ability to add a range of 51Degrees and/or custom plug ins (Engines)
+
+## This package - fiftyone.pipeline.agentsignature
+
+This package provides the agent signature `flow element`. It reads the IETF Web Bot Auth headers an automated agent sends when it signs its request, `Signature`, `Signature-Input` and `Signature-Agent`, checks the signature against the public key the agent publishes, and reports what the signature proves under its own element data key: the status, the reason, and the agent, key id, algorithm, created and expires times, nonce, purpose, and the name, product token and card address where the agent publishes a card. The created and expires times are `Date` values. A property with no value carries a message that says why in `noValueMessage`.
+
+Where a request carries a signature tagged `web-bot-auth`, the element sets `device.IsCrawler` true through the data it shares with the device detection element, whatever the outcome of checking the signature. For this to take effect the element must run in sequence after the device detection element, not in a parallel group. A pipeline that places it elsewhere is still built and writes a warning when it is, and a signed request then keeps the `IsCrawler` value device detection gives it. Where the pipeline has no device detection element the element still runs, reports, and adds no error.
+
+The element verifies Ed25519, RSA-PSS with SHA-512, and ECDSA over the P-256 curve with SHA-256. An RSA key must have from 2,048 to 8,192 bits. It reads the request method, path and query from the `server.http-request` view that `Evidence.addFromRequest` builds, so a signature covering the request line is rebuilt from a real request.
+
+Checking a signature needs outbound HTTPS, because the agent's keys are fetched from the key directory it names, at `/.well-known/http-message-signatures-directory`. The built-in client fetches a directory, an agent card, and a registry of cards only from an address the IANA IPv4 and IPv6 Special-Purpose Address Registries mark as globally reachable, and makes that check on the address the name resolves to, which is the address it connects to. A host that supplies its own client through `httpClient` is responsible for the same check, because the element cannot see inside another client's connection. Where this deployment cannot reach the keys, every signed request reports the `Unverified` status with the `DirectoryUnavailable` reason; configuring `reachabilityCheckUrl` logs at start up whether the keys can be reached. A key directory, agent card, or registry that cannot be read is logged as a warning with the reason.
+
+## Options
+
+```js
+const { AgentSignatureElement } = require('fiftyone.pipeline.agentsignature');
+
+const element = new AgentSignatureElement({
+  trustForwardedEvidence: false,
+  allowLegacySignatureAgent: true,
+  allowInlineDirectory: false,
+  reachabilityCheckUrl:
+    'https://agent.example/.well-known/http-message-signatures-directory',
+  registries: ['https://registry.example/agents']
+});
+```
+
+`trustForwardedEvidence` reads the signature from the query evidence a trusted service moves there, and is off by default so a visitor cannot put a captured signature in the address bar. `allowLegacySignatureAgent` reads the bare quoted string form of the `Signature-Agent` header, and is on by default. `allowInlineDirectory` accepts a key set the request carries inline, and is off by default because the sender chooses it. `reachabilityCheckUrl` is an address fetched once at start up to log whether the keys can be reached. `registries` are addresses of registries of agent cards, each read only from a globally reachable HTTPS address. The registries and the cards they list are read once, when the first signed request needs a card, within one `fetchTimeout` for all of them. A registry or card that cannot be read then is not tried again until the process restarts, and only the name, product token, and card address are affected. A host may supply its own HTTP client through `httpClient`, which is then responsible for refusing an address that is not globally reachable, as the built-in client does.
+
+These periods and sizes can be set too. A period is a number of milliseconds from 0 to a year, and a size is at least 1. Building the element with any other value throws a `RangeError`.
+
+| Option | Default | What it sets |
+|---|---|---|
+| `cacheSize` | 1,000 | The most key directories held. |
+| `cacheLifetime` | 86,400,000 (24 hours) | How long a directory is used before it is fetched again. A response that asks for less with `max-age` gets less. A directory past this answers while a fresh copy is fetched, until it is two lifetimes old. |
+| `negativeCacheLifetime` | 300,000 (five minutes) | How long a failed fetch is remembered. |
+| `waitBudget` | 350 | The longest one request waits for keys and cards in all. |
+| `fetchTimeout` | 5,000 | The longest one fetch may take. |
+| `clockSkew` | 60,000 | How far the created and expires times may be from this machine's clock. |
+| `maxLifetime` | 0 | The longest a signature may be valid for, where 0 sets no limit. |
+| `maxResponseBytes` | 262,144 | The longest directory, card, or registry read, in bytes. |
+
+In a `51d.json` configuration the element is named by its module path, `fiftyone.pipeline.agentsignature/agentSignatureElement`, and the pipeline builds it with the settings above as its `elementParameters`.
+
+## Installation
+
+```
+npm install fiftyone.pipeline.agentsignature
+```
+
+## Tests
+
+To run tests you will need to install the `jest` library.
+
+```
+npm install jest --global
+```
+
+Then, navigate to the module directory and execute:
+
+```
+npm test
+```
+
+## Find out more
+
+- [Build your own](https://51degrees.com/build-your-own?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.agentsignature&utm_term=find-out-more-build-your-own)
+- [Pipeline API documentation](https://51degrees.com/documentation/_pipeline_api__concepts__pipeline_basics.html?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.agentsignature&utm_term=find-out-more-documentation)
+- [Pipeline API examples](https://51degrees.com/documentation/_pipeline_api__examples__index.html?utm_source=npm&utm_medium=package&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.agentsignature&utm_term=find-out-more-examples)
+- https://github.com/51Degrees/51degrees-node
