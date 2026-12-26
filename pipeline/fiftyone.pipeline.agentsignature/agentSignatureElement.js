@@ -27,7 +27,7 @@ const {
   AspectPropertyValue
 } = require('fiftyone.pipeline.core');
 
-const { evaluate } = require('./outcome');
+const { evaluate, absentOutcome } = require('./outcome');
 const { Fetcher } = require('./fetcher');
 const { DirectoryCache } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
@@ -54,17 +54,46 @@ const QUERY_KEYS = {
 const HTTP_REQUEST_VIEW = 'server.http-request';
 
 /**
- * A property value holding `value`, or holding nothing where `value` is null or
- * undefined so a reader gets the no-value message rather than a false reading.
+ * A property value holding `value`, or the message saying why there is none
+ * where `value` is null or empty.
  *
- * @param {*} value The value to wrap, or null or undefined for no value.
+ * @param {*} value The value to wrap, or null or empty text for no value.
+ * @param {string} [noValueMessage] Why the property has no value.
  * @returns {AspectPropertyValue} The wrapped property value.
  */
-function property (value) {
-  if (value === null || value === undefined) {
-    return new AspectPropertyValue('The signature carried no such value.');
+function property (value, noValueMessage) {
+  if (value === null || value === undefined || value === '') {
+    return new AspectPropertyValue(noValueMessage);
   }
   return new AspectPropertyValue(null, value);
+}
+
+/**
+ * The element's properties for one outcome, each with its value or the reason
+ * it has none.
+ *
+ * @param {object} outcome The outcome of checking the request's signature.
+ * @returns {object} The property values by property name.
+ */
+function propertiesOf (outcome) {
+  const detail = (value) => property(value, outcome.missingMessage);
+  const card = (value) => property(value, C.NO_VALUE_NO_CARD);
+  return {
+    [C.PROPERTY_STATUS]: property(outcome.status),
+    [C.PROPERTY_REASON]: property(outcome.reason),
+    [C.PROPERTY_AGENT]: detail(outcome.agent),
+    [C.PROPERTY_KEY_ID]: detail(outcome.keyId),
+    [C.PROPERTY_ALGORITHM]: detail(outcome.algorithm),
+    [C.PROPERTY_CREATED]: detail(outcome.created),
+    [C.PROPERTY_EXPIRES]: detail(outcome.expires),
+    [C.PROPERTY_NONCE]: detail(outcome.nonce),
+    [C.PROPERTY_PURPOSE]: property(outcome.purpose, outcome.directoryWasRead
+      ? C.NO_VALUE_PURPOSE_NOT_STATED
+      : C.NO_VALUE_PURPOSE_NOT_READ),
+    [C.PROPERTY_NAME]: card(outcome.name),
+    [C.PROPERTY_PRODUCT_TOKEN]: card(outcome.productToken),
+    [C.PROPERTY_CARD_URL]: card(outcome.cardUrl)
+  };
 }
 
 /**
@@ -222,21 +251,7 @@ class AgentSignatureElement extends FlowElement {
     if (signatureText === undefined && inputText === undefined) {
       // Nearly every request has no signature at all, which is never evidence
       // against the request.
-      outcome = {
-        status: C.STATUS_ABSENT,
-        reason: C.REASON_NO_SIGNATURE,
-        webBotAuth: false,
-        agent: null,
-        keyId: null,
-        algorithm: null,
-        created: null,
-        expires: null,
-        nonce: null,
-        purpose: null,
-        name: null,
-        productToken: null,
-        cardUrl: null
-      };
+      outcome = absentOutcome();
     } else {
       outcome = await evaluate({
         signatureText,
@@ -260,20 +275,7 @@ class AgentSignatureElement extends FlowElement {
 
     flowData.setElementData(new ElementDataDictionary({
       flowElement: this,
-      contents: {
-        [C.PROPERTY_STATUS]: property(outcome.status),
-        [C.PROPERTY_REASON]: property(outcome.reason),
-        [C.PROPERTY_AGENT]: property(outcome.agent),
-        [C.PROPERTY_KEY_ID]: property(outcome.keyId),
-        [C.PROPERTY_ALGORITHM]: property(outcome.algorithm),
-        [C.PROPERTY_CREATED]: property(outcome.created),
-        [C.PROPERTY_EXPIRES]: property(outcome.expires),
-        [C.PROPERTY_NONCE]: property(outcome.nonce),
-        [C.PROPERTY_PURPOSE]: property(outcome.purpose),
-        [C.PROPERTY_NAME]: property(outcome.name),
-        [C.PROPERTY_PRODUCT_TOKEN]: property(outcome.productToken),
-        [C.PROPERTY_CARD_URL]: property(outcome.cardUrl)
-      }
+      contents: propertiesOf(outcome)
     }));
 
     if (outcome.webBotAuth) {

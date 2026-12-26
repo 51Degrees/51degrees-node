@@ -86,7 +86,8 @@ async function evaluate (context) {
 
   const candidates = buildCandidates(context.signatureText, context.inputText);
   if (candidates === null) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
+      C.NO_VALUE_DETAIL_MALFORMED);
   }
 
   // Every signature carrying the Web Bot Auth tag is checked, because the
@@ -102,7 +103,8 @@ async function evaluate (context) {
     agents = parseSignatureAgents(
       context.agentHeader, context.allowLegacySignatureAgent);
     if (agents === null) {
-      return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+      return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
+      C.NO_VALUE_DETAIL_MALFORMED);
     }
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
@@ -125,7 +127,8 @@ async function evaluate (context) {
   if (firstTagged !== null) {
     return describeFromRegistries(context, firstTagged);
   }
-  return fail(outcome, C.STATUS_INVALID, C.REASON_TAG_MISMATCH);
+  return fail(outcome, C.STATUS_INVALID, C.REASON_TAG_MISMATCH,
+    C.NO_VALUE_DETAIL_WRONG_TAG);
 }
 
 /**
@@ -172,15 +175,18 @@ async function evaluateCandidate (
   // 4. RFC 9421 section 2.1 has each component identifier occur only once.
   // This is checked before anything else about the signature.
   if (coversAComponentTwice(candidate)) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
+      C.NO_VALUE_DETAIL_REPEATED_COMPONENT);
   }
 
   // 5. A time outside the range the element can hold is not a time at all.
   if (candidate.created !== null && fromUnixSeconds(candidate.created) === null) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
+      C.NO_VALUE_DETAIL_MALFORMED);
   }
   if (candidate.expires !== null && fromUnixSeconds(candidate.expires) === null) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
+    return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
+      C.NO_VALUE_DETAIL_MALFORMED);
   }
   outcome.created = candidate.created;
   outcome.expires = candidate.expires;
@@ -203,27 +209,31 @@ async function evaluateCandidate (
   // to fetch a key from.
   const agent = findAgent(candidate, agents);
   if (agent === null) {
-    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_NO_AGENT);
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_NO_AGENT,
+      C.NO_VALUE_DETAIL_NO_AGENT);
   }
   outcome.agent = agent.value;
 
   // 9. A key set carried in the header is chosen by whoever sent the request,
   // so it is accepted only where the element is set to.
   if (agent.inlineDirectory !== null && !context.allowInlineDirectory) {
-    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_INLINE_DIRECTORY);
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_INLINE_DIRECTORY,
+      C.NO_VALUE_DETAIL_INLINE_DIRECTORY);
   }
 
   // 10. A signature covering neither @authority nor @target-uri could be
   // replayed here from anywhere else.
   if (!coversTheRequest(candidate)) {
-    return fail(outcome, C.STATUS_INVALID, C.REASON_UNBOUND_SIGNATURE);
+    return fail(outcome, C.STATUS_INVALID, C.REASON_UNBOUND_SIGNATURE,
+      C.NO_VALUE_DETAIL_UNBOUND);
   }
 
   // 11. The signature base must be rebuildable from the evidence held, and no
   // larger than the size the element checks.
   const base = buildSignatureBase(candidate, resolve);
   if (base.tooLarge) {
-    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE);
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE,
+      C.NO_VALUE_DETAIL_BASE_TOO_LARGE);
   }
   if (base.text === null) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
@@ -241,6 +251,7 @@ async function evaluateCandidate (
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_DIRECTORY_UNAVAILABLE);
   }
   const directory = entry.directory;
+  outcome.directoryWasRead = true;
   // Once the directory has been read, what the agent publishes about itself is
   // reported whatever the later checks decide.
   outcome.purpose = directory.purpose;
@@ -445,7 +456,11 @@ function newOutcome () {
     productToken: null,
     cardUrl: null,
     // The address to look for a card in the registries by, or null.
-    registryKeyUrl: null
+    registryKeyUrl: null,
+    // Whether the key directory was read, and the message a detail with no
+    // value carries, which between them say why a property has no value.
+    directoryWasRead: false,
+    missingMessage: C.NO_VALUE_DETAIL_NOT_SENT
   };
 }
 
@@ -466,19 +481,35 @@ function applyCard (outcome, card) {
 }
 
 /**
- * Set the outcome's status and reason and return it.
+ * Set the outcome's status and reason, and the message its details with no
+ * value carry, and return it.
  *
  * @param {object} outcome The outcome to set.
  * @param {string} status The status to record.
  * @param {string} reason The reason to record.
+ * @param {string} [missingMessage] Why a detail has no value, which without it
+ * is that the signature did not carry the detail.
  * @returns {object} The outcome.
  */
-function fail (outcome, status, reason) {
+function fail (outcome, status, reason, missingMessage) {
   outcome.status = status;
   outcome.reason = reason;
+  outcome.missingMessage = missingMessage || C.NO_VALUE_DETAIL_NOT_SENT;
   return outcome;
 }
 
+/**
+ * The outcome of a request that carries no signature at all, which nearly every
+ * request is and which is never evidence against it.
+ *
+ * @returns {object} The outcome.
+ */
+function absentOutcome () {
+  return fail(newOutcome(), C.STATUS_ABSENT, C.REASON_NO_SIGNATURE,
+    C.NO_VALUE_DETAIL_ABSENT);
+}
+
 module.exports = {
-  evaluate
+  evaluate,
+  absentOutcome
 };

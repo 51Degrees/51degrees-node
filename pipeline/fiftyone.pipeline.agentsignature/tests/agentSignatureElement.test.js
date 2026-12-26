@@ -492,3 +492,109 @@ describe('Agent signature element follows the specification rulings', () => {
     expect(reasonOf(flowData)).toBe('Malformed');
   });
 });
+
+describe('Agent signature element says why a property has no value', () => {
+  // The messages of the specification, by the situation each is for.
+  const ABSENT = 'No signature headers were present in the request';
+  const MALFORMED = 'The signature headers could not be read';
+  const WRONG_TAG =
+    'No signature in the request was made for automated agent traffic';
+  const NO_AGENT =
+    'The signature named no agent, so there was nowhere to fetch a key from';
+  const UNBOUND = 'The signature covered nothing that ties it to this request, ' +
+    'so it was not checked.';
+  const INLINE = 'The agent sent its key with the request rather than ' +
+    'publishing it, which this element does not accept.';
+  const NOT_SENT = 'The signature did not carry this information';
+  const NOT_READ = 'The signature was not verified so the directory was not read';
+  const NOT_STATED = 'The agent does not say what its keys are for';
+  const NO_CARD = 'No agent card available';
+  // The messages the other language packages add to those.
+  const REPEATED =
+    'The signature listed one part of the request more than once, so it was ' +
+    'not checked.';
+  const TOO_LARGE =
+    'The signature covered more of the request than this element checks, so it ' +
+    'was not checked.';
+
+  const NO_PURPOSE_DIRECTORY = PARITY_DIRECTORY.replace(',"purpose":"parity"', '');
+  const messagesOf = async (evidence, directory = PARITY_DIRECTORY) => {
+    const element = new AgentSignatureElement({
+      cache: {
+        lookup: async () => ({
+          resolved: succeeded(parseDirectory(directory), 0, null)
+        })
+      },
+      clock: () => 1735689600000 + 1000
+    });
+    const flowData = await run(evidence, [element]);
+    expect(errorKeys(flowData)).toEqual([]);
+    const messageOf = (name) => {
+      const value = flowData.get('agent-signature').get(name);
+      return value.hasValue ? null : value.noValueMessage;
+    };
+    return {
+      reason: reasonOf(flowData),
+      nonce: messageOf('agentsignaturenonce'),
+      purpose: messageOf('agentsignaturepurpose'),
+      cards: ['name', 'producttoken', 'cardurl'].map((name) =>
+        messageOf('agentsignature' + name))
+    };
+  };
+  const withInput = (components, params =
+  `created=1735689600;expires=4889289600;keyid="${KEYID}";tag="web-bot-auth"`) => ({
+    ...PARITY_EVIDENCE, 'header.signature-input': `sig1=(${components});${params}`
+  });
+  const COMPONENTS = '"@authority" "signature-agent";key="agent1"';
+
+  test.each([
+    ['no signature headers', {}, 'NoSignature', ABSENT],
+    ['headers that cannot be read',
+      { ...PARITY_EVIDENCE, 'header.signature': '(' }, 'Malformed', MALFORMED],
+    ['a Signature-Agent that cannot be read',
+      { ...PARITY_EVIDENCE, 'header.signature-agent': '(' }, 'Malformed', MALFORMED],
+    ['no Web Bot Auth tag',
+      withInput(COMPONENTS, 'created=1;tag="other"'), 'TagMismatch', WRONG_TAG],
+    ['no agent', withInput('"@authority"'), 'NoAgent', NO_AGENT],
+    ['nothing tying it to the request',
+      withInput('"@method" "signature-agent";key="agent1"'),
+      'UnboundSignature', UNBOUND],
+    ['a key set sent inline',
+      {
+        ...withInput(COMPONENTS),
+        'header.signature-agent': 'agent1="data:application/' +
+          'http-message-signatures-directory+json;base64,e30="'
+      }, 'InlineDirectory', INLINE],
+    ['a component covered twice',
+      withInput('"@authority" ' + COMPONENTS), 'Malformed', REPEATED],
+    ['a base over the size checked',
+      { ...withInput('"@query" ' + COMPONENTS), 'server.request-query': 'a'.repeat(65536) },
+      'BaseTooLarge', TOO_LARGE],
+    ['a detail the signature did not carry',
+      withInput(COMPONENTS, 'created=1;tag="web-bot-auth"'),
+      'MissingParameter', NOT_SENT]
+  ])('%s', async (name, evidence, reason, message) => {
+    expect(await messagesOf(evidence)).toEqual({
+      reason,
+      nonce: message,
+      purpose: NOT_READ,
+      cards: [NO_CARD, NO_CARD, NO_CARD]
+    });
+  });
+
+  test('a directory that states no purpose, and no card', async () => {
+    expect(await messagesOf(PARITY_EVIDENCE, NO_PURPOSE_DIRECTORY)).toEqual({
+      reason: 'Verified',
+      nonce: null,
+      purpose: NOT_STATED,
+      cards: [NO_CARD, NO_CARD, NO_CARD]
+    });
+  });
+
+  test('a detail sent as empty text has no value', async () => {
+    const messages = await messagesOf(withInput(COMPONENTS,
+      `created=1735689600;expires=4889289600;keyid="${KEYID}";nonce="";` +
+      'tag="web-bot-auth"'));
+    expect(messages.nonce).toBe(NOT_SENT);
+  });
+});

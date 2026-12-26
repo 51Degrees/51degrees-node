@@ -90,6 +90,21 @@ module.exports = {
   EARLIEST_UNIX_SECONDS: -62135596800,
   LATEST_UNIX_SECONDS: 253402300799,
 
+  // The messages a property with no value carries, which say why it has none
+  // and match the other language packages.
+  NO_VALUE_DETAIL_ABSENT: 'No signature headers were present in the request',
+  NO_VALUE_DETAIL_NOT_SENT: 'The signature did not carry this information',
+  NO_VALUE_DETAIL_MALFORMED: 'The signature headers could not be read',
+  NO_VALUE_DETAIL_WRONG_TAG: 'No signature in the request was made for automated agent traffic',
+  NO_VALUE_DETAIL_NO_AGENT: 'The signature named no agent, so there was nowhere to fetch a key from',
+  NO_VALUE_DETAIL_UNBOUND: 'The signature covered nothing that ties it to this request, so it was not checked.',
+  NO_VALUE_DETAIL_INLINE_DIRECTORY: 'The agent sent its key with the request rather than publishing it, which this element does not accept.',
+  NO_VALUE_DETAIL_REPEATED_COMPONENT: 'The signature listed one part of the request more than once, so it was not checked.',
+  NO_VALUE_DETAIL_BASE_TOO_LARGE: 'The signature covered more of the request than this element checks, so it was not checked.',
+  NO_VALUE_PURPOSE_NOT_READ: 'The signature was not verified so the directory was not read',
+  NO_VALUE_PURPOSE_NOT_STATED: 'The agent does not say what its keys are for',
+  NO_VALUE_NO_CARD: 'No agent card available',
+
   // The log messages, which match the other language packages. The numbered
   // placeholders are filled in when the message is logged.
   MESSAGE_REACHABILITY_GOOD: "Agent signature verification reached the key directory at '{0}' at start up, so this deployment can fetch the keys agents publish.",
