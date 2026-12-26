@@ -245,6 +245,37 @@ describe('Logging what a fetch found', () => {
     expect(levelsOf(logs)).toEqual(['warn', 'debug', 'debug']);
   });
 
+  test('a fetch whose time is up before it is sent is a debug message', async () => {
+    let now = 1000;
+    const asked = [];
+    const lines = [];
+    const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: URL_DIRECTORY };
+    const fetcher = new Fetcher({
+      client: {
+        async get ({ url }) {
+          asked.push(url);
+          if (url !== CARD_URL) {
+            throw new Error('the network is down');
+          }
+          now = 9999; // The card uses up the time.
+          return { status: 200, url, headers: [], body: JSON.stringify(card) };
+        }
+      },
+      clock: () => now,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const line = (level, reason) => [level, expect.stringContaining(
+      `'${URL_DIRECTORY}' could not be read because ${reason}`)];
+    await fetcher.fetch(CARD_URL, 'cimd', 9999);
+    expect(asked).toEqual([CARD_URL]);
+    expect(lines).toEqual([line('debug', 'the fetch timed out')]);
+    // It took no place, so a fetch of the keys that is sent is a warning.
+    await fetcher.fetch(URL_DIRECTORY, 'jwks_uri', 99999);
+    expect(asked).toEqual([CARD_URL, URL_DIRECTORY]);
+    expect(lines[1]).toEqual(line('warn', 'the network is down'));
+  });
+
   test('an address is a warning once for each kind of document', async () => {
     const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: URL_DIRECTORY };
     const levels = [];

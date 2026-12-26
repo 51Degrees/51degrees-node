@@ -410,7 +410,7 @@ class Fetcher {
   async send (url, accept, deadline) {
     const timeout = deadline - this.clock();
     if (timeout <= 0) {
-      throw new Error('the fetch timed out');
+      throw new OutOfTime('the fetch timed out');
     }
     return this.client.get({
       url,
@@ -522,14 +522,20 @@ class Fetcher {
 }
 
 /**
+ * The error for a fetch whose time was up before its request was sent.
+ */
+class OutOfTime extends Error {}
+
+/**
  * Whether a fetch that failed was tried, which it was unless the client refused
- * every address of the host.
+ * every address of the host, or its time was up before its request was sent.
  *
- * @param {*} reason What the client rejected with.
+ * @param {*} reason What the fetch was rejected with.
  * @returns {boolean} Whether the fetch was tried.
  */
 function wasTried (reason) {
-  return !(reason instanceof Error) || reason.code !== ADDRESS_REFUSED;
+  return !(reason instanceof OutOfTime) &&
+    (!(reason instanceof Error) || reason.code !== ADDRESS_REFUSED);
 }
 
 /**
