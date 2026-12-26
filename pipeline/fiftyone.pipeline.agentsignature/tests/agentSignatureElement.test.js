@@ -740,6 +740,51 @@ describe('Agent signature element warns of a shared secret', () => {
     ]);
   });
 
+  const secret = (label, keyId) => ({
+    signature: `${label}=:AAAA:`,
+    input: `${label}=("@authority" "signature-agent";key="agent1");` +
+      `created=1735689600;expires=4889289600;keyid="${keyId}";tag="web-bot-auth"`
+  });
+  const VERIFIES = { signature: PARITY_SIGNATURE, input: PARITY_INPUT };
+  const DOES_NOT = {
+    signature: PARITY_SIGNATURE.replace(':6W', ':7W'), input: PARITY_INPUT
+  };
+
+  test.each([
+    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified', ['one']],
+    ['the one before is reported', [DOES_NOT, secret('b', 'one')],
+      'SignatureMismatch', ['one']],
+    ['each is made with one', [secret('a', 'one'), secret('b', 'two')],
+      'UnsupportedAlgorithm', ['one', 'two']]
+  ])('for each signature checked, where %s', async (_, signed, reason, keyIds) => {
+    const directory = JSON.parse(PARITY_DIRECTORY);
+    directory.keys.push({ kty: 'oct', kid: 'one' }, { kty: 'oct', kid: 'two' });
+    const element = new AgentSignatureElement({
+      cache: {
+        lookup: async () => ({
+          resolved: succeeded(parseDirectory(JSON.stringify(directory)), 0, null)
+        })
+      },
+      clock: () => 1735689600000 + 1000
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    const evidence = {
+      ...PARITY_EVIDENCE,
+      'header.signature': signed.map(({ signature }) => signature).join(', '),
+      'header.signature-input': signed.map(({ input }) => input).join(', ')
+    };
+    for (const key of Object.keys(evidence)) {
+      flowData.evidence.add(key, evidence[key]);
+    }
+    await flowData.process();
+    expect(reasonOf(flowData)).toBe(reason);
+    expect(warnings).toEqual(keyIds.map(
+      (keyId) => expect.stringContaining(`key id '${keyId}'`)));
+  });
+
   // The level and key id of each line logged, in order, where each of these is
   // reported.
   const loggedOf = (keyIds) => {
