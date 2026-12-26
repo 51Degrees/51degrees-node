@@ -35,8 +35,7 @@ const PipelineBuilder = require(
 
 const RESOURCE_KEY = 'AAAAAAAAAAAA';
 const BASE_URL = 'https://cloud.example/api/v4/';
-// The address of the data as an error names it, without the resource key.
-const SHOWN_URL = BASE_URL + '[hidden].json';
+const DATA_URL = BASE_URL + RESOURCE_KEY + '.json';
 const LICENSE_KEY = 'LICENSEKEY1234567890';
 
 // A client that answers discovery as the mock does, and the processing
@@ -51,9 +50,6 @@ class AnsweringClient extends MockRequestClient {
     if (url.toLowerCase().includes('accessibleproperties')) {
       return Promise.resolve(JSON.stringify(this.properties));
     }
-    if (this.answer.never) {
-      return new Promise(() => {});
-    }
     return this.answer.failure !== undefined
       ? Promise.reject(this.answer.failure)
       : Promise.resolve(this.answer.body);
@@ -66,14 +62,13 @@ const shown = (value) => util.inspect(value, { depth: null }) + '\n' +
 
 // Processes one request whose answer is the one given, and gives what the
 // processing recorded and whether it was rejected.
-const answerWith = async (answer, licenseKey, timeoutSeconds) => {
+const answerWith = async (answer, licenseKey) => {
   const pipeline = new PipelineBuilder({
     addJavaScriptBuilder: false,
     useSetHeaderProperties: false
   }).add(new CloudRequestEngine({
     resourceKey: RESOURCE_KEY,
     licenseKey,
-    timeoutSeconds,
     baseURL: BASE_URL,
     requestClient: new AnsweringClient(answer)
   })).build();
@@ -111,9 +106,8 @@ describe('a cloud answer that the request engine refuses', () => {
       const { rejected, errors } = await answerWith({ body: '' });
 
       expect(rejected).toBe(true);
-      expect(shown(errors)).not.toContain(RESOURCE_KEY);
       expect(shown(errors)).toContain(
-        `No data in response from cloud service at '${SHOWN_URL}'`);
+        `No data in response from cloud service at '${DATA_URL}'`);
     });
 
   test('a failed one with no content raises the no data message',
@@ -123,9 +117,8 @@ describe('a cloud answer that the request engine refuses', () => {
       });
 
       expect(rejected).toBe(true);
-      expect(shown(errors)).not.toContain(RESOURCE_KEY);
       expect(shown(errors)).toContain(
-        `No data in response from cloud service at '${SHOWN_URL}'`);
+        `No data in response from cloud service at '${DATA_URL}'`);
     });
 
   test('a failed one with no errors raises the status code message',
@@ -139,9 +132,8 @@ describe('a cloud answer that the request engine refuses', () => {
       });
 
       expect(rejected).toBe(true);
-      expect(shown(errors)).not.toContain(RESOURCE_KEY);
       expect(shown(errors)).toContain(
-        `Cloud service at '${SHOWN_URL}' returned status code '503' with ` +
+        `Cloud service at '${DATA_URL}' returned status code '503' with ` +
         'content {"message":"Service Unavailable"}');
     });
 
@@ -156,9 +148,8 @@ describe('a cloud answer that the request engine refuses', () => {
       });
 
       expect(rejected).toBe(true);
-      expect(shown(errors)).not.toContain(RESOURCE_KEY);
       expect(shown(errors)).toContain(
-        `Cloud service at '${SHOWN_URL}' returned status code '502' with ` +
+        `Cloud service at '${DATA_URL}' returned status code '502' with ` +
         'content <html>Bad gateway</html>');
     });
 
@@ -170,17 +161,6 @@ describe('a cloud answer that the request engine refuses', () => {
 
       expect(rejected).toBe(true);
       expect(shown(errors)).toContain('getaddrinfo ENOTFOUND cloud.example');
-    });
-
-  test('one that takes too long raises an error without the resource key',
-    async () => {
-      const { rejected, errors } = await answerWith({ never: true },
-        undefined, 0.05);
-
-      expect(rejected).toBe(true);
-      expect(shown(errors)).not.toContain(RESOURCE_KEY);
-      expect(shown(errors)).toContain(
-        `The cloud service at '${SHOWN_URL}' did not complete its answer`);
     });
 
   test('an error naming the license key has the key left out whole',

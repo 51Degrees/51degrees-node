@@ -27,6 +27,7 @@
 
 const util = require('util');
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const CloudEngine = require('../cloudEngine');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const MockRequestClient = require('./classes/mockRequestClient');
 
@@ -177,5 +178,75 @@ describe('a key the cloud names alone where the setting holds several', () => {
           .toEqual([what, []]);
         expect([what, text.includes(HIDDEN)]).toEqual([what, true]);
       }
+    });
+});
+
+describe('a license key in an answer the engine reads', () => {
+  // A pipeline with a device engine after the cloud request engine, whose
+  // data requests are answered with the text given, and all that one request
+  // logs and gives.
+  const process = async (text) => {
+    const client = new MockRequestClient({
+      properties: { Products: { device: { Properties: [{ Name: 'IsMobile', Type: 'Boolean' }] } } }
+    });
+    client.post = async (url) => url.includes('accessibleproperties')
+      ? JSON.stringify(client.properties)
+      : text;
+    const device = new CloudEngine();
+    device.dataKey = 'device';
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false,
+      suppressProcessExceptions: true
+    }).add(new CloudRequestEngine({
+      resourceKey: RESOURCE, licenseKey: KEY, requestClient: client
+    })).add(device).build();
+    const logs = [];
+    for (const level of ['error', 'warn', 'info', 'debug']) {
+      pipeline.on(level, (message) => logs.push(message));
+    }
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.user-agent', 'iPhone');
+    await flowData.process();
+    return { flowData, logs };
+  };
+  const partsIn = (value) => PARTS.filter((part) => shown(value).includes(part));
+
+  test('is hidden in the reason a product is null', async () => {
+    const { logs } = await process(JSON.stringify({
+      device: null, devicenullreason: `The key ${KEY} has no device.`
+    }));
+    expect(logs).toContain(
+      `device not populated. The key ${HIDDEN} has no device.`);
+    expect(partsIn(logs)).toEqual([]);
+  });
+
+  test('is hidden in the reason a property has no value', async () => {
+    const { flowData } = await process(JSON.stringify({
+      device: { ismobile: null, ismobilenullreason: `Not with the key ${KEY}.` }
+    }));
+    expect(flowData.device.ismobile.noValueMessage)
+      .toBe(`Not with the key ${HIDDEN}.`);
+  });
+
+  test('is in no error for an answer that is not JSON', async () => {
+    const { flowData, logs } = await process(KEY);
+    expect(shown(flowData.errors.device)).toContain('is not JSON');
+    expect(logs.length).toBeGreaterThan(0);
+    expect(partsIn([flowData.errors, logs])).toEqual([]);
+  });
+
+  test.each([401, 302])('is hidden in the headers an error holds, for a %d',
+    async (statusCode) => {
+      const { engine, logs } = build({
+        statusCode,
+        headers: { 'x-refused': KEY, 'set-cookie': ['a=1', `key=${KEY}`], age: 5 },
+        content: ''
+      });
+      const [error] = await engine.ready().then(() => [], (errors) => errors);
+      expect(error.responseHeaders).toEqual({
+        'x-refused': HIDDEN, 'set-cookie': ['a=1', `key=${HIDDEN}`], age: 5
+      });
+      expect(partsIn([logs, engine.errors])).toEqual([]);
     });
 });

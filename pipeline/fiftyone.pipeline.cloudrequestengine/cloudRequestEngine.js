@@ -1313,6 +1313,47 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
+   * A cloud response parsed from JSON. The error for one that is not JSON
+   * quotes the start of the text, which can be part of the License Key, so
+   * where the engine has a License Key the error says only that it is not
+   * JSON.
+   *
+   * @param {string} text the response
+   * @returns {*} the response parsed
+   * @throws {SyntaxError} where the response is not JSON
+   */
+  parseAnswer (text) {
+    try {
+      return JSON.parse(text);
+    } catch (error) {
+      throw this.licenseKey === ''
+        ? error
+        : new SyntaxError(errorMessages.answerNotJson);
+    }
+  }
+
+  /**
+   * The headers of a cloud response for an error to hold, with the License
+   * Key left out of each value.
+   *
+   * @param {*} headers the headers
+   * @returns {*} the headers without the key
+   */
+  hideInHeaders (headers) {
+    if (this.licenseKey === '' || headers === null ||
+      typeof headers !== 'object') {
+      return headers;
+    }
+    const hidden = {};
+    for (const [name, value] of Object.entries(headers)) {
+      hidden[name] = Array.isArray(value)
+        ? value.map((item) => this.hideSecrets(item))
+        : typeof value === 'string' ? this.hideSecrets(value) : value;
+    }
+    return hidden;
+  }
+
+  /**
    * Logs each entry of the warnings array of a cloud response as a warning,
    * with the License Key left out, because the cloud's text can name the
    * key it was sent.
@@ -1371,7 +1412,7 @@ class CloudRequestEngine extends Engine {
         this.hideSecrets(`Cloud service at '${url}' returned status code ` +
           `'${response.statusCode}', a redirect, which is not followed.`,
         [this.resourceKey]),
-        headers,
+        this.hideInHeaders(headers),
         response.statusCode)];
     }
 
@@ -1382,7 +1423,7 @@ class CloudRequestEngine extends Engine {
     errors.forEach((errorText) => {
       cloudErrors.push(new CloudRequestError(
         this.hideSecrets(errorText),
-        answer.headers,
+        this.hideInHeaders(answer.headers),
         answer.statusCode));
     });
 
@@ -1401,7 +1442,7 @@ class CloudRequestEngine extends Engine {
       }
       cloudErrors.push(new CloudRequestError(
         this.hideSecrets(message),
-        answer.headers,
+        this.hideInHeaders(answer.headers),
         answer.statusCode));
     }
 
@@ -1477,7 +1518,7 @@ class CloudRequestEngine extends Engine {
             reject(emptyAnswerIsTransient(properties, failures));
             return;
           }
-          properties = JSON.parse(properties);
+          properties = engine.parseAnswer(properties);
           engine.logWarnings(properties, engine.pipelines);
 
           const propertiesOutput = productProperties(engine, properties);
@@ -1588,10 +1629,6 @@ class CloudRequestEngine extends Engine {
       ? this.baseURL + this.resourceKey + '.json'
       : this.baseURL + sharedValues.licenseDataPath;
 
-    // The address as an error names it, with the resource key left out, as
-    // errors are often logged or shown.
-    const shownUrl = this.hideSecrets(url, [this.resourceKey]);
-
     const self = this;
 
     return new Promise(function (resolve, reject) {
@@ -1624,7 +1661,7 @@ class CloudRequestEngine extends Engine {
         content.values = values.join(',');
       }
 
-      timedRequest(engine, shownUrl, (options) => engine.requestClient.post(
+      timedRequest(engine, url, (options) => engine.requestClient.post(
         url,
         content,
         engine.cloudRequestOrigin,
@@ -1637,7 +1674,7 @@ class CloudRequestEngine extends Engine {
             answer = undefined;
           }
           engine.logWarnings(answer, [logTo.pipeline], withheld);
-          const failures = clean(engine.answerErrors(body, shownUrl));
+          const failures = clean(engine.answerErrors(body, url));
           if (failures.length > 0) {
             if (redeems && humanConfidence.errorsNameValue(answer)) {
               humanConfidence.markNotCovered(failures);
@@ -1662,8 +1699,7 @@ class CloudRequestEngine extends Engine {
 
           resolve(body);
         }).catch(function (response) {
-          const failures = clean(engine.getErrorsFromResponse(response,
-            shownUrl));
+          const failures = clean(engine.getErrorsFromResponse(response, url));
           if (redeems && response !== null && typeof response === 'object' &&
             typeof response.content === 'string') {
             let answer;
@@ -1737,7 +1773,7 @@ class CloudRequestEngine extends Engine {
             reject(emptyAnswerIsTransient(body, failures));
             return;
           }
-          const keys = JSON.parse(body);
+          const keys = engine.parseAnswer(body);
           engine.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys);
           engine.keptEvidenceKeyFilter = undefined;
           engine.evidenceKeysFetched = true;

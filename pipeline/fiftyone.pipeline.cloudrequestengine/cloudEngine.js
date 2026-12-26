@@ -186,6 +186,34 @@ class CloudEngine extends Engine {
   }
 
   /**
+   * A cloud response parsed from JSON, as the Cloud Request Engine parses
+   * it, so an error holds no part of the License Key.
+   *
+   * @param {string} text the response
+   * @returns {*} the response parsed
+   */
+  parseAnswer (text) {
+    const request = this._cloudRequestEngine;
+    return request && request.parseAnswer
+      ? request.parseAnswer(text)
+      : JSON.parse(text);
+  }
+
+  /**
+   * A reason the cloud gave, with the License Key left out, because the
+   * cloud's text can name the key it was sent.
+   *
+   * @param {*} reason the reason, which may be absent
+   * @returns {*} the reason without the key
+   */
+  hideSecrets (reason) {
+    const request = this._cloudRequestEngine;
+    return typeof reason === 'string' && request && request.hideSecrets
+      ? request.hideSecrets(reason)
+      : reason;
+  }
+
+  /**
    * Internal process method for all cloud engines
    *
    * @param {FlowData} flowData FlowData to process
@@ -209,7 +237,7 @@ class CloudEngine extends Engine {
       if (response === undefined) {
         return;
       }
-      const cloudData = JSON.parse(response);
+      const cloudData = engine.parseAnswer(response);
       const elementData = cloudData
         ? memberIgnoringCase(cloudData, engine.dataKey)
         : undefined;
@@ -232,8 +260,8 @@ class CloudEngine extends Engine {
       } else if (elementData === null) {
         // A null element is an answer to this request, so its reason is
         // logged every time.
-        const reason = memberIgnoringCase(
-          cloudData, engine.dataKey + 'nullreason');
+        const reason = engine.hideSecrets(memberIgnoringCase(
+          cloudData, engine.dataKey + 'nullreason'));
         flowData.pipeline.log('error', engine.dataKey + ' not populated. ' +
           (reason || util.format(errorMessages.elementNullNoReason,
             productHint(flowData, engine.dataKey))));
@@ -243,7 +271,8 @@ class CloudEngine extends Engine {
           result[key] = new AspectPropertyValue();
 
           if (elementData[key + 'nullreason']) {
-            result[key].noValueMessage = elementData[key + 'nullreason'];
+            result[key].noValueMessage =
+              engine.hideSecrets(elementData[key + 'nullreason']);
           } else {
             result[key].value = value;
           }
