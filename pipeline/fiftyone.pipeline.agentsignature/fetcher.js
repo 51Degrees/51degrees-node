@@ -396,15 +396,23 @@ class Fetcher {
     } catch (reason) {
       return this.registryFailed(url, reasonText(reason));
     }
-    const refused = refusal(response, url);
-    if (refused !== null) {
-      return this.registryFailed(url, refused);
+    try {
+      if (response.status === undefined) {
+        return this.registryFailed(url, 'the fetch did not complete');
+      }
+      const refused = refusal(response, url);
+      if (refused !== null) {
+        return this.registryFailed(url, refused);
+      }
+      const body = this.readBody(response);
+      if (body === null) {
+        return this.registryFailed(url, 'the document was too long to read');
+      }
+      return parseRegistry(body.toString('utf8'));
+    } catch (error) {
+      // The client gave no response, or a body that holds no bytes.
+      return this.registryFailed(url, 'the fetch did not complete');
     }
-    const body = this.readBody(response);
-    if (body === null) {
-      return this.registryFailed(url, 'the document was too long to read');
-    }
-    return parseRegistry(body.toString('utf8'));
   }
 
   async send (url, accept, deadline) {

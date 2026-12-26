@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { Readable } = require('stream');
 const core = require('fiftyone.pipeline.core');
 const AgentSignatureElement = require('../agentSignatureElement');
 const { addressRefused } = require('../addressSafety');
@@ -269,6 +270,40 @@ describe('Reading the registries once', () => {
         : registryClient().get(request)
     });
     expect(warnings).toEqual([expect.stringContaining(REGISTRY_URL)]);
+  });
+});
+
+describe('A registry whose client gives no response that can be read', () => {
+  const FIRST_REGISTRY_URL = 'https://registry.example/first';
+  const answer = (body) => ({
+    status: 200, url: FIRST_REGISTRY_URL, headers: [], body
+  });
+
+  test.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['a number', 5],
+    ['an object', {}],
+    ['a body that is a number', answer(5)],
+    ['a body that is an object', answer({})],
+    ['a body that is a stream', answer(Readable.from([Buffer.from(CARD_URL)]))]
+  ])('is named in a warning, and the next is read, for %s', async (_, given) => {
+    const lines = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async (request) => request.url === FIRST_REGISTRY_URL
+          ? given
+          : registryClient().get(request)
+      },
+      registries: [FIRST_REGISTRY_URL, REGISTRY_URL],
+      clock: () => 1000
+    });
+    element._log = (level, message) => lines.push([level, message]);
+    const cards = await element.loadCards();
+    expect([...cards.keys()]).toEqual([DIRECTORY_URL]);
+    expect(lines).toEqual([['warn',
+      `The agent card registry at '${FIRST_REGISTRY_URL}' could not be read ` +
+      'because the fetch did not complete. The signature status is unaffected.']]);
   });
 });
 
