@@ -1633,6 +1633,16 @@ describe('DidClient verifyDetailed', () => {
     }
   });
 
+  test('hides the license key beside a sealed result of any length', async () => {
+    const sealed = 'Ab1.'.repeat(100000);
+    const { client } = verifyClient(400,
+      { errors: ['Refused ' + LICENCE + ' ' + sealed] }, { licenseKey: LICENCE });
+    const error = await client.redeem(fod, sealed)
+      .then(() => undefined, (e) => e);
+    expect(error).toBeInstanceOf(DidArgumentError);
+    expect(error.message).toBe('Refused (hidden) (hidden)');
+  });
+
   test('another status raises DidClientError with the licence key hidden', async () => {
     const masked = '(hidden)';
     const { client } = verifyClient(401, 'Refused ' + LICENCE, {

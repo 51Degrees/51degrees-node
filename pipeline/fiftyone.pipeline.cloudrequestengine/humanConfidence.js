@@ -263,14 +263,44 @@ function hide (text, withheld) {
       forms.push(secret, encodeURIComponent(secret));
     }
   }
-  if (forms.length === 0) {
-    return String(text);
-  }
   // Longer forms first, so a secret inside another is not left in part.
   forms.sort((a, b) => b.length - a.length);
-  return String(text).replace(new RegExp(forms
-    .map((form) => form.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))
-    .join('|'), 'gi'), hidden);
+  return replaceForms(String(text), forms, hidden);
+}
+
+/**
+ * The text with each form replaced, in upper or lower case. The forms are
+ * searched for and not made into an expression, because a sealed result can
+ * be any length, and the error for an expression that is too long quotes
+ * all of it.
+ *
+ * @param {string} text the text
+ * @param {string[]} forms the forms to find, none of them empty, the ones to
+ * find first before the others
+ * @param {string} replacement what to write in place of each
+ * @returns {string} the text without them
+ */
+function replaceForms (text, forms, replacement) {
+  // Only A to Z change, so each character stays at the same place.
+  const lower = (value) =>
+    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  let result = text;
+  for (const form of forms) {
+    const within = lower(result);
+    const sought = lower(form);
+    let kept = '';
+    let from = 0;
+    let at = within.indexOf(sought);
+    while (at !== -1) {
+      kept += result.slice(from, at) + replacement;
+      from = at + sought.length;
+      at = within.indexOf(sought, from);
+    }
+    if (from > 0) {
+      result = kept + result.slice(from);
+    }
+  }
+  return result;
 }
 
 /**

@@ -277,3 +277,11 @@ describe('a license key in an answer the engine reads', () => {
       expect(partsIn([logs, engine.errors])).toEqual([]);
     });
 });
+
+test('hides the license key beside a sealed result of any length', () => {
+  const { engine } = build(ANSWERS[0][1]);
+  const sealed = 'Ab1.'.repeat(100000);
+  expect(engine.hideSecrets(
+    'Refused ' + KEY.toLowerCase() + ' ' + sealed, [sealed]))
+    .toBe('Refused ' + HIDDEN + ' ' + HIDDEN);
+});
