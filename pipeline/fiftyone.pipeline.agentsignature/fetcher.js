@@ -421,13 +421,20 @@ class Fetcher {
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
     }
-    return this.client.get({
+    const end = this.monotonicClock() + timeout;
+    const response = await this.client.get({
       url,
       accept,
       userAgent: this.userAgent,
       timeout,
       maxResponseBytes: this.maxResponseBytes
     });
+    // A client that holds the thread answers before the timer that ends the
+    // fetch can run, so the time is checked here as well.
+    if (this.monotonicClock() >= end) {
+      throw new Error('the fetch timed out');
+    }
+    return response;
   }
 
   /**
@@ -560,7 +567,7 @@ function wasTried (reason) {
  * @returns {string|null} The reason, or null.
  */
 function refusal (response, url) {
-  if (response.status === undefined) {
+  if (response.status === undefined || response.status === null) {
     // The client answered with something that is not a response.
     return 'the fetch did not complete';
   }
