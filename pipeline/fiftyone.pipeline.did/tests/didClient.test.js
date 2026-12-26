@@ -1614,6 +1614,35 @@ describe('DidClient verifyDetailed', () => {
       .not.toContain(LICENCE);
   });
 
+  test.each([400, 401, 500])('hides each license key of several in any letter ' +
+    'case, for a %d', async (status) => {
+    for (const sent of ['FIRSTKEY1', 'secondkey2', 'firstkey1%2csecondkey2']) {
+      for (const body of [{ errors: ['Refused ' + sent] }, 'Refused ' + sent]) {
+        const { client } = verifyClient(status, body, {
+          licenseKey: 'FIRSTKEY1,SECONDKEY2'
+        });
+        for (const call of [
+          () => client.verifyDetailed(fod), () => client.redeem(fod, 'sealed')
+        ]) {
+          const error = await call().then(() => undefined, (e) => e);
+          expect(error).toBeInstanceOf(DidClientError);
+          expect(error.message).toContain('Refused (hidden)');
+          expect(error.message + error.body).not.toMatch(/key[12]/i);
+        }
+      }
+    }
+  });
+
+  test('hides the license key beside a sealed result of any length', async () => {
+    const sealed = 'Ab1.'.repeat(100000);
+    const { client } = verifyClient(400,
+      { errors: ['Refused ' + LICENCE + ' ' + sealed] }, { licenseKey: LICENCE });
+    const error = await client.redeem(fod, sealed)
+      .then(() => undefined, (e) => e);
+    expect(error).toBeInstanceOf(DidArgumentError);
+    expect(error.message).toBe('Refused (hidden) (hidden)');
+  });
+
   test('another status raises DidClientError with the licence key hidden', async () => {
     const masked = '(hidden)';
     const { client } = verifyClient(401, 'Refused ' + LICENCE, {
