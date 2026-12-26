@@ -107,7 +107,7 @@ describe('Looking up a directory', () => {
       // life of the process, and enough of them would refuse every fetch.
       const neverFetcher = {
         fetch: () => new Promise(() => {}),
-        timedOut: () => failed(1000, 'the fetch timed out')
+        abandoned: (attempt, reason) => failed(1000, reason)
       };
       const cache = newCache(neverFetcher, () => 1000, {
         times: {
@@ -219,6 +219,22 @@ describe('A fetch by a client that does not settle within the time limit', () =>
       expect(unanswered).toHaveLength(1);
       expect(lines).toEqual([line('warn', url)]);
     });
+});
+
+describe('A fetch by a client whose answer is not a response', () => {
+  test('is a warning naming the address', async () => {
+    const lines = [];
+    const fetcher = new Fetcher({
+      client: { get: async () => undefined },
+      clock: () => 1000,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const { resolved } = await newCache(fetcher, () => 1000).lookup(AGENT);
+    expect(resolved.failureReason).toBe('the fetch did not complete');
+    expect(lines).toEqual([['warn', expect.stringContaining(
+      `'${AGENT.keyUrl}' could not be read because the fetch did not complete`)]]);
+  });
 });
 
 describe('Ageing and refreshing', () => {

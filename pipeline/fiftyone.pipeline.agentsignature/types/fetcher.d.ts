@@ -42,30 +42,39 @@ export class Fetcher {
     maxResponseBytes: number;
     userAgent: string;
     log: Function;
-    warnedAddresses: Set<any>;
-    warnedSince: number;
+    warned: {
+        keys: Set<any>;
+        since: number;
+    };
+    warnedCards: {
+        keys: Set<any>;
+        since: number;
+    };
     /**
      * Fetch the keys at `url` for a member of type `agentType`, abandoning the
-     * fetch at `deadline`. Never throws on what the response holds, and gives a
-     * failed entry for anything that goes wrong.
+     * fetch at `deadline`. Gives a failed entry for anything that goes wrong, and
+     * rejects only where the client gives no response, or one that is not in the
+     * form it should be, which the caller logs through abandoned.
      *
      * @param {string} url The address to fetch.
      * @param {string} agentType The member type.
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds since the Unix epoch.
      * @param {object} [attempt] Given the address the fetch is on and the kind of
-     * document asked for there, for the caller to stop the fetch with timedOut.
+     * document asked for there, for a caller that gives the fetch up to pass to
+     * abandoned.
      * @returns {Promise<object>} The directory entry.
      */
     fetch(url: string, agentType: string, deadline: number, attempt?: object): Promise<object>;
     /**
-     * The entry for a fetch stopped at its time limit, once that has been logged.
-     * The fetch logs no failure of its own after this.
+     * The entry for a fetch the caller gives up, once that has been logged. The
+     * fetch is not canceled, but logs no failure of its own after this.
      *
      * @param {object} attempt The attempt given to fetch.
+     * @param {string} reason Why the fetch was given up.
      * @returns {object} The entry.
      */
-    timedOut(attempt: object): object;
+    abandoned(attempt: object, reason: string): object;
     /**
      * Read a directory the agent carried inline in a data: URI.
      *
@@ -95,9 +104,20 @@ export class Fetcher {
      *
      * @param {string} url The agent card's address.
      * @param {number} deadline The time the fetch is abandoned at.
+     * @param {object} [attempt] Given the address, for a caller that gives the
+     * fetch up to pass to cardFailed.
      * @returns {Promise<object|null>} The card, or null where it cannot be read.
      */
-    fetchCard(url: string, deadline: number): Promise<object | null>;
+    fetchCard(url: string, deadline: number, attempt?: object): Promise<object | null>;
+    /**
+     * No card, once the reason has been logged, the first time only.
+     *
+     * @param {object} attempt The attempt given to fetchCard.
+     * @param {string} reason Why the card could not be read.
+     * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
+     * @returns {null} No card.
+     */
+    cardFailed(attempt: object, reason: string, tried?: boolean): null;
     /**
      * Fetch an agent card. A card is read only from a 200 that was not redirected
      * and is within the response limit.
@@ -123,9 +143,11 @@ export class Fetcher {
      * @param {string} url The registry's address.
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds since the Unix epoch.
+     * @param {object} [attempt] Given the address, for a caller that gives the
+     * fetch up to pass to registryFailed.
      * @returns {Promise<string[]>} The card addresses, or none.
      */
-    fetchRegistry(url: string, deadline: number): Promise<string[]>;
+    fetchRegistry(url: string, deadline: number, attempt?: object): Promise<string[]>;
     send(url: any, accept: any, deadline: any): Promise<any>;
     /**
      * The body, or null where it is longer than the limit, whether the response
@@ -137,10 +159,10 @@ export class Fetcher {
     readBody(response: object): Buffer | null;
     /**
      * A failed directory entry, once the reason has been logged, unless the fetch
-     * was stopped, which was logged then.
+     * was given up, which was logged then.
      *
      * @param {object} attempt The address that was asked for, the kind of document
-     * it was asked for as, and whether the fetch was stopped.
+     * it was asked for as, and whether the fetch was given up.
      * @param {string} reason Why the directory could not be read.
      * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
@@ -159,19 +181,26 @@ export class Fetcher {
      * asked for, and the kind of document it was asked for as.
      * @param {string} reason Why it could not be read.
      * @param {boolean} tried Whether a fetch was tried.
+     * @param {{keys: Set<string>, since: number}} [warned] What has been warned
+     * of, and when the first of it was.
      */
     logUnread(message: string, attempt: {
         url: string;
         agentType: string;
-    }, reason: string, tried: boolean): void;
+    }, reason: string, tried: boolean, warned?: {
+        keys: Set<string>;
+        since: number;
+    }): void;
     /**
-     * No card addresses, once the reason has been logged.
+     * No card addresses, once the reason has been logged, the first time only.
      *
-     * @param {string} url The registry's address.
+     * @param {{url: string}} attempt The attempt given to fetchRegistry.
      * @param {string} reason Why the registry could not be read.
      * @returns {string[]} No addresses.
      */
-    registryFailed(url: string, reason: string): string[];
+    registryFailed(attempt: {
+        url: string;
+    }, reason: string): string[];
     /**
      * Log a directory whose key times were in milliseconds, which the drafts
      * give in seconds.
