@@ -188,6 +188,23 @@ describe('ECDSA P-256 verification', () => {
   });
 });
 
+describe('The length of a P-256 coordinate', () => {
+  test.each(['x', 'y'])('refuses a key whose %s is not 32 bytes', (name) => {
+    const base = Buffer.from('the bytes that were signed');
+    const { publicKey, privateKey } =
+      crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    const signature = crypto.sign('sha256', base,
+      { key: privateKey, dsaEncoding: 'ieee-p1363' });
+    const jwk = publicKey.export({ format: 'jwk' });
+    expect(verify('ecdsa-p256-sha256', base, signature, jwk)).toBe(true);
+    // A zero byte in front leaves the number the same, and not its length.
+    const longer = Buffer.concat(
+      [Buffer.alloc(1), Buffer.from(jwk[name], 'base64url')]);
+    expect(verify('ecdsa-p256-sha256', base, signature,
+      { ...jwk, [name]: longer.toString('base64url') })).toBe(false);
+  });
+});
+
 describe('The key type must match the algorithm', () => {
   const base = Buffer.from('the bytes that were signed');
 

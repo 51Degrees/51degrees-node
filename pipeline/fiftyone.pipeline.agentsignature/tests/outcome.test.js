@@ -505,3 +505,36 @@ describe('The wait for a registry card', () => {
     expect(findCardInRegistries).not.toHaveBeenCalled();
   });
 });
+
+describe('A P-256 key in the directory', () => {
+  const { publicKey, privateKey } =
+    crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'ec' };
+  const PARAMS = '("@authority" "signature-agent";key="agent1");' +
+    'created=1735689600;expires=4889289600;keyid="ec";tag="web-bot-auth"';
+  const signature = crypto.sign('sha256', Buffer.from(
+    '"@authority": example.com\n' +
+    '"signature-agent";key="agent1": "https://agent.parity.test"\n' +
+    '"@signature-params": ' + PARAMS),
+  { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
+  const outcomeOf = (key) => evaluate(ctx({
+    signatureText: `sig1=:${signature}:`,
+    inputText: 'sig1=' + PARAMS,
+    cache: {
+      lookup: async () => ({
+        resolved: succeeded(parseDirectory(JSON.stringify({ keys: [key] })), 0, null)
+      })
+    }
+  }));
+
+  test('verifies the signature made with it', async () => {
+    expect((await outcomeOf(jwk)).status).toBe('Verified');
+  });
+
+  test('is Invalid with a coordinate longer than 32 bytes', async () => {
+    const x = Buffer.concat([Buffer.alloc(1), Buffer.from(jwk.x, 'base64url')]);
+    const outcome = await outcomeOf({ ...jwk, x: x.toString('base64url') });
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('SignatureMismatch');
+  });
+});

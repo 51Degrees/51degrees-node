@@ -34,6 +34,9 @@ const HMAC_SHA256 = 'hmac-sha256';
 const MIN_RSA_MODULUS_BITS = 2048;
 const MAX_RSA_MODULUS_BITS = 8192;
 
+// The length of each coordinate of a P-256 key, in bytes.
+const P256_COORDINATE_BYTES = 32;
+
 /**
  * The RFC 7638 thumbprint of a JWK, which a signature's `keyid` may name in
  * place of the key's own `kid`. The OKP, EC and RSA key types each have their
@@ -165,6 +168,18 @@ function modulusLength (key) {
 }
 
 /**
+ * Whether a member of a P-256 key is a coordinate of the length RFC 7518
+ * sections 6.2.1.2 and 6.2.1.3 give it, which is exactly 32 bytes. A key with
+ * one of any other length cannot be read.
+ *
+ * @param {string} value The base64url text of the coordinate.
+ * @returns {boolean} Whether the coordinate has the right length.
+ */
+function isP256Coordinate (value) {
+  return Buffer.from(value, 'base64url').length === P256_COORDINATE_BYTES;
+}
+
+/**
  * Whether `signature` is a valid `algorithm` signature of `base` under `jwk`.
  * False for any failure, including a key that cannot be read, because a
  * signature that cannot be checked has not been checked.
@@ -213,7 +228,8 @@ function verify (algorithm, base, signature, jwk) {
         // RFC 9421 section 3.3.4: the signature is the raw r and s values,
         // not the DER encoding node reads by default. The key must be an
         // EC key on the P-256 curve.
-        if (jwk.kty !== 'EC' || jwk.crv !== 'P-256') {
+        if (jwk.kty !== 'EC' || jwk.crv !== 'P-256' ||
+            !isP256Coordinate(jwk.x) || !isP256Coordinate(jwk.y)) {
           return false;
         }
         return crypto.verify('sha256', base, {
