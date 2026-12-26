@@ -833,6 +833,65 @@ describe('Agent signature element logs an address that cannot be read', () => {
   });
 });
 
+describe('Agent signature element with a log listener that throws', () => {
+  const throwing = () => { throw new Error('the listener failed'); };
+  const answer = (url) => ({
+    status: 200,
+    url,
+    headers: [['Content-Type',
+      'application/http-message-signatures-directory+json']],
+    body: PARITY_DIRECTORY
+  });
+  const elementWith = (get) => new AgentSignatureElement({
+    httpClient: { get },
+    clock: () => 1735689600000 + 1000,
+    waitBudget: 500,
+    fetchTimeout: 40
+  });
+  const reasonFrom = async (pipeline) => {
+    const flowData = pipeline.createFlowData();
+    for (const key of Object.keys(PARITY_EVIDENCE)) {
+      flowData.evidence.add(key, PARITY_EVIDENCE[key]);
+    }
+    await flowData.process();
+    expect(errorKeys(flowData)).toEqual([]);
+    return reasonOf(flowData);
+  };
+
+  test('frees the place of a fetch stopped at its time limit', async () => {
+    const element = elementWith(() => new Promise(() => {}));
+    const pipeline = build(element);
+    pipeline.on('warn', throwing);
+    expect(await reasonFrom(pipeline)).toBe('DirectoryUnavailable');
+    expect(element.cache.running).toBe(0);
+  });
+
+  test('reads the keys once there is a place for the fetch', async () => {
+    const element = elementWith(async ({ url }) => answer(url));
+    const pipeline = build(element);
+    // The core package logs at this level too, which is not what is tested.
+    pipeline.on('debug', (message) => {
+      if (message.includes('key directory')) {
+        throwing();
+      }
+    });
+    const places = element.cache.maxFetchesRunning;
+    element.cache.maxFetchesRunning = 0;
+    expect(await reasonFrom(pipeline)).toBe('DirectoryUnavailable');
+    element.cache.maxFetchesRunning = places;
+    expect(await reasonFrom(pipeline)).toBe('Verified');
+  });
+
+  test('builds the pipeline where the element is out of place', async () => {
+    const pipeline = build(elementWith(async ({ url }) => answer(url)),
+      deviceElement());
+    const listener = jest.fn(throwing);
+    pipeline.on('warn', listener);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Agent signature element answers a request with no signature', () => {
   test('from the same values each time, which no reader can change', async () => {
     const element = new AgentSignatureElement();

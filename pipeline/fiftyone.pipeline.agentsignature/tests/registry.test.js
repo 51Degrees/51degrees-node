@@ -247,6 +247,20 @@ describe('Reading the registries once', () => {
       expect(warnings).toEqual([expect.stringContaining('40 ms')]);
     });
 
+  test('a log listener that throws does not end the reading', async () => {
+    const element = new AgentSignatureElement({
+      httpClient: registryClient(),
+      registries: ['https://registry.example/missing', REGISTRY_URL],
+      clock: () => 1735689600000 + 1000
+    });
+    const pipeline = new core.PipelineBuilder({
+      addJavaScriptBuilder: false
+    }).add(element).build();
+    pipeline.on('warn', () => { throw new Error('the listener failed'); });
+    const card = await element.findCardInRegistries(DIRECTORY_URL, 1000);
+    expect(card).toMatchObject({ clientName: 'Example Bot' });
+  });
+
   test('a registry that cannot be read is a warning naming it', async () => {
     const { warnings } = await read({
       get: async (request) => request.url === REGISTRY_URL

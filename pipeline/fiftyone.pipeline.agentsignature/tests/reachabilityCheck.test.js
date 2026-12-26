@@ -91,6 +91,16 @@ describe('Agent signature reachability check', () => {
       message.includes('could NOT reach'))).toBe(true);
   });
 
+  test('a check ends where the log listener throws', async () => {
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: unreachableClient()
+    });
+    const { pipeline } = buildWithLog(element);
+    pipeline.on('error', () => { throw new Error('the listener failed'); });
+    await expect(element.reachabilityCheckDone).resolves.toBeUndefined();
+  });
+
   test('a failed check leaves the warning for its address to a request', async () => {
     const element = new AgentSignatureElement({
       reachabilityCheckUrl: CHECK_URL,

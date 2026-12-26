@@ -392,7 +392,7 @@ class AgentSignatureElement extends FlowElement {
     if (misplaced !== null) {
       // Written once the pipeline is built, so a listener added to it then
       // reads the warning.
-      queueMicrotask(() => pipeline.log('warn', misplaced));
+      queueMicrotask(() => quietly(() => pipeline.log('warn', misplaced)));
     }
     if (this._registered) {
       return;
@@ -433,6 +433,18 @@ class AgentSignatureElement extends FlowElement {
     const wait = budget === undefined ? this.waitBudget : budget;
     const cards = await waitForCards(this._cardsByKeyUrl, wait);
     return cards === null ? null : (cards.get(keyUrl) || null);
+  }
+
+  /**
+   * Log a message to each pipeline the element is in. Most of what the element
+   * logs is written from a timer or while a fetch holds its place, so what a
+   * site's log listener throws is dropped, and the fetch finishes all the same.
+   *
+   * @param {string} type The log level.
+   * @param {*} message The message.
+   */
+  _log (type, message) {
+    quietly(() => super._log(type, message));
   }
 
   /**
@@ -544,6 +556,19 @@ class AgentSignatureElement extends FlowElement {
           loggable(entry.failureReason || 'no reason was given')));
       }
     })();
+  }
+}
+
+/**
+ * Write to a site's log, dropping what a listener of it throws.
+ *
+ * @param {Function} write Writes the message.
+ */
+function quietly (write) {
+  try {
+    write();
+  } catch (error) {
+    // The log that would carry this is the one that failed.
   }
 }
 
