@@ -249,29 +249,28 @@ class Transactions {
 }
 
 /**
- * Replaces each secret in a text, as written and URL encoded with upper or
- * lower case escapes, so a log entry or an error message holds none of it.
+ * Replaces each secret in a text, as written and URL encoded, in upper or
+ * lower case, so a log entry or an error message holds none of it.
  *
  * @param {string} text the text
  * @param {Array<string|undefined>} withheld the values to leave out
  * @returns {string} the text without them
  */
 function hide (text, withheld) {
-  let result = String(text);
   const forms = [];
   for (const secret of withheld) {
     if (typeof secret === 'string' && secret !== '') {
-      const encoded = encodeURIComponent(secret);
-      forms.push(secret, encoded, encoded.replace(
-        /%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()));
+      forms.push(secret, encodeURIComponent(secret));
     }
+  }
+  if (forms.length === 0) {
+    return String(text);
   }
   // Longer forms first, so a secret inside another is not left in part.
   forms.sort((a, b) => b.length - a.length);
-  for (const form of forms) {
-    result = result.split(form).join(hidden);
-  }
-  return result;
+  return String(text).replace(new RegExp(forms
+    .map((form) => form.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))
+    .join('|'), 'gi'), hidden);
 }
 
 /**

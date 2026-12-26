@@ -205,6 +205,15 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      */
     parseAnswer(text: string): any;
     /**
+     * A cloud response with the License Key left out of every string in it, at
+     * any depth, because a value or a reason can be sent to the page. The
+     * response is changed in place.
+     *
+     * @param {*} answer the response, parsed
+     * @returns {*} the response without the key
+     */
+    hideInAnswer(answer: any): any;
+    /**
      * The headers of a cloud response for an error to hold, with the License
      * Key left out of each value.
      *

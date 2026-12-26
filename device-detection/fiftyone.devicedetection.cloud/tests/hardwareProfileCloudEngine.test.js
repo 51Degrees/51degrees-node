@@ -154,10 +154,16 @@ describe('hardwareProfileCloudEngine', () => {
     });
 
     read(JSON.stringify({
-      hardware: { hardwarevendor: null, hardwarevendornullreason: `Not with the key ${key}.` }
+      hardware: {
+        hardwarevendor: null,
+        hardwarevendornullreason: `Not with the key ${key}.`,
+        profiles: [{ hardwarename: [`Name ${key.toLowerCase()}`] }]
+      }
     }));
     expect(data.contents.hardwarevendor.noValueMessage)
       .toBe('Not with the key [hidden].');
+    expect(data.contents.profiles[0].hardwarename.value)
+      .toEqual(['Name [hidden]']);
     expect(() => read(key)).toThrow('is not JSON');
   });
 });

@@ -79,10 +79,9 @@ class HardwareProfileData extends AspectDataDictionary {
  * for it.
  *
  * @param {object} hardware The 'hardware' section of the cloud response
- * @param {Function} hide Leaves the license key out of a reason
  * @returns {object} Property name to AspectPropertyValue
  */
-const buildAspectValues = function (hardware, hide) {
+const buildAspectValues = function (hardware) {
   const values = {};
 
   Object.entries(hardware).forEach(function ([key, value]) {
@@ -94,7 +93,7 @@ const buildAspectValues = function (hardware, hide) {
       const reason = hardware[key + NULL_REASON_SUFFIX];
 
       values[key] = (typeof reason === 'string' && reason.length > 0)
-        ? new AspectPropertyValue(hide(reason))
+        ? new AspectPropertyValue(reason)
         : new AspectPropertyValue();
     } else {
       values[key] = new AspectPropertyValue(null, value);
@@ -170,8 +169,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
     // with a companion '<name>nullreason' saying why there is no value.
     // Collect those so the reason can travel with every profile instead of
     // being thrown away.
-    const aspectValues = buildAspectValues(
-      hardware, (reason) => engine.hideSecrets(reason));
+    const aspectValues = buildAspectValues(hardware);
 
     const devices = [];
 

@@ -1333,6 +1333,29 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
+   * A cloud response with the License Key left out of every string in it, at
+   * any depth, because a value or a reason can be sent to the page. The
+   * response is changed in place.
+   *
+   * @param {*} answer the response, parsed
+   * @returns {*} the response without the key
+   */
+  hideInAnswer (answer) {
+    if (this.licenseKey === '') {
+      return answer;
+    }
+    if (typeof answer === 'string') {
+      return this.hideSecrets(answer);
+    }
+    if (answer !== null && typeof answer === 'object') {
+      for (const name of Object.keys(answer)) {
+        answer[name] = this.hideInAnswer(answer[name]);
+      }
+    }
+    return answer;
+  }
+
+  /**
    * The headers of a cloud response for an error to hold, with the License
    * Key left out of each value.
    *

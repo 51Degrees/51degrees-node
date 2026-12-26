@@ -186,8 +186,9 @@ class CloudEngine extends Engine {
   }
 
   /**
-   * A cloud response parsed from JSON, as the Cloud Request Engine parses
-   * it, so an error holds no part of the License Key.
+   * A cloud response parsed from JSON, with the License Key left out of its
+   * values, its reasons and any error, because the cloud's text can name the
+   * key it was sent.
    *
    * @param {string} text the response
    * @returns {*} the response parsed
@@ -195,22 +196,8 @@ class CloudEngine extends Engine {
   parseAnswer (text) {
     const request = this._cloudRequestEngine;
     return request && request.parseAnswer
-      ? request.parseAnswer(text)
+      ? request.hideInAnswer(request.parseAnswer(text))
       : JSON.parse(text);
-  }
-
-  /**
-   * A reason the cloud gave, with the License Key left out, because the
-   * cloud's text can name the key it was sent.
-   *
-   * @param {*} reason the reason, which may be absent
-   * @returns {*} the reason without the key
-   */
-  hideSecrets (reason) {
-    const request = this._cloudRequestEngine;
-    return typeof reason === 'string' && request && request.hideSecrets
-      ? request.hideSecrets(reason)
-      : reason;
   }
 
   /**
@@ -260,8 +247,8 @@ class CloudEngine extends Engine {
       } else if (elementData === null) {
         // A null element is an answer to this request, so its reason is
         // logged every time.
-        const reason = engine.hideSecrets(memberIgnoringCase(
-          cloudData, engine.dataKey + 'nullreason'));
+        const reason = memberIgnoringCase(
+          cloudData, engine.dataKey + 'nullreason');
         flowData.pipeline.log('error', engine.dataKey + ' not populated. ' +
           (reason || util.format(errorMessages.elementNullNoReason,
             productHint(flowData, engine.dataKey))));
@@ -272,7 +259,7 @@ class CloudEngine extends Engine {
 
           if (elementData[key + 'nullreason']) {
             result[key].noValueMessage =
-              engine.hideSecrets(elementData[key + 'nullreason']);
+              String(elementData[key + 'nullreason']);
           } else {
             result[key].value = value;
           }
