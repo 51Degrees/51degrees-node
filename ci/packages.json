@@ -46,6 +46,15 @@
     "Publish": true
   },
   {
+    "Name": "fiftyone.pipeline.agentsignature",
+    "Path": "pipeline/fiftyone.pipeline.agentsignature",
+    "Ignore": ["**/__tests__/**"],
+    "ExcludePaths": ["pipeline/fiftyone.pipeline.agentsignature/tests/fixtures"],
+    "DependsOn": ["fiftyone.pipeline.core"],
+    "FirstVersion": "1.0.0",
+    "Publish": true
+  },
+  {
     "Name": "fiftyone.devicedetection.shared",
     "Path": "device-detection/fiftyone.devicedetection.shared",
     "Ignore": ["**/__tests__/**"],
