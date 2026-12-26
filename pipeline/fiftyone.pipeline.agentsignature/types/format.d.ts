@@ -11,7 +11,8 @@ export function format(template: string, ...values: any[]): string;
  * Text from a request or a response as a log line carries it, on one line and
  * of a limited length. A quote mark, and a character that does not print, is
  * written as an escape, and a backslash as two, so an escape and the same
- * characters sent as text read apart.
+ * characters sent as text read apart. The text ends before the first character
+ * whose written form would pass the limit, so an escape is never cut in two.
  *
  * @param {string} text The text.
  * @returns {string} The text to log.

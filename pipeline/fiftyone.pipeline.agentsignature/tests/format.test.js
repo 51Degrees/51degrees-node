@@ -44,6 +44,11 @@ describe('Text from a request or a response in a log line', () => {
     expect(loggable('\n'.repeat(60))).toHaveLength(203);
   });
 
+  test.each(['\n', '\\', "'", '\u200b', '\u{1f600}'])(
+    'is cut before %j where its written form would pass 200 characters', (last) => {
+      expect(loggable('a'.repeat(199) + last)).toBe('a'.repeat(199) + '...');
+    });
+
   test('is put in a message as it is', () => {
     expect(format("'{0}' {1}", '{1}$&', 'x')).toBe("'{1}$&' x");
   });

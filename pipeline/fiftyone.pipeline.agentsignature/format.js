@@ -31,16 +31,22 @@ const ESCAPED = /[\p{C}\\']|(?! )\p{Z}/gu;
  * Text from a request or a response as a log line carries it, on one line and
  * of a limited length. A quote mark, and a character that does not print, is
  * written as an escape, and a backslash as two, so an escape and the same
- * characters sent as text read apart.
+ * characters sent as text read apart. The text ends before the first character
+ * whose written form would pass the limit, so an escape is never cut in two.
  *
  * @param {string} text The text.
  * @returns {string} The text to log.
  */
 function loggable (text) {
-  const escaped = String(text).replace(ESCAPED, escapeCharacter);
-  return escaped.length > MAXIMUM_LOGGED_CHARACTERS
-    ? escaped.substring(0, MAXIMUM_LOGGED_CHARACTERS) + '...'
-    : escaped;
+  let logged = '';
+  for (const character of String(text)) {
+    const written = character.replace(ESCAPED, escapeCharacter);
+    if (logged.length + written.length > MAXIMUM_LOGGED_CHARACTERS) {
+      return logged + '...';
+    }
+    logged += written;
+  }
+  return logged;
 }
 
 /**
