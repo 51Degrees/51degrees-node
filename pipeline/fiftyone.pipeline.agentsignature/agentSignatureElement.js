@@ -138,8 +138,8 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
-    // What was warned of is remembered by a clock that setting the system clock
-    // does not move.
+    // A clock that setting the system clock does not move limits each fetch, and
+    // says how long what was warned of is remembered.
     this.monotonicClock = options.monotonicClock || (() => performance.now());
     // A configuration read from text may give a number or a flag as a string,
     // so each is read for its type. A period or a size that cannot be used is
@@ -184,6 +184,7 @@ class AgentSignatureElement extends FlowElement {
     this.cache = options.cache || new DirectoryCache({
       fetcher: this.fetcher,
       clock: this.clock,
+      monotonicClock: this.monotonicClock,
       size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
       times: {
         lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),
@@ -493,7 +494,7 @@ class AgentSignatureElement extends FlowElement {
    */
   async loadCards () {
     const cards = new Map();
-    const deadline = this.clock() + this.fetchTimeout;
+    const deadline = this.monotonicClock() + this.fetchTimeout;
     const reading = {
       left: [...this.registries],
       registry: null,
@@ -546,7 +547,7 @@ class AgentSignatureElement extends FlowElement {
    * @returns {Promise<void>} Settles once the reading has ended.
    */
   async readRegistries (cards, deadline, reading) {
-    const ended = () => this.clock() >= deadline;
+    const ended = () => this.monotonicClock() >= deadline;
     while (reading.left.length > 0 && !ended()) {
       const url = reading.left.shift();
       reading.registry = {};
@@ -599,7 +600,7 @@ class AgentSignatureElement extends FlowElement {
       return;
     }
     this.reachabilityCheckDone = (async () => {
-      const deadline = this.clock() + this.fetchTimeout;
+      const deadline = this.monotonicClock() + this.fetchTimeout;
       const attempt = {};
       const entry = await fetchWithLimit(
         this.reachabilityFetcher.fetch(

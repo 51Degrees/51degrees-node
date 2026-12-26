@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const {
   MAXIMUM_TIMER_MS, MESSAGE_DIRECTORY_FETCH_FAILED
 } = require('./constants');
@@ -110,7 +111,10 @@ class DirectoryCache {
    * @param {object} options The cache's dependencies.
    * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
    * `logUnread` and `readInline`.
-   * @param {Function} [options.clock] Reads the time in milliseconds.
+   * @param {Function} [options.clock] Reads the time in milliseconds since the
+   * Unix epoch.
+   * @param {Function} [options.monotonicClock] Reads a time in milliseconds
+   * that setting the system clock does not move, which limits each fetch.
    * @param {number} options.size The most directories held.
    * @param {object} options.times The cache periods, all in milliseconds:
    * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -119,6 +123,7 @@ class DirectoryCache {
   constructor (options) {
     this.fetcher = options.fetcher;
     this.clock = options.clock || (() => Date.now());
+    this.monotonicClock = options.monotonicClock || (() => performance.now());
     this.size = Math.max(1, options.size);
     this.times = options.times;
     this.maxFetchesRunning = options.maxFetchesRunning === undefined
@@ -194,7 +199,7 @@ class DirectoryCache {
     }
     this.running++;
     try {
-      const deadline = this.clock() + this.times.fetchTimeout;
+      const deadline = this.monotonicClock() + this.times.fetchTimeout;
       // The fetch is bounded by the fetch timeout here as well as in the
       // client, so a client that never settles frees its slot all the same,
       // rather than holding it for the life of the process.

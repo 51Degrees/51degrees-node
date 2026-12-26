@@ -158,7 +158,7 @@ class Fetcher {
    * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
    * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-   * that setting the system clock does not move.
+   * that setting the system clock does not move, which limits each fetch.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
    * @param {Function} [options.log] Writes a message at a log level.
@@ -188,7 +188,7 @@ class Fetcher {
    * @param {string} url The address to fetch.
    * @param {string} agentType The member type.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address the fetch is on and the kind of
    * document asked for there, for a caller that gives the fetch up to pass to
    * abandoned.
@@ -384,7 +384,7 @@ class Fetcher {
    *
    * @param {string} url The registry's address.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address, for a caller that gives the
    * fetch up to pass to registryFailed.
    * @returns {Promise<string[]>} The card addresses, or none.
@@ -417,11 +417,10 @@ class Fetcher {
   }
 
   async send (url, accept, deadline) {
-    const timeout = deadline - this.clock();
+    const timeout = deadline - this.monotonicClock();
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
     }
-    const end = this.monotonicClock() + timeout;
     const response = await this.client.get({
       url,
       accept,
@@ -431,7 +430,7 @@ class Fetcher {
     });
     // A client that holds the thread answers before the timer that ends the
     // fetch can run, so the time is checked here as well.
-    if (this.monotonicClock() >= end) {
+    if (this.monotonicClock() >= deadline) {
       throw new Error('the fetch timed out');
     }
     return response;

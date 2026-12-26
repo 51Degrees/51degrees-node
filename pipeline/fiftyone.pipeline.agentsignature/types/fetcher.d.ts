@@ -19,7 +19,7 @@ export class Fetcher {
      * @param {Function} [options.clock] Reads the time in milliseconds since the
      * Unix epoch.
      * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-     * that setting the system clock does not move.
+     * that setting the system clock does not move, which limits each fetch.
      * @param {number} options.maxResponseBytes The most of a body that is read.
      * @param {string} [options.userAgent] The User-Agent header value.
      * @param {Function} [options.log] Writes a message at a log level.
@@ -59,7 +59,7 @@ export class Fetcher {
      * @param {string} url The address to fetch.
      * @param {string} agentType The member type.
      * @param {number} deadline The time the fetch is abandoned at, in
-     * milliseconds since the Unix epoch.
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address the fetch is on and the kind of
      * document asked for there, for a caller that gives the fetch up to pass to
      * abandoned.
@@ -142,7 +142,7 @@ export class Fetcher {
      *
      * @param {string} url The registry's address.
      * @param {number} deadline The time the fetch is abandoned at, in
-     * milliseconds since the Unix epoch.
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address, for a caller that gives the
      * fetch up to pass to registryFailed.
      * @returns {Promise<string[]>} The card addresses, or none.

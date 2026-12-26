@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const { Readable } = require('stream');
 const core = require('fiftyone.pipeline.core');
 const AgentSignatureElement = require('../agentSignatureElement');
@@ -126,7 +127,7 @@ describe('Reading a registry of agent cards', () => {
         client: registryClient(),
         maxResponseBytes: 65536
       });
-      const urls = await fetcher.fetchRegistry(REGISTRY_URL, Date.now() + 1000);
+      const urls = await fetcher.fetchRegistry(REGISTRY_URL, performance.now() + 1000);
       expect(urls).toEqual([CARD_URL]);
     });
 
@@ -140,7 +141,7 @@ describe('Reading a registry of agent cards', () => {
       })
     };
     const fetcher = new Fetcher({ client: redirected, maxResponseBytes: 65536 });
-    expect(await fetcher.fetchRegistry(REGISTRY_URL, Date.now() + 1000))
+    expect(await fetcher.fetchRegistry(REGISTRY_URL, performance.now() + 1000))
       .toEqual([]);
   });
 
@@ -151,9 +152,9 @@ describe('Reading a registry of agent cards', () => {
         maxResponseBytes: 65536
       });
       expect(await fetcher.fetchRegistry(
-        'https://registry.example/missing', Date.now() + 1000)).toEqual([]);
+        'https://registry.example/missing', performance.now() + 1000)).toEqual([]);
       expect(await fetcher.fetchRegistry(
-        'https://10.0.0.1/cards', Date.now() + 1000)).toEqual([]);
+        'https://10.0.0.1/cards', performance.now() + 1000)).toEqual([]);
     });
 
   test('a directory agent is described from a configured registry', async () => {
@@ -335,8 +336,9 @@ describe('The agent cards of a registry that cannot be read', () => {
   }));
 
   // An element over a registry that lists `urls`, whose cards are answered by
-  // `get`, and the lines it logs.
-  const reading = (urls, get, registries = [REGISTRY_URL], clock = () => 1000) => {
+  // `get`, and the lines it logs. The time limit is by `monotonicClock`.
+  const reading = (urls, get, registries = [REGISTRY_URL],
+    monotonicClock = () => 1000, clock = () => 1735689601000) => {
     const lines = [];
     const element = new AgentSignatureElement({
       httpClient: {
@@ -346,6 +348,7 @@ describe('The agent cards of a registry that cannot be read', () => {
       },
       registries,
       clock,
+      monotonicClock,
       fetchTimeout: 200
     });
     element._log = (level, message) => lines.push([level, message]);
@@ -360,10 +363,9 @@ describe('The agent cards of a registry that cannot be read', () => {
   test('are each a warning once an hour, and counted in one line each read', async () => {
     const urls = ['a', 'b', 'c', 'd', 'e'].map(cardUrl);
     const bad = [urls[0], urls[2], urls[4]];
-    const { element, lines } = reading(urls,
-      (url) => bad.includes(url) ? down() : card(url));
     let now = 5000;
-    element.fetcher.monotonicClock = () => now;
+    const { element, lines } = reading(urls,
+      (url) => bad.includes(url) ? down() : card(url), undefined, () => now);
     expect((await element.loadCards()).size).toBe(2);
     expect(lines).toEqual([
       ...bad.map((url) => unread('warn', url)), closing(3, 5)]);
@@ -451,11 +453,16 @@ describe('The agent cards of a registry that cannot be read', () => {
     'timeout ran out before it was read. The signature status is unaffected.'];
 
   // A client that holds the thread for `taken` as it answers for `slow`, so no
-  // timer runs before the answer. The time limit is 200.
-  const readingSlowly = async (slow, taken) => {
+  // timer runs before the answer. The time limit is 200. The system clock is
+  // moved by `step` as the first request is answered.
+  const readingSlowly = async (slow, taken, step = 0) => {
     let now = 1000;
+    let system = 1735689601000;
     const asked = [];
     const { element, lines } = reading([], (url) => {
+      if (asked.length === 0) {
+        system += step;
+      }
       asked.push(url);
       if (url === slow) {
         now += taken;
@@ -463,8 +470,7 @@ describe('The agent cards of a registry that cannot be read', () => {
       return url === NEXT_REGISTRY_URL
         ? ok(url, 'text/plain', cardUrl('a'))
         : card(url);
-    }, [NEXT_REGISTRY_URL], () => now);
-    element.fetcher.monotonicClock = () => now;
+    }, [NEXT_REGISTRY_URL], () => now, () => system);
     const cards = await element.loadCards();
     return { read: cards.size, asked, lines };
   };
@@ -485,6 +491,14 @@ describe('The agent cards of a registry that cannot be read', () => {
         ['warn', closing(1, 1)[1].replace(REGISTRY_URL, NEXT_REGISTRY_URL)]]
     });
   });
+
+  test.each([-3000, 3000])(
+    'have the same time limit where the system clock moves by %i after the registry', async (step) => {
+      expect((await readingSlowly(cardUrl('a'), 199, step)).read).toBe(1);
+      expect(await readingSlowly(cardUrl('a'), 200, step)).toMatchObject({
+        read: 0, asked: [NEXT_REGISTRY_URL, cardUrl('a')]
+      });
+    });
 
   test('are not counted where the registry answers at the time limit', async () => {
     expect(await readingSlowly(NEXT_REGISTRY_URL, 200)).toEqual({
