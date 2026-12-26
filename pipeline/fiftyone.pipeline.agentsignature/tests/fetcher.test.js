@@ -340,8 +340,10 @@ describe('Logging what a fetch found', () => {
   test.each([
     ['directory', 5, ''],
     ['directory', {}, ''],
+    ['directory', { status: null }, ''],
     ['cimd', 5, 'the agent card could not be read because '],
-    ['cimd', {}, 'the agent card could not be read because ']
+    ['cimd', {}, 'the agent card could not be read because '],
+    ['cimd', { status: null }, 'the agent card could not be read because ']
   ])('a %s answered with %j is a fetch that did not complete', async (type, given, before) => {
     const url = 'https://a.example/x';
     const logs = [];

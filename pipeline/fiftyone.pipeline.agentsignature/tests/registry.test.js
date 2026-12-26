@@ -303,6 +303,7 @@ describe('A registry whose client gives no response that can be read', () => {
     ['null', null],
     ['a number', 5],
     ['an object', {}],
+    ['a status of null', { status: null }],
     ['a body that is a number', answer(5)],
     ['a body that is an object', answer({})],
     ['a body that is a stream', answer(Readable.from([Buffer.from(CARD_URL)]))]

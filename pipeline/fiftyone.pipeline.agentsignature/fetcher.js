@@ -560,7 +560,7 @@ function wasTried (reason) {
  * @returns {string|null} The reason, or null.
  */
 function refusal (response, url) {
-  if (response.status === undefined) {
+  if (response.status === undefined || response.status === null) {
     // The client answered with something that is not a response.
     return 'the fetch did not complete';
   }
