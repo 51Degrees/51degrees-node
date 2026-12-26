@@ -517,9 +517,9 @@ describe('A P-256 key in the directory', () => {
     '"signature-agent";key="agent1": "https://agent.parity.test"\n' +
     '"@signature-params": ' + PARAMS),
   { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64');
-  const outcomeOf = (key) => evaluate(ctx({
+  const outcomeOf = (key, parameters = '') => evaluate(ctx({
     signatureText: `sig1=:${signature}:`,
-    inputText: 'sig1=' + PARAMS,
+    inputText: 'sig1=' + PARAMS + parameters,
     cache: {
       lookup: async () => ({
         resolved: succeeded(parseDirectory(JSON.stringify({ keys: [key] })), 0, null)
@@ -536,6 +536,16 @@ describe('A P-256 key in the directory', () => {
     const outcome = await outcomeOf({ ...jwk, x: x.toString('base64url') });
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('SignatureMismatch');
+  });
+
+  test.each([
+    ['p-256', '', ['Invalid', 'SignatureMismatch']],
+    ['p-256', ';alg="ecdsa-p256-sha256"', ['Invalid', 'SignatureMismatch']],
+    ['P-384', '', ['Unverified', 'UnsupportedAlgorithm']],
+    ['P-384', ';alg="ecdsa-p256-sha256"', ['Unverified', 'UnsupportedAlgorithm']]
+  ])('with crv %s and parameters "%s" is %j', async (crv, parameters, expected) => {
+    const outcome = await outcomeOf({ ...jwk, crv }, parameters);
+    expect([outcome.status, outcome.reason]).toEqual(expected);
   });
 });
 

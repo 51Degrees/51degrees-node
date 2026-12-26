@@ -100,10 +100,12 @@ function algorithmOfKey (key) {
       return key.crv === 'Ed25519'
         ? ED25519
         : (typeof key.crv === 'string' ? key.crv.toLowerCase() : null);
-    case 'EC':
-      return key.crv === 'P-256'
-        ? ECDSA_P256_SHA256
-        : (typeof key.crv === 'string' ? key.crv.toLowerCase() : null);
+    case 'EC': {
+      // The name of a curve has a case, so a key with P-256 written in another
+      // case is one that cannot be read, which the check finds.
+      const curve = typeof key.crv === 'string' ? key.crv.toLowerCase() : null;
+      return curve === 'p-256' ? ECDSA_P256_SHA256 : curve;
+    }
     case 'oct':
       return HMAC_SHA256;
     default:
