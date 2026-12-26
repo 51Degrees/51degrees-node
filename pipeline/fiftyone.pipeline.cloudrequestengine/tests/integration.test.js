@@ -22,6 +22,7 @@
 
 const path = require('path');
 const CloudRequestEngine = require('../cloudRequestEngine');
+const RequestClient = require('../requestClient');
 const keys = require('./liveCloudKeys');
 
 // CloudEngine does not use relative path to import module so update the module
@@ -42,6 +43,63 @@ const { PipelineBuilder } = require('fiftyone.pipeline.core');
 // These tests call the live cloud service, so each fails rather than
 // skips when no resource key is set.
 const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
+
+// These tests check what the service answers, not how fast, so they wait
+// longer than the Cloud Request Engine's 2 second default, which is the one
+// customers get and is left as it is. On 26 December 2026 the slowest of
+// 2,880 answers, 240 on each entry of ci/options.json, took 0.47 seconds. The
+// limit is about 20 times that, because one answer on 23 December took more
+// than 2 seconds, and how much more isn't known.
+const cloudTimeoutSeconds = 10;
+
+// A call waits for the two discovery requests, made together, and then for
+// its own. The longest test makes two calls, so it can wait for four time
+// limits in turn. The time limit of a test has to be longer than that, or it
+// would stop a slow request before the engine does.
+jest.setTimeout((4 * cloudTimeoutSeconds + 5) * 1000);
+
+// What each request of this file asked for, and how long it took.
+const requestTimes = [];
+
+/**
+ * Notes how long a request takes to be answered in full or to fail.
+ *
+ * @param {string} method the HTTP method
+ * @param {string} url the URL, whose query and resource key are left out
+ * @param {Function} send sends the request and returns its promise
+ * @returns {Promise<string>} the promise of the request
+ */
+const timed = function (method, url, send) {
+  const started = performance.now();
+  const note = (outcome) => {
+    const seconds = ((performance.now() - started) / 1000).toFixed(3);
+    const asked = url.split('?')[0].split(myResourceKey).join('<key>');
+    requestTimes.push(`${method} ${asked} ${outcome} in ${seconds} seconds`);
+  };
+  const request = send();
+  request.then(() => note('answered'), () => note('failed'));
+  return request;
+};
+
+/**
+ * The client the engine uses, which also notes the time of each request, so
+ * the time limit can be compared with what the service does on each system.
+ */
+class TimedRequestClient extends RequestClient {
+  get (url, ...rest) {
+    return timed('GET', url, () => super.get(url, ...rest));
+  }
+
+  post (url, ...rest) {
+    return timed('POST', url, () => super.post(url, ...rest));
+  }
+}
+
+afterAll(() => {
+  if (requestTimes.length > 0) {
+    console.log(requestTimes.join('\n'));
+  }
+});
 
 /**
  * Fails with the message for a missing key when no key is set.
@@ -65,7 +123,9 @@ const requireKey = function (product, asksFor) {
 test('valid response', async () => {
   requireKey('device', 'the IsMobile property of a User-Agent');
   const cloud = new CloudRequestEngine({
-    resourceKey: myResourceKey
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
   });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
@@ -90,7 +150,11 @@ test('valid response', async () => {
 test('post with sequence evidence', async () => {
   requireKey('device', 'device detection with sequence evidence');
 
-  const cloud = new CloudRequestEngine({ resourceKey: myResourceKey });
+  const cloud = new CloudRequestEngine({
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
+  });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
   const pipeline = new PipelineBuilder()
@@ -121,7 +185,9 @@ test('post with sequence evidence', async () => {
 const serverCall = async (requestedProperties, pageValues) => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
-    requestedProperties
+    requestedProperties,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
   });
   const pipeline = new PipelineBuilder()
     .add(cloud)
