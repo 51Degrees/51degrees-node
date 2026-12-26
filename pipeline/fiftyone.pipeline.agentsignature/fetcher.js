@@ -421,13 +421,20 @@ class Fetcher {
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
     }
-    return this.client.get({
+    const end = this.monotonicClock() + timeout;
+    const response = await this.client.get({
       url,
       accept,
       userAgent: this.userAgent,
       timeout,
       maxResponseBytes: this.maxResponseBytes
     });
+    // A client that holds the thread answers before the timer that ends the
+    // fetch can run, so the time is checked here as well.
+    if (this.monotonicClock() >= end) {
+      throw new Error('the fetch timed out');
+    }
+    return response;
   }
 
   /**

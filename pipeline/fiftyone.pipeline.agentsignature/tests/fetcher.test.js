@@ -360,6 +360,49 @@ describe('Logging what a fetch found', () => {
       expect.stringContaining(`'${url}' could not be read because ${reason}.`)]]);
   });
 
+  const SLOW_CARD = 'https://cards.example/slow';
+  const SLOW_CARD_KEYS = 'https://cards.example/slow-keys';
+
+  test.each([
+    ['A key directory', 'directory', URL_DIRECTORY, URL_DIRECTORY, ''],
+    ['An agent card', 'cimd', SLOW_CARD, SLOW_CARD,
+      'the agent card could not be read because '],
+    ['The keys an agent card names', 'cimd', SLOW_CARD, SLOW_CARD_KEYS, '']
+  ])('%s: an answer within the time limit is read, and one at it is not', async (_, type, url, slow, before) => {
+    const LIMIT = 1000;
+    let now = 5000;
+    let taken = LIMIT - 1;
+    const logs = [];
+    const fetcher = new Fetcher({
+      client: {
+        get: async (request) => {
+          if (request.url === slow) {
+            // Holds the thread, so no timer runs before the answer.
+            now += taken;
+          }
+          return directoryResponse({
+            url: request.url,
+            body: Buffer.from(request.url === SLOW_CARD
+              ? JSON.stringify({ client_id: SLOW_CARD, jwks_uri: SLOW_CARD_KEYS })
+              : DIRECTORY_JSON)
+          });
+        }
+      },
+      clock: () => now,
+      monotonicClock: () => now,
+      maxResponseBytes: 262144,
+      log: (level, message) => logs.push([level, message])
+    });
+    expect((await fetcher.fetch(url, type, now + LIMIT)).isSuccess).toBe(true);
+    expect(logs).toEqual([]);
+    taken = LIMIT;
+    const reason = `${before}the fetch timed out`;
+    expect(await fetcher.fetch(url, type, now + LIMIT))
+      .toMatchObject({ isSuccess: false, failureReason: reason });
+    expect(logs).toEqual([['warn', expect.stringContaining(
+      `'${slow}' could not be read because ${reason}.`)]]);
+  });
+
   test('the addresses warned of are forgotten after an hour', async () => {
     const HOUR = 60 * 60 * 1000;
     const START = 5000;

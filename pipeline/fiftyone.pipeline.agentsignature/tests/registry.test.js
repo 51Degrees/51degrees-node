@@ -450,6 +450,51 @@ describe('The agent cards of a registry that cannot be read', () => {
     `The agent card registry at '${url}' could not be read because the fetch ` +
     'timeout ran out before it was read. The signature status is unaffected.'];
 
+  // A client that holds the thread for `taken` as it answers for `slow`, so no
+  // timer runs before the answer. The time limit is 200.
+  const readingSlowly = async (slow, taken) => {
+    let now = 1000;
+    const asked = [];
+    const { element, lines } = reading([], (url) => {
+      asked.push(url);
+      if (url === slow) {
+        now += taken;
+      }
+      return url === NEXT_REGISTRY_URL
+        ? ok(url, 'text/plain', cardUrl('a'))
+        : card(url);
+    }, [NEXT_REGISTRY_URL], () => now);
+    element.fetcher.monotonicClock = () => now;
+    const cards = await element.loadCards();
+    return { read: cards.size, asked, lines };
+  };
+
+  test.each([['a card', cardUrl('a')], ['a registry', NEXT_REGISTRY_URL]])(
+    'are read where %s answers just within the time limit', async (_, slow) => {
+      expect(await readingSlowly(slow, 199)).toEqual({
+        read: 1, asked: [NEXT_REGISTRY_URL, cardUrl('a')], lines: []
+      });
+    });
+
+  test('count one that answers at the time limit', async () => {
+    expect(await readingSlowly(cardUrl('a'), 200)).toEqual({
+      read: 0,
+      asked: [NEXT_REGISTRY_URL, cardUrl('a')],
+      lines: [
+        unread('warn', cardUrl('a'), 'the fetch timed out'),
+        ['warn', closing(1, 1)[1].replace(REGISTRY_URL, NEXT_REGISTRY_URL)]]
+    });
+  });
+
+  test('are not counted where the registry answers at the time limit', async () => {
+    expect(await readingSlowly(NEXT_REGISTRY_URL, 200)).toEqual({
+      read: 0,
+      asked: [NEXT_REGISTRY_URL],
+      lines: [['warn', expect.stringContaining(
+        `'${NEXT_REGISTRY_URL}' could not be read because the fetch timed out.`)]]
+    });
+  });
+
   test.each([
     ['its card never answers', false],
     ['its card answers as the time is up', true]
