@@ -107,12 +107,14 @@ async function evaluate (context) {
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
 
+  const resolve = componentResolver(context.getEvidence, context.source);
   let firstTagged = null;
   for (const candidate of tagged) {
     const attempt = newOutcome();
     attempt.webBotAuth = outcome.webBotAuth;
     attempt.agent = outcome.agent;
-    const result = await evaluateCandidate(context, candidate, agents, attempt);
+    const result = await evaluateCandidate(
+      context, candidate, agents, resolve, attempt);
     if (result.status === C.STATUS_VERIFIED) {
       return result;
     }
@@ -135,10 +137,12 @@ async function evaluate (context) {
  * and settings.
  * @param {object} candidate The signature candidate to check.
  * @param {Array} agents The Signature-Agent members the request carries.
+ * @param {Function} resolve Resolves a covered component to its value.
  * @param {object} outcome The outcome being filled in and returned.
  * @returns {Promise<object>} The outcome, with its status and reason set.
  */
-async function evaluateCandidate (context, candidate, agents, outcome) {
+async function evaluateCandidate (
+  context, candidate, agents, resolve, outcome) {
   outcome.keyId = candidate.keyId;
   outcome.nonce = candidate.nonce;
   outcome.algorithm = candidate.algorithm;
@@ -192,17 +196,14 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED);
   }
 
-  // 7. The signature base must be rebuildable from the evidence held.
-  const resolve = componentResolver(context.getEvidence, context.source);
+  // 7. The signature base must be rebuildable from the evidence held, and no
+  // larger than the size the element checks.
   const base = buildSignatureBase(candidate, resolve);
-  if (base === null) {
-    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
-  }
-
-  // 7b. The element checks a base up to a set size. A larger base is left
-  // Unverified rather than checked.
-  if (Buffer.byteLength(base) > C.MAX_SIGNATURE_BASE_BYTES) {
+  if (base.tooLarge) {
     return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_BASE_TOO_LARGE);
+  }
+  if (base.text === null) {
+    return fail(outcome, C.STATUS_UNVERIFIED, C.REASON_COMPONENT_UNAVAILABLE);
   }
 
   // 8-9. Fetch the key directory. A request waits for its fetches for one
@@ -251,7 +252,7 @@ async function evaluateCandidate (context, candidate, agents, outcome) {
   }
 
   // 13. The signature must check out against the key.
-  if (!verify(algorithm.name, asciiBytes(base), candidate.signature, keyToJwk(key))) {
+  if (!verify(algorithm.name, asciiBytes(base.text), candidate.signature, keyToJwk(key))) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_SIGNATURE_MISMATCH);
   }
 

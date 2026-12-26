@@ -505,7 +505,10 @@ function verifyResponseSignature (url, response, body, directory) {
   const candidate = built.value;
   const base = buildSignatureBase(
     candidate, responseResolver(response, requestAuthority(url)));
-  if (base === null) {
+  if (base.tooLarge) {
+    return 'the response signature covered more than is checked';
+  }
+  if (base.text === null) {
     return 'a covered component of the response signature could not be rebuilt';
   }
   const key = findKey(directory, candidate.keyId || '');
@@ -515,7 +518,7 @@ function verifyResponseSignature (url, response, body, directory) {
   const jwk = keyToJwk(key);
   const algorithm = resolveAlgorithm(jwk, candidate.algorithm);
   if (!algorithm.supported ||
-      !verify(algorithm.name, asciiBytes(base), candidate.signature, jwk)) {
+      !verify(algorithm.name, asciiBytes(base.text), candidate.signature, jwk)) {
     return 'the response signature did not check out';
   }
   return null;

@@ -23,6 +23,13 @@
 const { tryParseDictionary } = require('./structuredFieldParser');
 const { serializeItem, serializeMember } = require('./structuredFieldSerializer');
 const { tryGetParameter, getStringOnlyParameter } = require('./structuredField');
+const { MAX_SIGNATURE_BASE_BYTES } = require('./constants');
+
+// The start of the last line of a signature base, which the signature
+// parameters follow, and the bytes a line holds beside its identifier and
+// value, being the colon and space between them and the newline after.
+const SIGNATURE_PARAMS_PREFIX = '"@signature-params": ';
+const LINE_SEPARATOR_BYTES = ': '.length + '\n'.length;
 
 // The evidence keys each source reads for the derived components, per RFC 9421.
 // A header request names the two signature headers under `header`, and the
@@ -98,7 +105,8 @@ function buildAuthority (host, scheme) {
 
 /**
  * Build a resolver that reads a covered component's value from the request
- * evidence `get` reads, under `source`.
+ * evidence `get` reads, under `source`. A header read as a dictionary is
+ * parsed once, however many of its members are covered.
  *
  * @param {(key: string) => (string|undefined)} get Reads an evidence value.
  * @param {object} source One of {@link HEADER_SOURCE} or {@link QUERY_SOURCE}.
@@ -107,6 +115,16 @@ function buildAuthority (host, scheme) {
  * is not available, so the whole base cannot be built.
  */
 function componentResolver (get, source) {
+  const dictionaries = new Map();
+  const dictionaryOf = (name, raw) => {
+    let parsed = dictionaries.get(name);
+    if (parsed === undefined) {
+      parsed = tryParseDictionary(raw);
+      dictionaries.set(name, parsed);
+    }
+    return parsed;
+  };
+
   const derived = (name, params) => {
     switch (name) {
       case '@authority':
@@ -180,7 +198,7 @@ function componentResolver (get, source) {
       if (keyLabel === null) {
         return null;
       }
-      const parsed = tryParseDictionary(raw);
+      const parsed = dictionaryOf(name, raw);
       if (!parsed.found) {
         return null;
       }
@@ -236,34 +254,47 @@ function coversAComponentTwice (candidate) {
 
 /**
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
- * component through `resolve`.
+ * component through `resolve`. The length is added up as each value is found
+ * and nothing is joined until it is known, so a base over the size the element
+ * checks is not built, and the components after the one that passes the limit
+ * are not read.
  *
  * @param {import('./signatureInput').SignatureCandidate} candidate The
  * signature whose base to build.
  * @param {Function} resolve Resolves a covered component to its value.
- * @returns {string|null} The signature base, or null where a component is
- * repeated or cannot be resolved, so the signature is reported unavailable.
+ * @returns {{ text: (string|null), tooLarge: boolean }} The signature base,
+ * or null text where a component is repeated or cannot be resolved, or where
+ * the base would hold more than MAX_SIGNATURE_BASE_BYTES, which `tooLarge`
+ * says.
  */
 function buildSignatureBase (candidate, resolve) {
+  const unavailable = { text: null, tooLarge: false };
+  const lastLine = SIGNATURE_PARAMS_PREFIX + candidate.signatureParams;
+  let length = Buffer.byteLength(lastLine);
   const lines = [];
   const seen = new Set();
   for (const component of candidate.coveredComponents) {
     if (typeof component.value !== 'string') {
-      return null;
+      return unavailable;
     }
     const identifier = serializeItem(component);
     if (seen.has(identifier)) {
-      return null;
+      return unavailable;
     }
     seen.add(identifier);
     const value = resolve(component);
     if (value === null || value === undefined) {
-      return null;
+      return unavailable;
+    }
+    length += Buffer.byteLength(identifier) + Buffer.byteLength(value) +
+      LINE_SEPARATOR_BYTES;
+    if (length > MAX_SIGNATURE_BASE_BYTES) {
+      return { text: null, tooLarge: true };
     }
     lines.push(identifier + ': ' + value);
   }
-  lines.push('"@signature-params": ' + candidate.signatureParams);
-  return lines.join('\n');
+  lines.push(lastLine);
+  return { text: lines.join('\n'), tooLarge: false };
 }
 
 /**

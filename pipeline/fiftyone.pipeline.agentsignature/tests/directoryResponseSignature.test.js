@@ -94,6 +94,18 @@ describe('A signed key directory response', () => {
   });
 });
 
+describe('A key directory response signature over the size checked', () => {
+  test('makes the directory unavailable', async () => {
+    const large = response({
+      input: SIGNATURE_INPUT.replace('"content-digest"', '"x-large"')
+    });
+    large.headers.push(['x-large', 'a'.repeat(64 * 1024)]);
+    const entry = await fetchWith(large);
+    expect(entry.isSuccess).toBe(false);
+    expect(entry.failureReason).toMatch(/more than is checked/);
+  });
+});
+
 describe('An unsigned or otherwise tagged directory response', () => {
   test('a response with no signature headers is accepted', async () => {
     const entry = await fetchWith(response({ signature: null, input: null }));
