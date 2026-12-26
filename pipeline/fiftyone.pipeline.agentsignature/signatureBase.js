@@ -96,6 +96,32 @@ function trimWhitespace (value) {
 }
 
 /**
+ * Text with the letters A to Z in lower case and every other character as it
+ * is, so a character outside ASCII does not become one inside it.
+ *
+ * @param {string} text The text.
+ * @returns {string} The text in lower case.
+ */
+function lowerCase (text) {
+  return text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+}
+
+/**
+ * Whether text holds only ASCII characters.
+ *
+ * @param {string} text The text.
+ * @returns {boolean} Whether every character is ASCII.
+ */
+function isAscii (text) {
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 127) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * The authority a signature binds: the host without case or a default port.
  * The port is stripped only where it is the scheme's own default, and the port
  * separator is searched for after the last `]` so an IPv6 host keeps its
@@ -109,12 +135,12 @@ function buildAuthority (host, scheme) {
   if (typeof host !== 'string') {
     return null;
   }
-  const lowered = trimWhitespace(host).toLowerCase();
+  const lowered = lowerCase(trimWhitespace(host));
   if (lowered === '') {
     return null;
   }
   const schemeText = typeof scheme === 'string' ? scheme : '';
-  const defaultPort = trimWhitespace(schemeText).toLowerCase() === 'http' ? ':80' : ':443';
+  const defaultPort = lowerCase(trimWhitespace(schemeText)) === 'http' ? ':80' : ':443';
   const afterBracket = lowered.lastIndexOf(']');
   const colon = lowered.indexOf(':', afterBracket + 1);
   if (colon !== -1 && lowered.slice(colon) === defaultPort) {
@@ -151,7 +177,7 @@ function componentResolver (get, source) {
         return buildAuthority(get(source.host), get(source.protocol));
       case '@scheme': {
         const scheme = get(source.protocol);
-        return typeof scheme === 'string' ? trimWhitespace(scheme).toLowerCase() : null;
+        return typeof scheme === 'string' ? lowerCase(trimWhitespace(scheme)) : null;
       }
       case '@method': {
         const method = get(source.method);
@@ -189,7 +215,7 @@ function componentResolver (get, source) {
             typeof path !== 'string' || typeof query !== 'string') {
           return null;
         }
-        const uri = trimWhitespace(scheme).toLowerCase() + '://' + authority +
+        const uri = lowerCase(trimWhitespace(scheme)) + '://' + authority +
           (path === '' ? '/' : path);
         return query === '' ? uri : uri + '?' + query;
       }
@@ -274,7 +300,9 @@ function coversAComponentTwice (candidate) {
 
 /**
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
- * component through `resolve`. The length is added up as each value is found
+ * component through `resolve`. A signature base is ASCII text, as RFC 9421
+ * section 2.5 has it, so a component whose value holds any other character
+ * cannot be rebuilt, and each character of the base is one byte. The length is added up as each value is found
  * and nothing is joined until it is known, so a base over the size the element
  * checks is not built, and the components after the one that passes the limit
  * are not read.
@@ -290,7 +318,7 @@ function coversAComponentTwice (candidate) {
 function buildSignatureBase (candidate, resolve) {
   const unavailable = { text: null, tooLarge: false };
   const lastLine = SIGNATURE_PARAMS_PREFIX + candidate.signatureParams;
-  let length = Buffer.byteLength(lastLine);
+  let length = lastLine.length;
   const lines = [];
   const seen = new Set();
   for (const component of candidate.coveredComponents) {
@@ -303,11 +331,10 @@ function buildSignatureBase (candidate, resolve) {
     }
     seen.add(identifier);
     const value = resolve(component);
-    if (value === null || value === undefined) {
+    if (value === null || value === undefined || !isAscii(value)) {
       return unavailable;
     }
-    length += Buffer.byteLength(identifier) + Buffer.byteLength(value) +
-      LINE_SEPARATOR_BYTES;
+    length += identifier.length + value.length + LINE_SEPARATOR_BYTES;
     if (length > MAX_SIGNATURE_BASE_BYTES) {
       return { text: null, tooLarge: true };
     }
@@ -318,19 +345,14 @@ function buildSignatureBase (candidate, resolve) {
 }
 
 /**
- * The bytes a signature is checked over: the base as ASCII, with any character
- * above 127 mapped to a question mark, as the reference encoders do.
+ * The bytes a signature is checked over, being one for each character of the
+ * base, because {@link buildSignatureBase} builds a base of ASCII alone.
  *
  * @param {string} base The signature base.
  * @returns {Buffer} The ASCII bytes of the base.
  */
 function asciiBytes (base) {
-  const out = Buffer.alloc(base.length);
-  for (let i = 0; i < base.length; i++) {
-    const code = base.charCodeAt(i);
-    out[i] = code > 127 ? 0x3f : code;
-  }
-  return out;
+  return Buffer.from(base, 'latin1');
 }
 
 module.exports = {

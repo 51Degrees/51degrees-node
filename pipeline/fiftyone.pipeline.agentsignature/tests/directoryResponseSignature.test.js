@@ -234,6 +234,6 @@ describe('White space around a covered response header', () => {
     const kept = await fetchWith(response(
       { 'content-digest': CONTENT_DIGEST + '\u00a0' }));
     expect(kept.isSuccess).toBe(false);
-    expect(kept.failureReason).toMatch(/did not check out/);
+    expect(kept.failureReason).toMatch(/could not be rebuilt/);
   });
 });

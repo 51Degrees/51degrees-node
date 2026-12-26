@@ -567,9 +567,11 @@ describe('White space around a covered value', () => {
   });
 
   test('is part of the value where it is any other character', async () => {
+    expect((await outcomeWith('https\v')).reason).toBe('SignatureMismatch');
+    // One outside ASCII cannot be in a signature base.
     const outcome = await outcomeWith('https\u00a0');
-    expect(outcome.status).toBe('Invalid');
-    expect(outcome.reason).toBe('SignatureMismatch');
+    expect(outcome.status).toBe('Unverified');
+    expect(outcome.reason).toBe('ComponentUnavailable');
   });
 });
 

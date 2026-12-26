@@ -198,10 +198,39 @@ describe('RFC 9421 signature base', () => {
       }
     });
 
-  test('non-ASCII characters map to a question mark in the signed bytes', () => {
-    const bytes = asciiBytes('aéb');
-    expect(Array.from(bytes)).toEqual([0x61, 0x3f, 0x62]);
+  test('the signed bytes are one for each character of the base', () => {
+    expect(Array.from(asciiBytes('a?b'))).toEqual([0x61, 0x3f, 0x62]);
   });
+
+  // U+212A is not ASCII, though its lower case is the letter k.
+  test.each(['\u00a0', '\u00e9', '\u212a', '\ud83d\ude00'])(
+    'a value holding %j cannot be rebuilt', (character) => {
+      const evidence = {
+        'header.host': 'agent.example',
+        'header.protocol': 'https',
+        'server.request-method': 'GET',
+        'server.request-path': '/a',
+        'server.request-query': 'b',
+        'header.signature-agent': '"https://agent.example"'
+      };
+      for (const [name, key] of [
+        ['@authority', 'header.host'],
+        ['@scheme', 'header.protocol'],
+        ['@method', 'server.request-method'],
+        ['@path', 'server.request-path'],
+        ['@query', 'server.request-query'],
+        ['@target-uri', 'server.request-query'],
+        ['@target-uri', 'header.host'],
+        ['host', 'header.host'],
+        ['signature-agent', 'header.signature-agent']
+      ]) {
+        const baseOf = (values) => buildSignatureBase(
+          candidate(`sig1=("${name}");created=1`, SIGNATURE), resolverFor(values));
+        expect(baseOf(evidence).text).not.toBeNull();
+        expect(baseOf({ ...evidence, [key]: 'x' + character + 'x' }))
+          .toEqual({ text: null, tooLarge: false });
+      }
+    });
 });
 
 describe('The size of a signature base', () => {
@@ -225,8 +254,9 @@ describe('The size of a signature base', () => {
       .toEqual({ text: null, tooLarge: true });
   });
 
-  test('a base is measured in bytes rather than characters', () => {
-    expect(queryOf('\u00e9'.repeat(MAX_BYTES / 2)).tooLarge).toBe(true);
+  test('a value that is not ASCII is unavailable before its length counts', () => {
+    expect(queryOf('\u00e9'.repeat(MAX_BYTES)))
+      .toEqual({ text: null, tooLarge: false });
   });
 
   test('the components after the one that passes the limit are not read', () => {
