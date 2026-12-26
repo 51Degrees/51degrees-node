@@ -157,15 +157,21 @@ class AgentSignatureElement extends FlowElement {
 
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
-    // an element built from a configuration works. The fetcher is kept so the
-    // reachability check and any configured registry can use it directly.
-    this.fetcher = new Fetcher({
+    // an element built from a configuration works. The fetcher is kept so any
+    // configured registry can use it directly.
+    const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
       maxResponseBytes: sizeOf(
-        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES),
+        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
+    };
+    this.fetcher = new Fetcher({
+      ...fetching,
       log: (level, message) => this._log(level, message)
     });
+    // The reachability check logs its own result, so its fetch logs nothing and
+    // leaves the warning for its address to the requests.
+    this.reachabilityFetcher = new Fetcher(fetching);
 
     // A directory cache may be given in for testing; otherwise one is built
     // over the fetcher.
@@ -508,7 +514,8 @@ class AgentSignatureElement extends FlowElement {
       const deadline = this.clock() + this.fetchTimeout;
       let entry;
       try {
-        entry = await this.fetcher.fetch(url, AGENT_TYPE_DIRECTORY, deadline);
+        entry = await this.reachabilityFetcher.fetch(
+          url, AGENT_TYPE_DIRECTORY, deadline);
       } catch (error) {
         this._log('error', format(C.MESSAGE_REACHABILITY_BAD, url, error.message));
         return;

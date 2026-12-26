@@ -91,6 +91,34 @@ describe('Agent signature reachability check', () => {
       message.includes('could NOT reach'))).toBe(true);
   });
 
+  test('a failed check leaves the warning for its address to a request', async () => {
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: unreachableClient(),
+      clock: () => 1735689601000
+    });
+    const { pipeline, logs } = buildWithLog(element);
+    await element.reachabilityCheckDone;
+    expect(logs.error).toHaveLength(1);
+    expect(logs.warn).toEqual([]);
+    const flowData = pipeline.createFlowData();
+    for (const [key, value] of Object.entries({
+      'header.host': 'example.com',
+      'header.protocol': 'https',
+      'header.signature-agent': 'agent1="https://agent.example"',
+      'header.signature-input':
+        'sig1=("@authority" "signature-agent";key="agent1");created=1735689600;' +
+        'expires=4889289600;keyid="k1";tag="web-bot-auth"',
+      'header.signature': 'sig1=:AAAA:'
+    })) {
+      flowData.evidence.add(key, value);
+    }
+    await flowData.process();
+    expect(flowData.get('agent-signature').get('agentsignaturereason').value)
+      .toBe('DirectoryUnavailable');
+    expect(logs.warn).toEqual([expect.stringContaining(`'${CHECK_URL}'`)]);
+  });
+
   test('with no address configured nothing is fetched and nothing is logged',
     async () => {
       const element = new AgentSignatureElement({

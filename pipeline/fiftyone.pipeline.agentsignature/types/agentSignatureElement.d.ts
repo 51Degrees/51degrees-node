@@ -20,6 +20,7 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
     waitBudget: number;
     fetchTimeout: number;
     fetcher: Fetcher;
+    reachabilityFetcher: Fetcher;
     cache: any;
     reachabilityCheckUrl: any;
     reachabilityCheckDone: Promise<void>;
