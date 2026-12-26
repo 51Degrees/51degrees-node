@@ -20,6 +20,8 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
+
 const { Fetcher } = require('../fetcher');
 
 // The published Web Bot Auth directory response test vector: a key directory
@@ -236,4 +238,46 @@ describe('White space around a covered response header', () => {
     expect(kept.isSuccess).toBe(false);
     expect(kept.failureReason).toMatch(/could not be rebuilt/);
   });
+});
+
+describe('A parameter of a covered component of a directory response', () => {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const body = JSON.stringify({
+    keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1' }]
+  });
+  const digest = 'sha-256=:' +
+    crypto.createHash('sha256').update(body).digest('base64') + ':';
+
+  // Fetch a directory whose response signature is good over each value as it
+  // was sent, with the given parameters on the two components it covers.
+  const fetchCovering = (authorityParameters, digestParameters) => {
+    const components = [
+      ['"@authority";req' + authorityParameters, 'signature-agent.test'],
+      ['"content-digest"' + digestParameters, digest]
+    ];
+    const params = '(' + components.map(([name]) => name).join(' ') +
+      ');created=1735689600;keyid="k1";alg="ed25519";' +
+      'tag="http-message-signatures-directory"';
+    const base = components.map(([name, value]) => `${name}: ${value}\n`).join('') +
+      '"@signature-params": ' + params;
+    const signature = crypto.sign(null, Buffer.from(base), privateKey);
+    return fetchWith(response({
+      'content-digest': digest,
+      input: 'sig1=' + params,
+      signature: 'sig1=:' + signature.toString('base64') + ':'
+    }, body));
+  };
+
+  test('is not needed for the response to be read', async () => {
+    expect((await fetchCovering('', '')).isSuccess).toBe(true);
+  });
+
+  test.each([';sf', ';bs', ';tr', ';sf=?0'])(
+    'makes the directory unavailable where it is %s', async (parameter) => {
+      for (const parameters of [[parameter, ''], ['', parameter]]) {
+        const entry = await fetchCovering(...parameters);
+        expect(entry.isSuccess).toBe(false);
+        expect(entry.failureReason).toMatch(/could not be rebuilt/);
+      }
+    });
 });

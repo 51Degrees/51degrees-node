@@ -633,6 +633,12 @@ function responseResolver (response, authority) {
       return null;
     }
     const params = component.parameters || [];
+    // The strict serialization, byte serialization and trailers forms are not
+    // supported, so a component of any kind that asks for one cannot be
+    // rebuilt.
+    if (['sf', 'bs', 'tr'].some((form) => hasParameter(params, form))) {
+      return null;
+    }
     const name = component.value;
     if (name === '@authority') {
       return hasParameter(params, 'req') ? authority : null;
