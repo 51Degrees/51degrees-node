@@ -39,7 +39,8 @@ const {
   asciiBytes
 } = require('./signatureBase');
 const { resolveAlgorithm, verify } = require('./verify');
-const { TAG_DIRECTORY } = require('./constants');
+const { format } = require('./format');
+const C = require('./constants');
 
 // The status a directory response must have, and the media type a set of keys
 // named directly may use in place of the directory media type.
@@ -152,6 +153,7 @@ class Fetcher {
    * Unix epoch.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
+   * @param {Function} [options.log] Writes a message at a log level.
    */
   constructor (options) {
     this.client = options.client;
@@ -159,6 +161,7 @@ class Fetcher {
     this.maxResponseBytes = options.maxResponseBytes;
     this.userAgent = options.userAgent ||
       'fiftyone.pipeline.agentsignature';
+    this.log = options.log || (() => {});
   }
 
   /**
@@ -185,15 +188,19 @@ class Fetcher {
   /**
    * Read a directory the agent carried inline in a data: URI.
    *
-   * @param {string} url The data: URI, used only in a log line.
+   * @param {string} url The data: URI.
    * @param {Buffer} content The directory bytes.
    * @returns {object} The directory entry.
    */
   readInline (url, content) {
+    // The address is the whole key set, so a log line says what it is instead.
+    const name = 'data:';
     const directory = parseDirectory(content.toString('utf8'));
-    return directory === null
-      ? this.failed(url, 'the directory could not be read')
-      : succeeded(directory, this.clock(), null);
+    if (directory === null) {
+      return this.failed(name, 'the directory could not be read');
+    }
+    this.logKeyTimes(name, directory);
+    return succeeded(directory, this.clock(), null);
   }
 
   async fetchDirectory (url, agentType, deadline, card) {
@@ -203,13 +210,9 @@ class Fetcher {
     } catch (reason) {
       return this.failed(url, reasonText(reason));
     }
-    if (response.status !== STATUS_OK) {
-      return this.failed(url, `the response status was ${response.status}`);
-    }
-    // The well known path is what ties a key set to a domain, so a response
-    // from anywhere else is not the document asked for.
-    if (wasRedirected(response, url)) {
-      return this.failed(url, 'the request was redirected');
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.failed(url, refused);
     }
     const type = mediaType(response);
     if (!isAcceptableMediaType(type, agentType)) {
@@ -227,6 +230,7 @@ class Fetcher {
     if (reason !== null) {
       return this.failed(url, reason);
     }
+    this.logKeyTimes(url, directory);
     return succeeded(directory, this.clock(), maxAge(response), card || null);
   }
 
@@ -245,6 +249,7 @@ class Fetcher {
       return this.failed(url, 'the agent card could not be read');
     }
     if (card.jwks !== null) {
+      this.logKeyTimes(url, card.jwks);
       return succeeded(card.jwks, this.clock(), null, card);
     }
     if (card.jwksUri === null || card.jwksUri === '') {
@@ -271,16 +276,20 @@ class Fetcher {
     try {
       response = await this.send(url, JSON_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return null;
+      return this.cardFailed(url, reasonText(reason));
     }
-    if (response.status !== STATUS_OK || wasRedirected(response, url)) {
-      return null;
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.cardFailed(url, refused);
     }
     const body = this.readBody(response);
     if (body === null) {
-      return null;
+      return this.cardFailed(url, 'the document was too long to read');
     }
-    return parseAgentCard(body.toString('utf8'), url);
+    const card = parseAgentCard(body.toString('utf8'), url);
+    return card === null
+      ? this.cardFailed(url, 'the card could not be read')
+      : card;
   }
 
   /**
@@ -297,20 +306,21 @@ class Fetcher {
    */
   async fetchRegistry (url, deadline) {
     if (!isSafeUrl(url)) {
-      return [];
+      return this.registryFailed(url, 'the address may not be fetched');
     }
     let response;
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return [];
+      return this.registryFailed(url, reasonText(reason));
     }
-    if (response.status !== STATUS_OK || wasRedirected(response, url)) {
-      return [];
+    const refused = refusal(response, url);
+    if (refused !== null) {
+      return this.registryFailed(url, refused);
     }
     const body = this.readBody(response);
     if (body === null) {
-      return [];
+      return this.registryFailed(url, 'the document was too long to read');
     }
     return parseRegistry(body.toString('utf8'));
   }
@@ -350,9 +360,70 @@ class Fetcher {
     return body.length > this.maxResponseBytes ? null : body;
   }
 
+  /**
+   * A failed directory entry, once the reason has been logged.
+   *
+   * @param {string} url The address that was asked for.
+   * @param {string} reason Why the directory could not be read.
+   * @returns {object} The entry.
+   */
   failed (url, reason) {
+    this.log('warn', format(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason));
     return failed(this.clock(), reason);
   }
+
+  /**
+   * No card, once the reason has been logged.
+   *
+   * @param {string} url The card's address.
+   * @param {string} reason Why the card could not be read.
+   * @returns {null} No card.
+   */
+  cardFailed (url, reason) {
+    this.log('warn', format(C.MESSAGE_CARD_FETCH_FAILED, url, reason));
+    return null;
+  }
+
+  /**
+   * No card addresses, once the reason has been logged.
+   *
+   * @param {string} url The registry's address.
+   * @param {string} reason Why the registry could not be read.
+   * @returns {string[]} No addresses.
+   */
+  registryFailed (url, reason) {
+    this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED, url, reason));
+    return [];
+  }
+
+  /**
+   * Log a directory whose key times were in milliseconds, which the drafts
+   * give in seconds.
+   *
+   * @param {string} url The address the directory came from.
+   * @param {object} directory The directory.
+   */
+  logKeyTimes (url, directory) {
+    if (directory.timesInMilliseconds) {
+      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, url));
+    }
+  }
+}
+
+/**
+ * Why a response is not the document asked for, or null where it is. A
+ * document is read only from a 200 at the address asked for, because the
+ * address is what ties a key set or a card to its agent.
+ *
+ * @param {object} response The response.
+ * @param {string} url The address asked for.
+ * @returns {string|null} The reason, or null.
+ */
+function refusal (response, url) {
+  if (response.status !== STATUS_OK) {
+    return `the response status was ${response.status}`;
+  }
+  return wasRedirected(response, url) ? 'the request was redirected' : null;
 }
 
 /**
@@ -493,7 +564,7 @@ function verifyResponseSignature (url, response, body, directory) {
   const built = tryBuildDirectoryCandidate(
     input.value,
     signature !== null && signature.found ? signature.value : null,
-    TAG_DIRECTORY);
+    C.TAG_DIRECTORY);
   if (!built.directory) {
     return null;
   }

@@ -209,3 +209,50 @@ describe('Reading a registry of agent cards', () => {
     expect(askedRegistry).toBe(false);
   });
 });
+
+describe('Reading the registries once', () => {
+  const read = async (client, options = {}) => {
+    const element = new AgentSignatureElement({
+      httpClient: client,
+      registries: [REGISTRY_URL],
+      clock: () => 1735689600000 + 1000,
+      waitBudget: 200,
+      fetchTimeout: 40,
+      ...options
+    });
+    const pipeline = new core.PipelineBuilder({
+      addJavaScriptBuilder: false
+    }).add(element).build();
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    for (const key of Object.keys(EVIDENCE)) {
+      flowData.evidence.add(key, EVIDENCE[key]);
+    }
+    await flowData.process();
+    expect(propertyOf(flowData, 'agentsignature')).toBe('Verified');
+    return { element, flowData, warnings };
+  };
+
+  test('a client that never answers ends at the fetch timeout, with a warning',
+    async () => {
+      const { element, flowData, warnings } = await read({
+        get: (request) => request.url === REGISTRY_URL
+          ? new Promise(() => {})
+          : registryClient().get(request)
+      });
+      expect(propertyOf(flowData, 'agentsignaturename')).toBeNull();
+      // The reading has ended, so a later request does not wait for it.
+      expect((await element._cardsByKeyUrl).size).toBe(0);
+      expect(warnings).toEqual([expect.stringContaining('40 ms')]);
+    });
+
+  test('a registry that cannot be read is a warning naming it', async () => {
+    const { warnings } = await read({
+      get: async (request) => request.url === REGISTRY_URL
+        ? { status: 500, url: request.url, headers: [], body: '' }
+        : registryClient().get(request)
+    });
+    expect(warnings).toEqual([expect.stringContaining(REGISTRY_URL)]);
+  });
+});

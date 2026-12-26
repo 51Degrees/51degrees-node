@@ -181,3 +181,52 @@ describe('Reading an inline directory', () => {
     expect(entry.isSuccess).toBe(false);
   });
 });
+
+describe('Logging what a fetch found', () => {
+  const CARD_URL = 'https://cards.example/bot';
+  const fetchLogged = async (response, act) => {
+    const logs = [];
+    const fetcher = new Fetcher({
+      client: clientReturning(response),
+      clock: () => 1000,
+      maxResponseBytes: 262144,
+      log: (level, message) => logs.push([level, message])
+    });
+    await act(fetcher);
+    return logs;
+  };
+
+  test('a directory that cannot be read is a warning with the reason', async () => {
+    const logs = await fetchLogged(directoryResponse({ status: 503 }),
+      (fetcher) => fetcher.fetch(URL_DIRECTORY, 'directory', 9999));
+    expect(logs).toEqual([['warn', expect.stringContaining(
+      `'${URL_DIRECTORY}' could not be read because the response status was 503`)]]);
+  });
+
+  test('a card that cannot be read is a warning with the reason', async () => {
+    const logs = await fetchLogged({ status: 200, url: CARD_URL, headers: [], body: '{}' },
+      (fetcher) => fetcher.fetchCard(CARD_URL, 9999));
+    expect(logs).toEqual([['warn', expect.stringContaining(
+      `'${CARD_URL}' could not be read because the card could not be read`)]]);
+  });
+
+  test('a registry that cannot be read is a warning with the reason', async () => {
+    const logs = await fetchLogged({ status: 404, url: CARD_URL, headers: [], body: '' },
+      (fetcher) => fetcher.fetchRegistry(CARD_URL, 9999));
+    expect(logs).toEqual([['warn', expect.stringContaining(
+      `registry at '${CARD_URL}' could not be read because the response status was 404`)]]);
+  });
+
+  test('key times in milliseconds are a debug message', async () => {
+    const inMilliseconds = DIRECTORY_JSON.replace('"kid":"k"', '"kid":"k","nbf":1700000000000');
+    const logs = await fetchLogged(
+      directoryResponse({ body: Buffer.from(inMilliseconds) }),
+      (fetcher) => fetcher.fetch(URL_DIRECTORY, 'directory', 9999));
+    expect(logs).toEqual([['debug', expect.stringContaining('milliseconds')]]);
+  });
+
+  test('a directory read with nothing amiss writes nothing', async () => {
+    expect(await fetchLogged(directoryResponse(),
+      (fetcher) => fetcher.fetch(URL_DIRECTORY, 'directory', 9999))).toEqual([]);
+  });
+});

@@ -34,6 +34,8 @@ const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const { HMAC_SHA256 } = require('./verify');
+const { format } = require('./format');
 const C = require('./constants');
 
 /**
@@ -144,7 +146,8 @@ class AgentSignatureElement extends FlowElement {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
       maxResponseBytes: sizeOf(
-        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
+        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES),
+      log: (level, message) => this._log(level, message)
     });
 
     // A directory cache may be given in for testing; otherwise one is built
@@ -188,6 +191,9 @@ class AgentSignatureElement extends FlowElement {
       }
     }
     this._cardsByKeyUrl = null;
+
+    // The key ids a shared secret warning has been written for.
+    this._sharedSecretKeys = new Set();
 
     this.registrationCallbacks.push((pipeline) => this.onRegistered(pipeline));
 
@@ -280,6 +286,9 @@ class AgentSignatureElement extends FlowElement {
         findCardInRegistries: (keyUrl, budget) =>
           this.findCardInRegistries(keyUrl, budget)
       });
+      if (outcome.reason === C.REASON_UNSUPPORTED_ALGORITHM) {
+        this.reportSharedSecret(outcome.algorithm, outcome.keyId);
+      }
     }
 
     flowData.setElementData(new ElementDataDictionary({
@@ -378,39 +387,67 @@ class AgentSignatureElement extends FlowElement {
   }
 
   /**
+   * Warn once for each key id of a signature made with a shared secret, which
+   * the protocol forbids and which points at a misconfigured agent.
+   *
+   * @param {string} algorithm The algorithm the signature was made with.
+   * @param {string} keyId The key id the signature named.
+   */
+  reportSharedSecret (algorithm, keyId) {
+    if (algorithm === HMAC_SHA256 &&
+        this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
+        !this._sharedSecretKeys.has(keyId)) {
+      this._sharedSecretKeys.add(keyId);
+      this._log('warn', format(C.MESSAGE_SHARED_SECRET, algorithm, keyId));
+    }
+  }
+
+  /**
    * Read every configured registry and the cards it lists, one after another,
    * sharing one time limit, into a map from the address a card's keys are at to
-   * the card. A registry or card that cannot be read is skipped, because a card
-   * only adds description to a result that is already decided.
+   * the card. A registry or card that cannot be read is logged and skipped,
+   * because a card only adds description to a result that is already decided.
+   * The time limit holds for a client that never answers as well, and a warning
+   * says where it cut the reading short.
    *
    * @returns {Promise<Map<string, object>>} The cards, by key address.
    */
   async loadCards () {
     const cards = new Map();
     const deadline = this.clock() + this.fetchTimeout;
-    try {
-      for (const registry of this.registries) {
-        if (this.clock() >= deadline) {
-          break;
-        }
-        const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
-        for (const cardUrl of cardUrls) {
-          if (this.clock() >= deadline) {
-            break;
-          }
-          const card = await this.fetcher.fetchCard(cardUrl, deadline);
-          if (card !== null && card.jwksUri) {
-            cards.set(card.jwksUri, card);
-          }
-        }
-      }
-    } catch (error) {
-      this._log('warn', format(
-        C.MESSAGE_REGISTRY_FETCH_FAILED,
-        this.registries.join(', '),
-        error.message));
+    const finished = await settlesWithin(
+      this.readRegistries(cards, deadline), this.fetchTimeout);
+    if (!finished) {
+      this._log('warn',
+        format(C.MESSAGE_REGISTRIES_CUT_SHORT, this.fetchTimeout));
     }
     return cards;
+  }
+
+  /**
+   * Read the registries and their cards into `cards` until the deadline.
+   *
+   * @param {Map<string, object>} cards The cards read, by key address.
+   * @param {number} deadline The time the reading is abandoned at.
+   * @returns {Promise<boolean>} Whether everything listed was asked for.
+   */
+  async readRegistries (cards, deadline) {
+    for (const registry of this.registries) {
+      if (this.clock() >= deadline) {
+        return false;
+      }
+      const cardUrls = await this.fetcher.fetchRegistry(registry, deadline);
+      for (const cardUrl of cardUrls) {
+        if (this.clock() >= deadline) {
+          return false;
+        }
+        const card = await this.fetcher.fetchCard(cardUrl, deadline);
+        if (card !== null && card.jwksUri) {
+          cards.set(card.jwksUri, card);
+        }
+      }
+    }
+    return true;
   }
 
   /**
@@ -592,17 +629,21 @@ function readsIsCrawler (flowData) {
 }
 
 /**
- * A message with its numbered placeholders, {0}, {1} and so on, replaced by the
- * given values, as the other language packages format their log messages.
+ * What the reading of the registries resolves to, or false where it does not
+ * settle within the limit or fails.
  *
- * @param {string} template The message template.
- * @param {...*} values The values to put in place of the placeholders.
- * @returns {string} The formatted message.
+ * @param {Promise<boolean>} promise The reading of the registries.
+ * @param {number} limitMs The longest to wait, in milliseconds.
+ * @returns {Promise<boolean>} Whether the reading finished.
  */
-function format (template, ...values) {
-  return template.replace(/\{(\d+)\}/g, (match, index) => {
-    const value = values[Number(index)];
-    return value === undefined ? match : String(value);
+function settlesWithin (promise, limitMs) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), limitMs);
+    const finish = (value) => {
+      clearTimeout(timer);
+      resolve(value);
+    };
+    promise.then(finish, () => finish(false));
   });
 }
 

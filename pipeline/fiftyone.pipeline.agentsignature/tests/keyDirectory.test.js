@@ -90,3 +90,12 @@ describe('Key validity at a time', () => {
     expect(isValidAt(key, 250)).toBe(false);
   });
 });
+
+describe('The top level of a key directory', () => {
+  test('keeps the signature_agent field', () => {
+    const directory = parseDirectory(PARITY_DIRECTORY.replace(
+      '"purpose"', '"signature_agent":"https://agent.parity.test","purpose"'));
+    expect(directory.signatureAgent).toBe('https://agent.parity.test');
+    expect(parseDirectory(PARITY_DIRECTORY).signatureAgent).toBeNull();
+  });
+});

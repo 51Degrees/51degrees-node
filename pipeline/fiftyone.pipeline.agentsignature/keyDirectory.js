@@ -35,9 +35,10 @@ const LATEST_UNIX_SECONDS = 253402300799;
  * allows is dropped rather than trusted.
  *
  * @param {*} value The JWK time value.
+ * @param {Function} onMilliseconds Called where the time was in milliseconds.
  * @returns {number|null} The time in seconds, or null where it is unreadable.
  */
-function readTime (value) {
+function readTime (value, onMilliseconds) {
   if (value === undefined || value === null) {
     return null;
   }
@@ -55,6 +56,7 @@ function readTime (value) {
   seconds = Math.trunc(seconds);
   if (seconds > MILLISECOND_THRESHOLD) {
     seconds = Math.trunc(seconds / 1000);
+    onMilliseconds();
   }
   if (seconds < EARLIEST_UNIX_SECONDS || seconds > LATEST_UNIX_SECONDS) {
     return null;
@@ -68,9 +70,10 @@ const stringOrNull = (value) => (typeof value === 'string' ? value : null);
  * Read one key. A key must name its type, so a member that does not is dropped.
  *
  * @param {*} source The key member from the directory.
+ * @param {Function} onMilliseconds Called where a time was in milliseconds.
  * @returns {object|null} The key, or null where it cannot be read.
  */
-function parseKey (source) {
+function parseKey (source, onMilliseconds) {
   if (source === null || typeof source !== 'object') {
     return null;
   }
@@ -87,8 +90,8 @@ function parseKey (source) {
     y: stringOrNull(source.y),
     n: stringOrNull(source.n),
     e: stringOrNull(source.e),
-    notBefore: readTime(source.nbf),
-    expires: readTime(source.exp)
+    notBefore: readTime(source.nbf, onMilliseconds),
+    expires: readTime(source.exp, onMilliseconds)
   };
   key.thumbprint = jwkThumbprint(keyToJwk(key)) || '';
   return key;
@@ -99,8 +102,10 @@ function parseKey (source) {
  * key that names its type, or it is unreadable.
  *
  * @param {string} json The directory's JSON text.
- * @returns {{ keys: object[], purpose: (string|null) }|null} The directory, or
- * null where it cannot be read.
+ * @returns {{ keys: object[], purpose: (string|null),
+ * signatureAgent: (string|null), timesInMilliseconds: boolean }|null} The
+ * directory, and whether any key time in it was in milliseconds, or null where
+ * it cannot be read.
  */
 function parseDirectory (json) {
   let root;
@@ -112,11 +117,19 @@ function parseDirectory (json) {
   if (root === null || typeof root !== 'object' || !Array.isArray(root.keys)) {
     return null;
   }
-  const keys = root.keys.map(parseKey).filter((key) => key !== null);
+  let timesInMilliseconds = false;
+  const onMilliseconds = () => { timesInMilliseconds = true; };
+  const keys = root.keys.map((source) => parseKey(source, onMilliseconds))
+    .filter((key) => key !== null);
   if (keys.length === 0) {
     return null;
   }
-  return { keys, purpose: stringOrNull(root.purpose) };
+  return {
+    keys,
+    purpose: stringOrNull(root.purpose),
+    signatureAgent: stringOrNull(root.signature_agent),
+    timesInMilliseconds
+  };
 }
 
 /**

@@ -223,6 +223,7 @@ function verify (algorithm, base, signature, jwk) {
 }
 
 module.exports = {
+  HMAC_SHA256,
   jwkThumbprint,
   resolveAlgorithm,
   verify

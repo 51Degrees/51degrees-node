@@ -710,3 +710,36 @@ describe('Agent signature element says why a property has no value', () => {
     expect(messages.nonce).toBe(NOT_SENT);
   });
 });
+
+describe('Agent signature element warns of a shared secret', () => {
+  test('once for each key id', async () => {
+    const directory = '{"keys":[{"kty":"oct","kid":"one"},{"kty":"oct","kid":"two"}]}';
+    const element = new AgentSignatureElement({
+      cache: {
+        lookup: async () => ({ resolved: succeeded(parseDirectory(directory), 0, null) })
+      },
+      clock: () => 1735689600000 + 1000
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    for (const keyId of ['one', 'one', 'two']) {
+      const flowData = pipeline.createFlowData();
+      const evidence = {
+        ...PARITY_EVIDENCE,
+        'header.signature-input':
+          'sig1=("@authority" "signature-agent";key="agent1");created=1735689600;' +
+          `expires=4889289600;keyid="${keyId}";tag="web-bot-auth"`
+      };
+      for (const key of Object.keys(evidence)) {
+        flowData.evidence.add(key, evidence[key]);
+      }
+      await flowData.process();
+      expect(reasonOf(flowData)).toBe('UnsupportedAlgorithm');
+    }
+    expect(warnings).toEqual([
+      expect.stringContaining("key id 'one'"),
+      expect.stringContaining("key id 'two'")
+    ]);
+  });
+});

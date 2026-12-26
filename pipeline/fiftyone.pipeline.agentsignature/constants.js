@@ -85,6 +85,10 @@ module.exports = {
   // for a longer chain while holding the worst case to a few wait budgets.
   MAXIMUM_SIGNATURES_CHECKED: 3,
 
+  // The most key ids a shared secret warning is remembered for. The key id is
+  // chosen by the agent, so the number kept is held down.
+  MAXIMUM_LOGGED_KEYS: 1000,
+
   // The range the created and expires times must fall in, being the seconds a
   // four-digit year allows.
   EARLIEST_UNIX_SECONDS: -62135596800,
@@ -110,6 +114,11 @@ module.exports = {
   MESSAGE_REACHABILITY_GOOD: "Agent signature verification reached the key directory at '{0}' at start up, so this deployment can fetch the keys agents publish.",
   MESSAGE_REACHABILITY_BAD: "Agent signature verification could NOT reach the key directory at '{0}' at start up because {1}. Unless outbound HTTPS is opened for this deployment, every signed request will report the Unverified status with the DirectoryUnavailable reason, because no agent's keys can be fetched. Signature checking is effectively switched off until this is fixed.",
   MESSAGE_REGISTRY_IGNORED: "The agent card registry at '{0}' is ignored. The element reads a registry only at an HTTPS address that carries no user information and is globally reachable. The signature status is unaffected.",
+  MESSAGE_DIRECTORY_FETCH_FAILED: "The key directory at '{0}' could not be read because {1}. The request reports the Unverified status, which is not evidence against the agent.",
+  MESSAGE_CARD_FETCH_FAILED: "The agent card at '{0}' could not be read because {1}. The signature status is unaffected.",
+  MESSAGE_REGISTRIES_CUT_SHORT: 'The agent card registries were not read to the end within the fetch timeout of {0} ms, so some agent cards are not available until the process restarts. The signature status is unaffected.',
+  MESSAGE_MILLISECOND_KEY_TIMES: "The key directory at '{0}' carried key times in milliseconds where the standard uses seconds, so the times were divided by 1,000.",
+  MESSAGE_SHARED_SECRET: "A request was signed with the shared secret algorithm '{0}' using key id '{1}'. The Web Bot Auth protocol forbids shared secrets, so the signature was not verified. This points at a misconfigured agent and is worth an operator's attention.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
   MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
   MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
