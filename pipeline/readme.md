@@ -22,6 +22,7 @@ This folder holds these modules, among others:
 - [**fiftyone.pipeline.engines.fiftyone**](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.engines.fiftyone) - Functionality specific to 51Degrees engines.
 - [**fiftyone.pipeline.cloudrequestengine**](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.cloudrequestengine) - An engine used to make requests to the 51Degrees cloud service.
 - [**fiftyone.pipeline.derivedproperty**](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.derivedproperty) - Computes properties such as HumanConfidence and IsGdpr from properties other elements have produced. Not yet published to npm.
+- [**fiftyone.pipeline.agentsignature**](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.agentsignature) - Checks the signature an automated agent puts on its requests and reports the result.
 
 ## Installation
 
