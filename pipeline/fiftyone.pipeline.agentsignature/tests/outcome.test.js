@@ -538,3 +538,37 @@ describe('A P-256 key in the directory', () => {
     expect(outcome.reason).toBe('SignatureMismatch');
   });
 });
+
+describe('White space around a covered value', () => {
+  // RFC 9110 section 5.6.3 has only spaces and tabs around a header value.
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+  const jwk = { ...publicKey.export({ format: 'jwk' }), kid: 'own' };
+  const PARAMS = '("@authority" "@scheme" "signature-agent";key="agent1");' +
+    'created=1735689600;expires=4889289600;keyid="own";tag="web-bot-auth"';
+  const signature = crypto.sign(null, Buffer.from(
+    '"@authority": example.com\n' +
+    '"@scheme": https\n' +
+    '"signature-agent";key="agent1": "https://agent.parity.test"\n' +
+    '"@signature-params": ' + PARAMS), privateKey).toString('base64');
+  const outcomeWith = (protocol) => evaluate(ctx({
+    signatureText: `sig1=:${signature}:`,
+    inputText: 'sig1=' + PARAMS,
+    getEvidence: (key) =>
+      key === 'header.protocol' ? protocol : PARITY_EVIDENCE[key],
+    cache: {
+      lookup: async () => ({
+        resolved: succeeded(parseDirectory(JSON.stringify({ keys: [jwk] })), 0, null)
+      })
+    }
+  }));
+
+  test('is trimmed where it is a space or a tab', async () => {
+    expect((await outcomeWith(' \thttps\t ')).status).toBe('Verified');
+  });
+
+  test('is part of the value where it is any other character', async () => {
+    const outcome = await outcomeWith('https\u00a0');
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('SignatureMismatch');
+  });
+});

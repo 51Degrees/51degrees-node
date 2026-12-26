@@ -34,6 +34,7 @@ const { tryParseDictionary } = require('./structuredFieldParser');
 const { tryGetParameter } = require('./structuredField');
 const { tryBuildDirectoryCandidate } = require('./signatureInput');
 const {
+  trimWhitespace,
   buildSignatureBase,
   buildAuthority,
   asciiBytes
@@ -616,7 +617,7 @@ function responseResolver (response, authority) {
       return null;
     }
     const value = headerValue(response, name);
-    return value === null ? null : value.trim();
+    return value === null ? null : trimWhitespace(value);
   };
 }
 

@@ -76,6 +76,26 @@ function hasParameter (params, name) {
 }
 
 /**
+ * A header value without the white space around it, which RFC 9110 section
+ * 5.6.3 defines as spaces and tabs. Any other character is part of the value.
+ *
+ * @param {string} value The header value.
+ * @returns {string} The value with no space or tab at either end.
+ */
+function trimWhitespace (value) {
+  const isWhitespace = (character) => character === ' ' || character === '\t';
+  let start = 0;
+  let end = value.length;
+  while (start < end && isWhitespace(value[start])) {
+    start++;
+  }
+  while (end > start && isWhitespace(value[end - 1])) {
+    end--;
+  }
+  return value.slice(start, end);
+}
+
+/**
  * The authority a signature binds: the host without case or a default port.
  * The port is stripped only where it is the scheme's own default, and the port
  * separator is searched for after the last `]` so an IPv6 host keeps its
@@ -89,12 +109,12 @@ function buildAuthority (host, scheme) {
   if (typeof host !== 'string') {
     return null;
   }
-  const lowered = host.trim().toLowerCase();
+  const lowered = trimWhitespace(host).toLowerCase();
   if (lowered === '') {
     return null;
   }
   const schemeText = typeof scheme === 'string' ? scheme : '';
-  const defaultPort = schemeText.trim().toLowerCase() === 'http' ? ':80' : ':443';
+  const defaultPort = trimWhitespace(schemeText).toLowerCase() === 'http' ? ':80' : ':443';
   const afterBracket = lowered.lastIndexOf(']');
   const colon = lowered.indexOf(':', afterBracket + 1);
   if (colon !== -1 && lowered.slice(colon) === defaultPort) {
@@ -131,7 +151,7 @@ function componentResolver (get, source) {
         return buildAuthority(get(source.host), get(source.protocol));
       case '@scheme': {
         const scheme = get(source.protocol);
-        return typeof scheme === 'string' ? scheme.trim().toLowerCase() : null;
+        return typeof scheme === 'string' ? trimWhitespace(scheme).toLowerCase() : null;
       }
       case '@method': {
         const method = get(source.method);
@@ -169,7 +189,7 @@ function componentResolver (get, source) {
             typeof path !== 'string' || typeof query !== 'string') {
           return null;
         }
-        const uri = scheme.trim().toLowerCase() + '://' + authority +
+        const uri = trimWhitespace(scheme).toLowerCase() + '://' + authority +
           (path === '' ? '/' : path);
         return query === '' ? uri : uri + '?' + query;
       }
@@ -208,7 +228,7 @@ function componentResolver (get, source) {
       }
       return serializeMember(member.value);
     }
-    return String(raw).trim();
+    return trimWhitespace(String(raw));
   };
 
   return (component) => {
@@ -313,6 +333,7 @@ function asciiBytes (base) {
 }
 
 module.exports = {
+  trimWhitespace,
   HEADER_SOURCE,
   QUERY_SOURCE,
   buildAuthority,

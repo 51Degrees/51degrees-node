@@ -278,3 +278,35 @@ describe('The case of a component name', () => {
     expect(valueOf('Host')).toBe('agent.example');
   });
 });
+
+describe('The white space trimmed from a covered value', () => {
+  // The value of each component where `space` is on both sides of each header.
+  const valuesWith = (space) => {
+    const around = (value) => space + value + space;
+    const resolve = resolverFor({
+      'header.host': around('agent.example'),
+      'header.protocol': around('https'),
+      'server.request-path': '/',
+      'server.request-query': '',
+      'header.signature-agent': around('"https://agent.example"')
+    });
+    return ['@authority', '@scheme', '@target-uri', 'signature-agent']
+      .map((value) => resolve({ value, parameters: [] }));
+  };
+
+  test('is spaces and tabs', () => {
+    expect(valuesWith(' \t ')).toEqual([
+      'agent.example', 'https', 'https://agent.example/', '"https://agent.example"'
+    ]);
+  });
+
+  test.each(['\u00a0', '\ufeff', '\v'])('is not %j', (space) => {
+    const around = (value) => space + value + space;
+    expect(valuesWith(space)).toEqual([
+      around('agent.example'),
+      around('https'),
+      around('https') + '://' + around('agent.example') + '/',
+      around('"https://agent.example"')
+    ]);
+  });
+});

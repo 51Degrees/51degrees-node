@@ -225,3 +225,15 @@ describe('The member a directory response is checked under', () => {
     expect(invalid.failureReason).toMatch(/did not check out/);
   });
 });
+
+describe('White space around a covered response header', () => {
+  test('is trimmed where it is a space or a tab, and nothing else', async () => {
+    const trimmed = await fetchWith(response(
+      { 'content-digest': ' \t' + CONTENT_DIGEST + '\t ' }));
+    expect(trimmed.isSuccess).toBe(true);
+    const kept = await fetchWith(response(
+      { 'content-digest': CONTENT_DIGEST + '\u00a0' }));
+    expect(kept.isSuccess).toBe(false);
+    expect(kept.failureReason).toMatch(/did not check out/);
+  });
+});
