@@ -1,3 +1,11 @@
+/**
+ * A header value without the white space around it, which RFC 9110 section
+ * 5.6.3 defines as spaces and tabs. Any other character is part of the value.
+ *
+ * @param {string} value The header value.
+ * @returns {string} The value with no space or tab at either end.
+ */
+export function trimWhitespace(value: string): string;
 export namespace HEADER_SOURCE {
     let prefix: string;
     let host: string;
