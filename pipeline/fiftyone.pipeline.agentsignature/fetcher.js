@@ -633,10 +633,10 @@ function responseResolver (response, authority) {
       return null;
     }
     const params = component.parameters || [];
-    // The strict serialization, byte serialization and trailers forms are not
-    // supported, so a component of any kind that asks for one cannot be
-    // rebuilt.
-    if (['sf', 'bs', 'tr'].some((form) => hasParameter(params, form))) {
+    // The strict serialization, byte serialization and trailers forms, and a
+    // named member of a dictionary header, are not supported here, so a
+    // component of any kind that asks for one cannot be rebuilt.
+    if (['sf', 'bs', 'tr', 'key'].some((form) => hasParameter(params, form))) {
       return null;
     }
     const name = component.value;

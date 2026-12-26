@@ -272,7 +272,7 @@ describe('A parameter of a covered component of a directory response', () => {
     expect((await fetchCovering('', '')).isSuccess).toBe(true);
   });
 
-  test.each([';sf', ';bs', ';tr', ';sf=?0'])(
+  test.each([';sf', ';bs', ';tr', ';sf=?0', ';key="sha-256"'])(
     'makes the directory unavailable where it is %s', async (parameter) => {
       for (const parameters of [[parameter, ''], ['', parameter]]) {
         const entry = await fetchCovering(...parameters);
