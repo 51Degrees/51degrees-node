@@ -739,27 +739,32 @@ describe('Agent signature element warns of a shared secret', () => {
     ]);
   });
 
-  // The key ids warned of, in order, where each of these is reported.
-  const warnedOf = (keyIds) => {
+  // The level and key id of each line logged, in order, where each of these is
+  // reported.
+  const loggedOf = (keyIds) => {
     const element = new AgentSignatureElement();
-    const warned = [];
-    element._log = (level, message) => warned.push(/key id '(.*?)'/.exec(message)[1]);
+    const lines = [];
+    element._log = (level, message) =>
+      lines.push([level, /key id '(.*?)'/.exec(message)[1]]);
     for (const keyId of keyIds) {
       element.reportSharedSecret('hmac-sha256', keyId);
     }
     expect(element._sharedSecretKeys.size).toBeLessThanOrEqual(1000);
-    return warned;
+    return lines;
   };
 
-  test('with the oldest of 1,000 key ids making room for the next', () => {
-    const ids = Array.from({ length: 1001 }, (_, i) => `k${i}`);
-    // The last one takes the place of k0, so k1 is still held and k0 is not.
-    expect(warnedOf([...ids, 'k1', 'k0'])).toEqual([...ids, 'k0']);
+  test('for the first 1,000 key ids, and logs the rest at debug level', () => {
+    const ids = Array.from({ length: 1500 }, (_, i) => `k${i}`);
+    // k0 is still held, so it is not warned of again.
+    const lines = loggedOf([...ids, 'k0']);
+    expect(lines.filter(([level]) => level === 'warn')).toHaveLength(1000);
+    expect(lines).toEqual([...ids, 'k0'].map(
+      (id, i) => [i < 1000 ? 'warn' : 'debug', id]));
   });
 
   test('with a key id cut to 200 characters and on one line', () => {
-    expect(warnedOf(['k'.repeat(300), 'a\\b'])).toEqual(
-      ['k'.repeat(200) + '...', 'a\\\\b']);
+    expect(loggedOf(['k'.repeat(300), 'a\\b'])).toEqual(
+      [['warn', 'k'.repeat(200) + '...'], ['warn', 'a\\\\b']]);
   });
 });
 
