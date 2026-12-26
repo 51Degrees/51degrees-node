@@ -64,17 +64,21 @@ export class Fetcher {
      * @returns {object} The directory entry.
      */
     readInline(url: string, content: Buffer): object;
-    fetchDirectory(url: any, agentType: any, deadline: any, card: any): Promise<object>;
+    fetchDirectory(attempt: any, deadline: any, card: any): Promise<object>;
     /**
      * Fetch an agent card and the keys it points to, for a cimd member. The card
      * may carry its keys inline, or name an address they are fetched from, which
      * is checked as the member's own address was.
      *
-     * @param {string} url The agent card's address.
+     * @param {{url: string, agentType: string}} attempt The agent card's address,
+     * and the member type.
      * @param {number} deadline The time the fetch is abandoned at.
      * @returns {Promise<object>} The directory entry, carrying the card.
      */
-    fetchCardAndKeys(url: string, deadline: number): Promise<object>;
+    fetchCardAndKeys(attempt: {
+        url: string;
+        agentType: string;
+    }, deadline: number): Promise<object>;
     /**
      * Fetch an agent card a registry lists, or null where it cannot be read, once
      * the reason has been logged.
@@ -124,25 +128,34 @@ export class Fetcher {
     /**
      * A failed directory entry, once the reason has been logged.
      *
-     * @param {string} url The address that was asked for.
+     * @param {{url: string, agentType: string}} attempt The address that was
+     * asked for, and the kind of document it was asked for as.
      * @param {string} reason Why the directory could not be read.
      * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
      * @returns {object} The entry.
      */
-    failed(url: string, reason: string, tried?: boolean): object;
+    failed(attempt: {
+        url: string;
+        agentType: string;
+    }, reason: string, tried?: boolean): object;
     /**
      * Log a key directory or an agent card that could not be read. The first time
-     * a fetch of each address was tried is a warning, for as many addresses as are
-     * remembered, and every other time is a debug message. One that was refused,
-     * so was never tried, is a debug message and is not remembered. The addresses
-     * are all forgotten an hour after the first of them was warned of.
+     * a fetch of each address was tried for each kind of document is a warning,
+     * for as many of them as are remembered, and every other time is a debug
+     * message. One that was refused, so was never tried, is a debug message and is
+     * not remembered. They are all forgotten an hour after the first of them was
+     * warned of.
      *
      * @param {string} message The message template.
-     * @param {string} url The address that was asked for.
+     * @param {{url: string, agentType: string}} attempt The address that was
+     * asked for, and the kind of document it was asked for as.
      * @param {string} reason Why it could not be read.
      * @param {boolean} tried Whether a fetch was tried.
      */
-    logUnread(message: string, url: string, reason: string, tried: boolean): void;
+    logUnread(message: string, attempt: {
+        url: string;
+        agentType: string;
+    }, reason: string, tried: boolean): void;
     /**
      * No card addresses, once the reason has been logged.
      *

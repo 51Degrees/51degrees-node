@@ -187,7 +187,8 @@ class DirectoryCache {
   async load (url, agentType) {
     if (this.running >= this.maxFetchesRunning) {
       const reason = `${this.maxFetchesRunning} fetches were already running`;
-      this.fetcher.logUnread(MESSAGE_DIRECTORY_FETCH_FAILED, url, reason, false);
+      this.fetcher.logUnread(
+        MESSAGE_DIRECTORY_FETCH_FAILED, { url, agentType }, reason, false);
       return failed(EARLIEST_TIME, reason);
     }
     this.running++;

@@ -27,6 +27,7 @@ const { ADDRESS_REFUSED, isSafeUrl } = require('./addressSafety');
 const { parseDirectory, findKey, keyToJwk } = require('./keyDirectory');
 const { parseAgentCard } = require('./agentCard');
 const {
+  AGENT_TYPE_DIRECTORY,
   AGENT_TYPE_JWKS_URI,
   AGENT_TYPE_CIMD,
   DIRECTORY_MEDIA_TYPE
@@ -170,8 +171,9 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
-    // The addresses a warning has been written for, as they were logged, and
-    // when the first of them was, by the monotonic clock.
+    // The kind of document and the address, as it was logged, of each fetch a
+    // warning has been written for, and when the first of them was, by the
+    // monotonic clock.
     this.warnedAddresses = new Set();
     this.warnedSince = 0;
   }
@@ -188,13 +190,14 @@ class Fetcher {
    * @returns {Promise<object>} The directory entry.
    */
   async fetch (url, agentType, deadline) {
+    const attempt = { url, agentType };
     if (!isSafeUrl(url)) {
-      return this.failed(url, 'the address may not be fetched', false);
+      return this.failed(attempt, 'the address may not be fetched', false);
     }
     if (agentType === AGENT_TYPE_CIMD) {
-      return this.fetchCardAndKeys(url, deadline);
+      return this.fetchCardAndKeys(attempt, deadline);
     }
-    return this.fetchDirectory(url, agentType, deadline);
+    return this.fetchDirectory(attempt, deadline);
   }
 
   /**
@@ -210,38 +213,40 @@ class Fetcher {
     const directory = parseDirectory(content.toString('utf8'));
     if (directory === null) {
       // Nothing was fetched, so this is no failed fetch to warn of.
-      return this.failed(name, 'the directory could not be read', false);
+      return this.failed({ url: name, agentType: AGENT_TYPE_DIRECTORY },
+        'the directory could not be read', false);
     }
     this.logKeyTimes(name, directory);
     return succeeded(directory, this.clock(), null);
   }
 
-  async fetchDirectory (url, agentType, deadline, card) {
+  async fetchDirectory (attempt, deadline, card) {
+    const { url, agentType } = attempt;
     let response;
     try {
       response = await this.send(url, DIRECTORY_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.failed(url, reasonText(reason), wasTried(reason));
+      return this.failed(attempt, reasonText(reason), wasTried(reason));
     }
     const refused = refusal(response, url);
     if (refused !== null) {
-      return this.failed(url, refused);
+      return this.failed(attempt, refused);
     }
     const type = mediaType(response);
     if (!isAcceptableMediaType(type, agentType)) {
-      return this.failed(url, `the media type was ${type || 'absent'}`);
+      return this.failed(attempt, `the media type was ${type || 'absent'}`);
     }
     const body = this.readBody(response);
     if (body === null) {
-      return this.failed(url, 'the document was too long to read');
+      return this.failed(attempt, 'the document was too long to read');
     }
     const directory = parseDirectory(body.toString('utf8'));
     if (directory === null) {
-      return this.failed(url, 'the directory could not be read');
+      return this.failed(attempt, 'the directory could not be read');
     }
     const reason = verifyResponseSignature(url, response, body, directory);
     if (reason !== null) {
-      return this.failed(url, reason);
+      return this.failed(attempt, reason);
     }
     this.logKeyTimes(url, directory);
     return succeeded(directory, this.clock(), maxAge(response), card || null);
@@ -252,30 +257,33 @@ class Fetcher {
    * may carry its keys inline, or name an address they are fetched from, which
    * is checked as the member's own address was.
    *
-   * @param {string} url The agent card's address.
+   * @param {{url: string, agentType: string}} attempt The agent card's address,
+   * and the member type.
    * @param {number} deadline The time the fetch is abandoned at.
    * @returns {Promise<object>} The directory entry, carrying the card.
    */
-  async fetchCardAndKeys (url, deadline) {
+  async fetchCardAndKeys (attempt, deadline) {
+    const { url } = attempt;
     const { card, reason, tried } = await this.readCard(url, deadline);
     if (card === null) {
       return this.failed(
-        url, `the agent card could not be read because ${reason}`, tried);
+        attempt, `the agent card could not be read because ${reason}`, tried);
     }
     if (card.jwks !== null) {
       this.logKeyTimes(url, card.jwks);
       return succeeded(card.jwks, this.clock(), null, card);
     }
     if (card.jwksUri === null || card.jwksUri === '') {
-      return this.failed(url, 'the agent card names no keys');
+      return this.failed(attempt, 'the agent card names no keys');
     }
     // The card was fetched because of a header the sender wrote, so the address
     // it names is checked as the header's own is.
     if (!isSafeUrl(card.jwksUri)) {
       return this.failed(
-        url, 'the agent card names an address that may not be fetched', false);
+        attempt, 'the agent card names an address that may not be fetched', false);
     }
-    return this.fetchDirectory(card.jwksUri, AGENT_TYPE_JWKS_URI, deadline, card);
+    return this.fetchDirectory(
+      { url: card.jwksUri, agentType: AGENT_TYPE_JWKS_URI }, deadline, card);
   }
 
   /**
@@ -289,7 +297,8 @@ class Fetcher {
   async fetchCard (url, deadline) {
     const { card, reason, tried } = await this.readCard(url, deadline);
     if (card === null) {
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, url, reason, tried);
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED,
+        { url, agentType: AGENT_TYPE_CIMD }, reason, tried);
     }
     return card;
   }
@@ -398,42 +407,46 @@ class Fetcher {
   /**
    * A failed directory entry, once the reason has been logged.
    *
-   * @param {string} url The address that was asked for.
+   * @param {{url: string, agentType: string}} attempt The address that was
+   * asked for, and the kind of document it was asked for as.
    * @param {string} reason Why the directory could not be read.
    * @param {boolean} [tried] Whether a fetch was tried, rather than refused.
    * @returns {object} The entry.
    */
-  failed (url, reason, tried = true) {
-    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, url, reason, tried);
+  failed (attempt, reason, tried = true) {
+    this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, attempt, reason, tried);
     return failed(this.clock(), reason);
   }
 
   /**
    * Log a key directory or an agent card that could not be read. The first time
-   * a fetch of each address was tried is a warning, for as many addresses as are
-   * remembered, and every other time is a debug message. One that was refused,
-   * so was never tried, is a debug message and is not remembered. The addresses
-   * are all forgotten an hour after the first of them was warned of.
+   * a fetch of each address was tried for each kind of document is a warning,
+   * for as many of them as are remembered, and every other time is a debug
+   * message. One that was refused, so was never tried, is a debug message and is
+   * not remembered. They are all forgotten an hour after the first of them was
+   * warned of.
    *
    * @param {string} message The message template.
-   * @param {string} url The address that was asked for.
+   * @param {{url: string, agentType: string}} attempt The address that was
+   * asked for, and the kind of document it was asked for as.
    * @param {string} reason Why it could not be read.
    * @param {boolean} tried Whether a fetch was tried.
    */
-  logUnread (message, url, reason, tried) {
-    const address = loggable(url);
+  logUnread (message, attempt, reason, tried) {
+    const address = loggable(attempt.url);
+    const key = `${attempt.agentType} ${address}`;
     const now = this.monotonicClock();
     if (now - this.warnedSince >= WARNINGS_RESET_MS) {
       this.warnedAddresses.clear();
     }
     const warns = tried &&
       this.warnedAddresses.size < C.MAXIMUM_LOGGED_ADDRESSES &&
-      !this.warnedAddresses.has(address);
+      !this.warnedAddresses.has(key);
     if (warns) {
       if (this.warnedAddresses.size === 0) {
         this.warnedSince = now;
       }
-      this.warnedAddresses.add(address);
+      this.warnedAddresses.add(key);
     }
     this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
   }

@@ -245,6 +245,40 @@ describe('Logging what a fetch found', () => {
     expect(levelsOf(logs)).toEqual(['warn', 'debug', 'debug']);
   });
 
+  test('an address is a warning once for each kind of document', async () => {
+    const card = { client_id: CARD_URL, client_name: 'Bot', jwks_uri: URL_DIRECTORY };
+    const levels = [];
+    const fetcher = new Fetcher({
+      client: {
+        async get ({ url }) {
+          if (url !== CARD_URL) {
+            throw new Error('the network is down');
+          }
+          return { status: 200, url, headers: [], body: JSON.stringify(card) };
+        }
+      },
+      clock: () => 1000,
+      maxResponseBytes: 262144,
+      log: (level, message) => {
+        expect(message).toContain(`'${URL_DIRECTORY}'`);
+        levels.push(level);
+      }
+    });
+    const levelOf = async (fetching) => {
+      await fetching;
+      return levels.pop();
+    };
+    const fetchAs = (type) => levelOf(fetcher.fetch(URL_DIRECTORY, type, 9999));
+    expect(await fetchAs('directory')).toBe('warn');
+    // The keys a card names are a JWKS.
+    expect(await levelOf(fetcher.fetch(CARD_URL, 'cimd', 9999))).toBe('warn');
+    // A card a registry names is the same kind as one a request names.
+    expect(await levelOf(fetcher.fetchCard(URL_DIRECTORY, 9999))).toBe('warn');
+    for (const type of ['directory', 'jwks_uri', 'cimd']) {
+      expect(await fetchAs(type)).toBe('debug');
+    }
+  });
+
   test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {
     const logs = await failuresOf(
       Array.from({ length: 1500 }, (_, i) =>
