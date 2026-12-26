@@ -186,7 +186,8 @@ function decodeDataUri (value) {
     metadata = metadata.substring(0, metadata.length - BASE64_MARKER.length);
   }
   // The media type runs to the first semicolon, and parameters may follow it.
-  const mediaType = metadata.split(';')[0].trim().toLowerCase();
+  // A data: URI has no space on either side of it.
+  const mediaType = metadata.split(';')[0].toLowerCase();
   if (mediaType !== DIRECTORY_MEDIA_TYPE) {
     return null;
   }
@@ -198,19 +199,12 @@ function decodeDataUri (value) {
  * signature itself uses. Node's Buffer.from does not fail on text outside the
  * alphabet, so the bytes are re-encoded and compared with what was read.
  *
- * @param {string} text The base64 text, with or without padding.
+ * @param {string} text The base64 text, with its padding.
  * @returns {Buffer|null} The bytes, or null where the text is not base64.
  */
 function decodeStandardBase64 (text) {
-  const core = text.replace(/=+$/, '');
-  if (!/^[A-Za-z0-9+/]*$/.test(core) || core.length % 4 === 1) {
-    return null;
-  }
-  const decoded = Buffer.from(core, 'base64');
-  if (decoded.toString('base64').replace(/=+$/, '') !== core) {
-    return null;
-  }
-  return decoded;
+  const decoded = Buffer.from(text, 'base64');
+  return decoded.toString('base64') === text ? decoded : null;
 }
 
 /**

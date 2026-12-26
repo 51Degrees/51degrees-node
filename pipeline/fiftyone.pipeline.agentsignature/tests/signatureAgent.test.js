@@ -138,8 +138,26 @@ describe('Signature-Agent inline directories', () => {
   test('the media type of an inline directory is matched whole', () => {
     const type = 'data:application/http-message-signatures-directory+json';
     expect(parseSignatureAgents(`a="${type}2;base64,e30="`, true)).toBeNull();
-    for (const metadata of [';charset=utf-8;base64', ' ;BASE64']) {
+    for (const metadata of [';charset=utf-8;base64', ';BASE64']) {
       expect(parseSignatureAgents(`a="${type}${metadata},e30="`, true)).not.toBeNull();
+    }
+  });
+
+  test('an inline directory has no space beside its media type', () => {
+    const type = 'application/http-message-signatures-directory+json';
+    for (const metadata of [` ${type}`, `${type} `, `${type} ;base64`]) {
+      expect(parseSignatureAgents(`a="data:${metadata},e30="`, true)).toBeNull();
+    }
+    expect(parseSignatureAgents(`a=" data:${type},e30="`, true)).toBeNull();
+  });
+
+  test('an inline base64 directory carries its padding', () => {
+    const read = (text) => parseSignatureAgents(
+      'a="data:application/http-message-signatures-directory+json;base64,' +
+      `${text}"`, true);
+    expect(read('YQ==')[0].inlineDirectory.toString()).toBe('a');
+    for (const text of ['YQ', 'YQ=', 'YQ===', 'Y Q==']) {
+      expect(read(text)).toBeNull();
     }
   });
 
