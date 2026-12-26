@@ -36,6 +36,11 @@ const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const C = require('./constants');
 
+/**
+ * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
+ * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
+ */
+
 // The evidence keys of the signature headers under each source. The base's own
 // host, protocol and request-line keys come from the signatureBase source.
 const HEADER_KEYS = {
@@ -184,7 +189,7 @@ class AgentSignatureElement extends FlowElement {
     }
     this._cardsByKeyUrl = null;
 
-    this.registrationCallbacks.push(() => this.onRegistered());
+    this.registrationCallbacks.push((pipeline) => this.onRegistered(pipeline));
 
     // Forwarded evidence is read only where the caller trusts it, because a
     // web integration turns query string parameters into evidence under the
@@ -283,37 +288,54 @@ class AgentSignatureElement extends FlowElement {
     }));
 
     if (outcome.webBotAuth) {
+      this.setIsCrawler(flowData);
+    }
+  }
+
+  /**
+   * Set IsCrawler to true in the device data. Where the pipeline has no device
+   * element there is nothing to set. A member of a parallel group may not
+   * write another element's data, which the pipeline was warned of when it was
+   * built, so the request goes on without it.
+   *
+   * @param {FlowData} flowData The flow data being processed.
+   */
+  setIsCrawler (flowData) {
+    let shared = false;
+    try {
       // The value is wrapped as device detection wraps its own, so a reader
       // that expects device.iscrawler to carry a value reads true from it.
-      let shared = false;
-      try {
-        shared = flowData.setValue(
-          C.DEVICE_DATA_KEY,
-          C.DEVICE_IS_CRAWLER,
-          new AspectPropertyValue(null, true));
-      } catch (error) {
-        // A parallel group member cannot write the shared data and throws.
-        shared = false;
-      }
-      // Where the value could not be shared but a device element is in the
-      // pipeline, the element is misplaced: it runs before the device element
-      // or in a parallel group with it. It is reported once, rather than
-      // failing the request or leaving IsCrawler silently never set, and the
-      // signature status still stands. Where there is no device element the
-      // write is a no-op, which a pipeline without device detection expects.
-      if (shared === false && hasDeviceElement(flowData) &&
-          !this._notSharedWarned) {
-        this._notSharedWarned = true;
-        this._log('warn', C.MESSAGE_NOT_AFTER_DEVICE);
+      shared = flowData.setValue(
+        C.DEVICE_DATA_KEY,
+        C.DEVICE_IS_CRAWLER,
+        new AspectPropertyValue(null, true));
+    } catch (error) {
+      shared = false;
+    }
+    if (shared && !this._setValueChecked) {
+      // The core package keeps the value set and the engines package reads it
+      // back, so the first one set is read once to see that both do.
+      this._setValueChecked = true;
+      if (!readsIsCrawler(flowData)) {
+        this._log('warn', C.MESSAGE_SET_VALUE_NOT_READ);
       }
     }
   }
 
   /**
-   * Called when the element joins a pipeline. Starts the reachability check,
+   * Called when the element joins a pipeline. Warns where the element is
+   * placed so that it cannot set IsCrawler, and starts the reachability check,
    * once, now that the element has a log to write to.
+   *
+   * @param {Pipeline} pipeline The pipeline the element joins.
    */
-  onRegistered () {
+  onRegistered (pipeline) {
+    const misplaced = placementWarning(pipeline, this);
+    if (misplaced !== null) {
+      // Written once the pipeline is built, so a listener added to it then
+      // reads the warning.
+      queueMicrotask(() => pipeline.log('warn', misplaced));
+    }
     if (this._registered) {
       return;
     }
@@ -531,17 +553,42 @@ function boolOr (value, fallback) {
 }
 
 /**
- * Whether the pipeline holds a device element, whose data this element shares.
- * This tells a write that did not land because the device data was not there
- * apart from one that did nothing because there is no device element at all.
+ * The warning for an element placed so that it cannot set IsCrawler, or null
+ * where it can or where the pipeline has no device element. The chain holds
+ * the elements in the order they run, with each parallel group as a list at
+ * its place.
+ *
+ * @param {Pipeline} pipeline The pipeline the element joins.
+ * @param {FlowElement} element The agent signature element.
+ * @returns {string|null} The warning, or null.
+ */
+function placementWarning (pipeline, element) {
+  const isDevice = (candidate) =>
+    String(candidate.dataKey).toLowerCase() === C.DEVICE_DATA_KEY;
+  const steps = pipeline.flowElementsChain.map((slot) => [slot].flat());
+  const own = steps.findIndex((step) => step.includes(element));
+  if (steps.slice(own + 1).some((step) => step.some(isDevice))) {
+    return C.MESSAGE_DEVICE_AFTER;
+  }
+  return Array.isArray(pipeline.flowElementsChain[own]) &&
+    steps.some((step) => step.some(isDevice))
+    ? C.MESSAGE_IN_PARALLEL_GROUP
+    : null;
+}
+
+/**
+ * Whether reading IsCrawler from the device data gives the value just set.
  *
  * @param {FlowData} flowData The flow data being processed.
- * @returns {boolean} Whether a device element is in the pipeline.
+ * @returns {boolean} Whether the value is read back as true.
  */
-function hasDeviceElement (flowData) {
-  const elements = flowData.pipeline && flowData.pipeline.flowElements;
-  return elements !== undefined && elements !== null &&
-    elements[C.DEVICE_DATA_KEY] !== undefined;
+function readsIsCrawler (flowData) {
+  try {
+    const value = flowData.get(C.DEVICE_DATA_KEY).get(C.DEVICE_IS_CRAWLER);
+    return value.hasValue && value.value === true;
+  } catch (error) {
+    return false;
+  }
 }
 
 /**

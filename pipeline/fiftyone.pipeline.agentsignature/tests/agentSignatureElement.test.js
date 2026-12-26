@@ -258,45 +258,19 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(new AgentSignatureElement().allowLegacySignatureAgent).toBe(true);
   });
 
-  test('an element before device detection warns it could not mark a crawler',
-    async () => {
-      // Placed before the device element, the element cannot share the device
-      // data, which would otherwise leave IsCrawler silently never set. It
-      // warns, as it does for a parallel group, because a device element is in
-      // the pipeline but the data was not there to write.
-      const logs = [];
-      const pipeline = new core.PipelineBuilder({
-        addJavaScriptBuilder: false,
-        suppressProcessExceptions: true
-      }).add(new AgentSignatureElement()).add(deviceElement()).build();
-      pipeline.on('warn', (message) => logs.push(message));
-      const flowData = pipeline.createFlowData();
-      flowData.evidence.add('header.signature', SIGNATURE);
-      flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
-      await flowData.process();
-      expect(errorKeys(flowData)).toEqual([]);
-      expect(logs.some((message) => /device/i.test(message))).toBe(true);
-    });
-
-  test('a crawler from a parallel group warns and does not error the request',
-    async () => {
-      // The element can share the device data only when it runs in sequence
-      // after the device element. In a parallel group it cannot, which is a
-      // misconfiguration, so it warns once rather than failing every request.
-      const logs = [];
-      const pipeline = new core.PipelineBuilder({
-        addJavaScriptBuilder: false,
-        suppressProcessExceptions: true
-      }).add(deviceElement()).addParallel([new AgentSignatureElement()]).build();
-      pipeline.on('warn', (message) => logs.push(message));
-      const flowData = pipeline.createFlowData();
-      flowData.evidence.add('header.signature', SIGNATURE);
-      flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
-      await flowData.process();
-      expect(errorKeys(flowData)).toEqual([]);
-      expect(statusOf(flowData)).toBe('Invalid');
-      expect(logs.some((message) => /device/i.test(message))).toBe(true);
-    });
+  test('a parallel group does not error a signed request', async () => {
+    const pipeline = new core.PipelineBuilder({
+      addJavaScriptBuilder: false,
+      suppressProcessExceptions: true
+    }).add(deviceElement()).addParallel([new AgentSignatureElement()]).build();
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.signature', SIGNATURE);
+    flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
+    await flowData.process();
+    expect(errorKeys(flowData)).toEqual([]);
+    expect(statusOf(flowData)).toBe('Invalid');
+    expect(isCrawler(flowData)).toBe(false);
+  });
 
   test('with no device element the element runs, reports, and adds no error', async () => {
     const flowData = await run(
@@ -310,6 +284,99 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(isCrawler(flowData)).toBeUndefined();
     expect(statusOf(flowData)).toBe('Invalid');
   });
+});
+
+describe('Agent signature element warns of its place when built', () => {
+  // Each layout is a list of steps, where a list is a parallel group, of the
+  // agent signature element, the device element and one unrelated element.
+  const layoutWarnings = async (layout) => {
+    const make = {
+      agent: () => new AgentSignatureElement(),
+      device: deviceElement,
+      other: () => new core.FlowElement({ dataKey: 'other' })
+    };
+    const builder = new core.PipelineBuilder({ addJavaScriptBuilder: false });
+    for (const step of layout) {
+      if (Array.isArray(step)) {
+        builder.addParallel(step.map((name) => make[name]()));
+      } else {
+        builder.add(make[step]());
+      }
+    }
+    const warnings = [];
+    const pipeline = builder.build();
+    pipeline.on('warn', (message) => warnings.push(message));
+    // The warning needs no request, and is written once the pipeline is built.
+    await new Promise((resolve) => setImmediate(resolve));
+    return warnings;
+  };
+
+  test.each([
+    [['agent', 'device'], 'Device Detection comes after it'],
+    [['agent', ['device', 'other']], 'Device Detection comes after it'],
+    [[['agent', 'other'], 'device'], 'Device Detection comes after it'],
+    [[['other'], 'agent', 'device'], 'Device Detection comes after it'],
+    [[['agent', 'device']], 'it is in a parallel group'],
+    [['device', ['agent', 'other']], 'it is in a parallel group']
+  ])('%j is built and writes one warning', async (layout, text) => {
+    const warnings = await layoutWarnings(layout);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(text);
+  });
+
+  test.each([
+    [['device', 'agent']],
+    [[['device', 'other'], 'agent']],
+    [['device', 'agent', 'other']],
+    [['agent']],
+    [[['agent', 'other']]]
+  ])('%j writes no warning', async (layout) => {
+    expect(await layoutWarnings(layout)).toEqual([]);
+  });
+
+  test('device data that is not there to set writes no warning', async () => {
+    // The device element ran first and added no data, so the place is right.
+    const empty = new core.FlowElement({ dataKey: 'device' });
+    const pipeline = build(empty, new AgentSignatureElement());
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.signature', SIGNATURE);
+    flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
+    await flowData.process();
+    expect(warnings).toEqual([]);
+  });
+
+  test('device data that does not give back the value set is warned of once',
+    async () => {
+      // Element data whose get does not look for a value another element set,
+      // as an engines package from an earlier release reads its own.
+      class OwnValuesOnly extends core.ElementDataDictionary {
+        get (key) {
+          return this.getInternal(key);
+        }
+      }
+      const device = new core.FlowElement({
+        dataKey: 'device',
+        processInternal: function (flowData) {
+          flowData.setElementData(new OwnValuesOnly({
+            flowElement: this,
+            contents: { IsCrawler: new core.AspectPropertyValue(null, false) }
+          }));
+        }
+      });
+      const pipeline = build(device, new AgentSignatureElement());
+      const warnings = [];
+      pipeline.on('warn', (message) => warnings.push(message));
+      for (let i = 0; i < 2; i++) {
+        const flowData = pipeline.createFlowData();
+        flowData.evidence.add('header.signature', SIGNATURE);
+        flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
+        await flowData.process();
+      }
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toContain('same release');
+    });
 });
 
 describe('Agent signature element validates its options', () => {

@@ -111,7 +111,9 @@ module.exports = {
   MESSAGE_REACHABILITY_BAD: "Agent signature verification could NOT reach the key directory at '{0}' at start up because {1}. Unless outbound HTTPS is opened for this deployment, every signed request will report the Unverified status with the DirectoryUnavailable reason, because no agent's keys can be fetched. Signature checking is effectively switched off until this is fixed.",
   MESSAGE_REGISTRY_IGNORED: "The agent card registry at '{0}' is ignored. The element reads a registry only at an HTTPS address that carries no user information and is globally reachable. The signature status is unaffected.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
-  MESSAGE_NOT_AFTER_DEVICE: 'The agent signature element could not mark a crawler on the device data. It must run in sequence after the device detection element, not in a parallel group with it. The signature status is unaffected.',
+  MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
+  MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
+  MESSAGE_SET_VALUE_NOT_READ: "The agent signature element set IsCrawler in Device Detection's data, but reading the property does not give the value set. Every fiftyone.pipeline and fiftyone.devicedetection package has to come from the same release. The signature status is unaffected.",
 
   // The errors a setting that cannot be used is refused with.
   ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
