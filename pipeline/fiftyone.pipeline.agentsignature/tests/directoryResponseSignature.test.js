@@ -185,3 +185,35 @@ describe('An unsigned or otherwise tagged directory response', () => {
     expect(entry.failureReason).toMatch(/could not be read/);
   });
 });
+
+describe('The member a directory response is checked under', () => {
+  const TAGGED = ';tag="http-message-signatures-directory"';
+
+  test('a directory-tagged Signature-Input with no Signature is unavailable',
+    async () => {
+      const entry = await fetchWith(response({ signature: null }));
+      expect(entry.isSuccess).toBe(false);
+      expect(entry.failureReason).toMatch(/could not be read/);
+    });
+
+  test('a directory-tagged member that is not an Inner List is unavailable',
+    async () => {
+      const entry = await fetchWith(response({ input: 'binding0="x"' + TAGGED }));
+      expect(entry.isSuccess).toBe(false);
+      expect(entry.failureReason).toMatch(/could not be read/);
+    });
+
+  test('the first of two directory-tagged members is the one checked', async () => {
+    const bad = SIGNATURE.replace('binding0', 'other').replace('yiHq', 'ziHq');
+    const other = SIGNATURE_INPUT.replace('binding0', 'other');
+    const valid = await fetchWith(response({
+      input: SIGNATURE_INPUT + ', ' + other, signature: SIGNATURE + ', ' + bad
+    }));
+    expect(valid.isSuccess).toBe(true);
+    const invalid = await fetchWith(response({
+      input: other + ', ' + SIGNATURE_INPUT, signature: SIGNATURE + ', ' + bad
+    }));
+    expect(invalid.isSuccess).toBe(false);
+    expect(invalid.failureReason).toMatch(/did not check out/);
+  });
+});

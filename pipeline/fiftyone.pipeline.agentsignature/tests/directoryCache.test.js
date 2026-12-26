@@ -258,3 +258,21 @@ describe('The running cap', () => {
     expect(fetcher.fetchCalls).toBe(0);
   });
 });
+
+describe('The number of directories held', () => {
+  test('is kept by dropping the one used least recently', async () => {
+    const fetcher = fakeFetcher(() => 1000);
+    const cache = newCache(fetcher, () => 1000, { size: 2 });
+    const look = (host) => cache.lookup({ ...AGENT, keyUrl: `https://${host}/` });
+    await look('a.example');
+    await look('b.example');
+    await look('a.example'); // Used again, so b is now the least recent.
+    await look('c.example');
+    expect(fetcher.fetchCalls).toBe(3);
+    await look('a.example');
+    expect(fetcher.fetchCalls).toBe(3);
+    await look('b.example');
+    expect(fetcher.fetchCalls).toBe(4);
+    expect(cache.slots.size).toBe(2);
+  });
+});
