@@ -184,11 +184,11 @@ async function evaluateCandidate (
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
       C.NO_VALUE_DETAIL_MALFORMED);
   }
+  outcome.created = candidate.created;
   if (candidate.expires !== null && fromUnixSeconds(candidate.expires) === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
       C.NO_VALUE_DETAIL_MALFORMED);
   }
-  outcome.created = candidate.created;
   outcome.expires = candidate.expires;
 
   // 6. The created, expires and keyid parameters are all required.

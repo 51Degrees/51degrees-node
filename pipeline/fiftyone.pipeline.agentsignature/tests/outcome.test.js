@@ -572,3 +572,23 @@ describe('White space around a covered value', () => {
     expect(outcome.reason).toBe('SignatureMismatch');
   });
 });
+
+describe('A time outside the range that can be held', () => {
+  const timesOf = async (created, expires) => {
+    const outcome = await evaluate(ctx({
+      inputText: input('"@authority" "signature-agent";key="agent1"',
+        `created=${created};expires=${expires};keyid="${KEYID}";tag="web-bot-auth"`)
+    }));
+    expect(outcome.reason).toBe('Malformed');
+    return [outcome.created, outcome.expires];
+  };
+
+  test('in expires leaves created reported', async () => {
+    expect(await timesOf(1735689600, 253402300800)).toEqual([1735689600, null]);
+    expect(await timesOf(1735689600, -62135596801)).toEqual([1735689600, null]);
+  });
+
+  test('in created leaves neither reported', async () => {
+    expect(await timesOf(253402300800, 1735689600)).toEqual([null, null]);
+  });
+});
