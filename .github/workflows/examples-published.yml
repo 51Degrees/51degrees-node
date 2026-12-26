@@ -60,9 +60,8 @@ jobs:
 
       # A pull request from a fork has no secrets, so it warns and stops.
       # Anywhere else a missing key is an error. Without the resource key the
-      # cloud examples' tests check nothing, and without the license key the
-      # User-Agent Client Hints example's tests for one header each are
-      # skipped.
+      # cloud examples' tests check nothing, and without the license key four
+      # tests of the User-Agent Client Hints example are skipped.
       - name: Check the resource and license keys are available
         id: key
         shell: pwsh
