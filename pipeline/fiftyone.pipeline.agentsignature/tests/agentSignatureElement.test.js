@@ -802,6 +802,93 @@ describe('Agent signature element says why a property has no value', () => {
   });
 });
 
+describe('Agent signature element reads an empty signature header as not sent', () => {
+  // Every property's value or message, and IsCrawler.
+  const answerOf = async (headers, prefix = 'header', more = {}) => {
+    const evidence = {
+      'header.host': 'example.com', 'header.protocol': 'https', ...more
+    };
+    for (const [name, value] of Object.entries(headers)) {
+      evidence[`${prefix}.${name}`] = value;
+    }
+    const element = new AgentSignatureElement({
+      cache: parityCache(),
+      clock: () => 1735689600000 + 1000,
+      trustForwardedEvidence: prefix === 'query'
+    });
+    const flowData = await run(evidence, [deviceElement(), element]);
+    expect(errorKeys(flowData)).toEqual([]);
+    const answer = { IsCrawler: isCrawler(flowData) };
+    for (const name of Object.keys(element.properties)) {
+      const value = flowData.get('agent-signature').get(name);
+      answer[name] = value.hasValue ? value.value : value.noValueMessage;
+    }
+    return answer;
+  };
+  const answered = (status, reason) => expect.objectContaining({
+    agentsignature: status, agentsignaturereason: reason, IsCrawler: false
+  });
+  const SENT = {
+    signature: PARITY_SIGNATURE,
+    'signature-input': PARITY_INPUT,
+    'signature-agent': 'agent1="https://agent.parity.test"'
+  };
+
+  describe.each([['no text', ''], ['spaces', ' \t ']])('with %s', (_, empty) => {
+    test.each([
+      [['signature', 'signature-input']], [['signature']], [['signature-input']]
+    ])('%s empty and no other is Absent', async (names) => {
+      const headers = Object.fromEntries(names.map((name) => [name, empty]));
+      for (const prefix of ['header', 'query']) {
+        const answer = await answerOf(headers, prefix);
+        expect(answer).toEqual(answered('Absent', 'NoSignature'));
+        expect(answer).toEqual(await answerOf({}));
+      }
+    });
+
+    test.each(['signature', 'signature-input'])(
+      'an empty %s beside a good one is Malformed', async (name) => {
+        for (const prefix of ['header', 'query']) {
+          expect(await answerOf({ ...SENT, [name]: empty }, prefix))
+            .toEqual(answered('Invalid', 'Malformed'));
+        }
+      });
+
+    test.each([
+      ['no agent', '"@authority"'],
+      ['a member of it', '"@authority" "signature-agent";key="agent1"'],
+      ['the whole of it', '"@authority" "signature-agent"']
+    ])('an empty Signature-Agent is the same as none, covering %s',
+      async (_, components) => {
+        const headers = {
+          signature: PARITY_SIGNATURE,
+          'signature-input': `sig1=(${components});created=1735689600;` +
+            `expires=4889289600;keyid="${KEYID}";tag="web-bot-auth"`
+        };
+        const answer = await answerOf({ ...headers, 'signature-agent': empty });
+        expect(answer.agentsignaturereason).toBe('NoAgent');
+        expect(answer).toEqual(await answerOf(headers));
+      });
+
+    test('empty query keys leave the header keys read', async () => {
+      const answer = await answerOf(
+        { signature: empty, 'signature-input': empty }, 'query', PARITY_EVIDENCE);
+      expect(answer.agentsignaturereason).toBe('Verified');
+    });
+  });
+
+  test.each([[undefined], [''], [', '], [PARITY_INPUT]])(
+    'two empty Signature lines are Malformed, with Signature-Input %s',
+    async (input) => {
+      // The two lines are joined with a comma, so the value is not empty.
+      const headers = { signature: ', ' };
+      if (input !== undefined) {
+        headers['signature-input'] = input;
+      }
+      expect(await answerOf(headers)).toEqual(answered('Invalid', 'Malformed'));
+    });
+});
+
 describe('Agent signature element warns of a shared secret', () => {
   test('once for each key id', async () => {
     const directory = '{"keys":[{"kty":"oct","kid":"one"},{"kty":"oct","kid":"two"}]}';

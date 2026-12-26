@@ -35,7 +35,9 @@ const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
-const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const {
+  HEADER_SOURCE, QUERY_SOURCE, trimWhitespace
+} = require('./signatureBase');
 const { HMAC_SHA256 } = require('./verify');
 const { format, loggable } = require('./format');
 const C = require('./constants');
@@ -57,6 +59,10 @@ const QUERY_KEYS = {
   input: 'query.signature-input',
   agent: 'query.signature-agent'
 };
+const SIGNATURE_HEADER_KEYS = [
+  ...Object.values(HEADER_KEYS),
+  ...Object.values(QUERY_KEYS)
+];
 
 // The evidence key of the web request view, which carries the request method,
 // path and query that Evidence.add does not surface on their own.
@@ -301,17 +307,13 @@ class AgentSignatureElement extends FlowElement {
     // not have them all. Every header is read from the evidence alone, as the
     // specification requires.
     const requestLine = requestLineOf(flowData.evidence);
-    const read = (key) => REQUEST_LINE_KEYS.includes(key)
-      ? requestLine[key]
-      : flowData.evidence.get(key);
-
-    // A signature header read as anything but a string, which a form parser or
-    // evidence added by hand could produce, is treated as absent, because the
-    // structured field parser reads a string, and the element never fails a
-    // request.
-    const readString = (key) => {
-      const value = read(key);
-      return typeof value === 'string' ? value : undefined;
+    const read = (key) => {
+      if (REQUEST_LINE_KEYS.includes(key)) {
+        return requestLine[key];
+      }
+      return SIGNATURE_HEADER_KEYS.includes(key)
+        ? signatureHeaderOf(flowData.evidence, key)
+        : flowData.evidence.get(key);
     };
 
     // Forwarded evidence stands in for a header a trusted service moved into
@@ -322,9 +324,9 @@ class AgentSignatureElement extends FlowElement {
     const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
 
     const outcome = await evaluate({
-      signatureText: readString(keys.signature),
-      inputText: readString(keys.input),
-      agentHeader: readString(keys.agent),
+      signatureText: read(keys.signature),
+      inputText: read(keys.input),
+      agentHeader: read(keys.agent),
       getEvidence: read,
       source,
       cache: this.cache,
@@ -630,15 +632,34 @@ function quietly (write) {
 }
 
 /**
- * Whether the evidence holds either of the two signature headers as text.
+ * A signature header, or undefined where it is not text or is empty once
+ * trimmed. RFC 9651 section 3.2 gives an empty dictionary no field at all, so
+ * an empty header is read as one that was not sent. A value that is not text,
+ * which a form parser or evidence added by hand could produce, is too, because
+ * the structured field parser reads a string, and the element never fails a
+ * request.
+ *
+ * @param {object} evidence The request's evidence.
+ * @param {string} key The evidence key of the header.
+ * @returns {string|undefined} The header's value.
+ */
+function signatureHeaderOf (evidence, key) {
+  const value = evidence.get(key);
+  return typeof value === 'string' && trimWhitespace(value) !== ''
+    ? value
+    : undefined;
+}
+
+/**
+ * Whether the evidence holds either of the two signature headers.
  *
  * @param {object} evidence The request's evidence.
  * @param {object} keys The evidence keys of the signature headers.
  * @returns {boolean} Whether either is there.
  */
 function hasSignatureHeader (evidence, keys) {
-  return typeof evidence.get(keys.signature) === 'string' ||
-    typeof evidence.get(keys.input) === 'string';
+  return signatureHeaderOf(evidence, keys.signature) !== undefined ||
+    signatureHeaderOf(evidence, keys.input) !== undefined;
 }
 
 /**
