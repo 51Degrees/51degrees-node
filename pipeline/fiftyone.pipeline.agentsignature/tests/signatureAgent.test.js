@@ -183,10 +183,66 @@ describe('A Signature-Agent address is read as it is written', () => {
     ['no slashes', 'https:agent.example'],
     ['one slash', 'https:/agent.example'],
     ['three slashes', 'https:///agent.example'],
-    ['a brace in the host', 'https://agent.exam{ple']
+    ['a brace in the host', 'https://agent.exam{ple'],
+    ['a host that is a dot', 'https://.'],
+    ['an empty label', 'https://agent..example'],
+    ['an empty first label', 'https://.agent.example'],
+    ['two dots at the end', 'https://agent.example..'],
+    ['a label that starts with a hyphen', 'https://-a.example'],
+    ['a later label that starts with a hyphen', 'https://a.-b.example'],
+    ['a label that starts with an underscore', 'https://_a.example'],
+    ['a later label that starts with an underscore', 'https://a._b'],
+    ['a label of 64 characters', 'https://' + 'a'.repeat(64) + '.example'],
+    ['a last label of 64 characters', 'https://agent.' + 'a'.repeat(64)],
+    ['a percent-encoded letter in the host', 'https://a%67ent.example'],
+    ...[..."*()=;,+~!'$&"].map((character) =>
+      [`${character} in the host`, `https://a${character}b.example`]),
+    ['a zone id', 'https://[fe80::1%25eth0]'],
+    ['a zone id with no encoding', 'https://[fe80::1%eth0]'],
+    ['an address in brackets that is not IPv6', 'https://[1.2.3.4]'],
+    ['a port over 65535', 'https://agent.example:65536'],
+    ['two user parts', 'https://a@b@agent.example']
   ])('%s makes the header unreadable', (name, address) => {
     for (const type of TYPES) {
       expect(parse(address, type)).toBeNull();
+    }
+  });
+
+  test.each([
+    'https://agent.example/a|b', 'https://agent.example/%',
+    'https://agent.example/%4', 'https://agent.example/a?b=%zz',
+    'https://agent.example/a?b=^', 'https://agent.example/a#b#c',
+    'https://agent.example/a[1]', 'https://a|b@agent.example/a'
+  ])('%s is not a URI, so the header is unreadable', (address) => {
+    for (const type of TYPES) {
+      expect(parse(address, type)).toBeNull();
+    }
+  });
+
+  test.each([
+    'https://agent.example.', 'https://a', 'https://agent-.example',
+    'https://agent_1.example', 'https://a_', 'https://xn--a.example',
+    'https://127.1', 'https://0x7f.1', 'https://1.2.3.4.5', 'https://1.2.3.256',
+    'https://agent.example.1:8443', 'https://[::1]', 'https://[::ffff:8.8.8.8]',
+    'https://agent.example:', 'https://agent.example:0', 'https://agent.example:65535',
+    'https://' + 'a'.repeat(63) + '.example', 'https://' + 'a.'.repeat(200) + 'b'
+  ])('%s is read', (address) => {
+    for (const type of TYPES) {
+      const [agent] = parse(address, type);
+      expect(agent.value).toBe(address);
+      expect(agent.keyUrl.startsWith('https://')).toBe(true);
+    }
+  });
+
+  test('a host a URL parser cannot read is kept in lower case', () => {
+    expect(parse('HTTPS://Agent.256/')[0].keyUrl)
+      .toBe('https://agent.256' + DIRECTORY_PATH);
+  });
+
+  test('a jwks_uri or cimd address may use every character of a URI', () => {
+    const address = "https://u:p@agent.example:8443/a-._~!$&'()*+,;=:@%2F/b?c/?d#e/?f";
+    for (const type of TYPES.slice(1)) {
+      expect(parse(address, type)[0].keyUrl).toBe(address);
     }
   });
 

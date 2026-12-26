@@ -20,6 +20,8 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const net = require('net');
+
 const { tryParseDictionary, tryParseItem } = require('./structuredFieldParser');
 
 // The three member types the Signature-Agent header may name. A member with no
@@ -37,15 +39,25 @@ const DIRECTORY_MEDIA_TYPE = 'application/http-message-signatures-directory+json
 // The text before the media type of a data: URI, and the marker that its
 // content is base64.
 const DATA_SCHEME_PREFIX = 'data:';
-
-// The authority of an https URI, and what follows it. RFC 3986 has the two
-// slashes and the authority written out, where a URL parser supplies them.
-const HTTPS_URI = /^https:\/\/([^/?#]+)(.*)$/i;
-// The characters a URL parser takes in an https address though RFC 3986 has
-// none of them in a URI, being a space, a backslash, and those in an authority.
-const NOT_IN_URI = /[ \\]/;
-const NOT_IN_AUTHORITY = /["<>^`{|}]/;
 const BASE64_MARKER = ';base64';
+
+// An https URI as RFC 3986 writes one, with the parts of its authority and what
+// follows them. A '%' always has two hex digits after it. The host is an IPv6
+// address in brackets, or labels with a dot between them and at most one after
+// the last. A label is 63 characters at most, being letters, digits, '-', and
+// '_', and starts with a letter or a digit.
+const HTTPS_URI = (() => {
+  const characters = (extra) =>
+    `(?:[\\w\\-.~!$&'()*+,;=:${extra}]|%[0-9a-f]{2})*`;
+  const label = '[a-z0-9][\\w-]{0,62}';
+  return new RegExp(
+    `^https://(?:(?<user>${characters('')})@)?` +
+    `(?:\\[(?<ipv6>[0-9a-f:.]+)\\]|${label}(?:\\.${label})*\\.?)` +
+    '(?::(?<port>\\d*))?' +
+    `(?<rest>(?:/${characters('@/')})?` +
+    `(?:\\?${characters('@/?')})?(?:#${characters('@/?')})?)$`, 'i');
+})();
+const MAXIMUM_PORT = 65535;
 
 /**
  * Read the Signature-Agent header, whose members say where each agent's keys
@@ -122,15 +134,8 @@ function create (label, item) {
     return null;
   }
 
-  let url;
-  try {
-    url = new URL(value);
-  } catch (error) {
-    return null;
-  }
-
   // A directory may be carried inline in a data: URI, which needs no fetch.
-  if (url.protocol === 'data:') {
+  if (value.toLowerCase().startsWith(DATA_SCHEME_PREFIX)) {
     if (agentType !== AGENT_TYPE_DIRECTORY) {
       return null;
     }
@@ -142,28 +147,62 @@ function create (label, item) {
   }
 
   // A key fetched over plain HTTP proves nothing about the agent, so HTTPS is
-  // required even though the protocol draft allows HTTP. The text is checked as
-  // it was sent, because a URL parser changes it to one it can read.
-  const parts = HTTPS_URI.exec(value);
-  if (parts === null || NOT_IN_URI.test(value) ||
-      NOT_IN_AUTHORITY.test(parts[1])) {
+  // required even though the protocol draft allows HTTP.
+  const parts = readHttpsUri(value);
+  if (parts === null) {
     return null;
   }
-  const [, authority, rest] = parts;
 
   let keyUrl;
   if (agentType === AGENT_TYPE_DIRECTORY) {
     // The member carries an origin and nothing else, with at most the path '/'.
     // An '@' in the authority ends a user part, even an empty one.
-    if ((rest !== '' && rest !== '/') || authority.includes('@')) {
+    if ((parts.rest !== '' && parts.rest !== '/') || parts.user !== undefined) {
       return null;
     }
-    keyUrl = url.origin + DIRECTORY_PATH;
+    keyUrl = originOf(value) + DIRECTORY_PATH;
   } else {
     // A jwks_uri or cimd member is fetched exactly as it is given.
     keyUrl = value;
   }
   return { label, value, agentType, keyUrl, inlineDirectory: null };
+}
+
+/**
+ * The parts of an https URI, or null where the text is not one. The text is
+ * checked as it was sent, because a URL parser changes it to one it can read.
+ *
+ * @param {string} value The text of the member.
+ * @returns {{user: (string|undefined), ipv6: (string|undefined),
+ * port: (string|undefined), rest: string}|null} The parts, or null.
+ */
+function readHttpsUri (value) {
+  const match = HTTPS_URI.exec(value);
+  if (match === null) {
+    return null;
+  }
+  const parts = match.groups;
+  if (Number(parts.port || 0) > MAXIMUM_PORT ||
+      (parts.ipv6 !== undefined && !net.isIPv6(parts.ipv6))) {
+    return null;
+  }
+  return parts;
+}
+
+/**
+ * The origin of an https URI with no user part and no path but '/'. A URL
+ * parser cannot read some hosts that end in a number, such as 1.2.3.256. Such
+ * an origin is kept as text, and no fetch is made from it.
+ *
+ * @param {string} value The https URI.
+ * @returns {string} The origin, in lower case.
+ */
+function originOf (value) {
+  try {
+    return new URL(value).origin;
+  } catch (error) {
+    return value.toLowerCase().replace(/\/$/, '');
+  }
 }
 
 /**
