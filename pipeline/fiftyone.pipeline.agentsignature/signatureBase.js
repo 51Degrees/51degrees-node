@@ -202,11 +202,6 @@ function componentResolver (get, source) {
     if (!ACCEPTED_HEADERS.has(name)) {
       return null;
     }
-    // The strict serialization, byte serialization and trailers forms are not
-    // supported, so a component that asks for one cannot be rebuilt.
-    if (hasParameter(params, 'sf') || hasParameter(params, 'bs') || hasParameter(params, 'tr')) {
-      return null;
-    }
     const raw = get(source.prefix + '.' + name);
     if (raw === undefined || raw === null) {
       return null;
@@ -239,6 +234,12 @@ function componentResolver (get, source) {
     // A `;req` component signs the request a response answers, which this
     // element never has, so it is never available.
     if (hasParameter(params, 'req')) {
+      return null;
+    }
+    // The strict serialization, byte serialization and trailers forms are not
+    // supported, so a component of any kind that asks for one
+    // cannot be rebuilt.
+    if (hasParameter(params, 'sf') || hasParameter(params, 'bs') || hasParameter(params, 'tr')) {
       return null;
     }
     // Header names have no case, while a derived component is one of the exact

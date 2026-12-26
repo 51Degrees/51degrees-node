@@ -310,3 +310,18 @@ describe('The white space trimmed from a covered value', () => {
     ]);
   });
 });
+
+describe('The sf, bs, and tr parameters', () => {
+  const resolve = resolverFor({ ...PARITY_EVIDENCE });
+  const NAMES = ['@authority', '@scheme', '@method', '@path', '@query',
+    '@target-uri', 'signature-agent'];
+
+  test.each(NAMES)('stop %s being rebuilt', (value) => {
+    expect(resolve({ value, parameters: [] })).not.toBeNull();
+    for (const parameter of ['sf', 'bs', 'tr']) {
+      const component = candidate(
+        `sig1=("${value}";${parameter});created=1`, SIGNATURE).coveredComponents[0];
+      expect(resolve(component)).toBeNull();
+    }
+  });
+});
