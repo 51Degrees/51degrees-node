@@ -279,6 +279,18 @@ describe('Logging what a fetch found', () => {
     }
   });
 
+  test('an address warned of is held cut, however long it is', async () => {
+    const fetcher = new Fetcher({
+      client: { async get () { throw new Error('the network is down'); } },
+      clock: () => 1000,
+      maxResponseBytes: 262144,
+      log: () => {}
+    });
+    await fetcher.fetch(`${URL_DIRECTORY}?${'a'.repeat(5000)}`, 'directory', 9999);
+    const [key] = [...fetcher.warnedAddresses];
+    expect(key.length).toBeLessThan(250);
+  });
+
   test.each(TYPES)('the first 1,000 %s addresses that fail are warnings', async (type) => {
     const logs = await failuresOf(
       Array.from({ length: 1500 }, (_, i) =>

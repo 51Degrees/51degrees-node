@@ -750,8 +750,15 @@ describe('Agent signature element warns of a shared secret', () => {
       element.reportSharedSecret('hmac-sha256', keyId);
     }
     expect(element._sharedSecretKeys.size).toBeLessThanOrEqual(1000);
+    for (const key of element._sharedSecretKeys) {
+      expect(key.length).toBeLessThan(250);
+    }
     return lines;
   };
+
+  test('and holds a key id cut, however long it is', () => {
+    expect(loggedOf(['a'.repeat(5000)])).toHaveLength(1);
+  });
 
   test('for the first 1,000 key ids, and logs the rest at debug level', () => {
     const ids = Array.from({ length: 1500 }, (_, i) => `k${i}`);
