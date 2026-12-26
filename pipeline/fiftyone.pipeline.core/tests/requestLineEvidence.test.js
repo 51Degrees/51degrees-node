@@ -30,7 +30,7 @@ const Constants = require('../constants');
 
 // What the server.http-request view holds after reading a request whose
 // request line carried the method and target given.
-const read = (method, target) => {
+const read = (method, target, headers = {}) => {
   const flowData = new PipelineBuilder({
     addJavaScriptBuilder: false,
     useSetHeaderProperties: false
@@ -38,7 +38,7 @@ const read = (method, target) => {
   flowData.evidence.addFromRequest({
     method,
     url: target,
-    headers: {},
+    headers,
     connection: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }
   });
   return flowData.evidence.get(Constants.evidenceHttpRequest);
@@ -60,6 +60,10 @@ const TARGETS = [
   ['two question marks', '/p?a=1?2', '/p', 'a=1?2'],
   ['a full URL, whose host is not part of the path', 'http://h.example/p%20q?r=1',
     '/p%20q', 'r=1'],
+  ['a full URL with a port', 'http://h.example:8080/a%2Fb?r=%20', '/a%2Fb',
+    'r=%20'],
+  ['a full URL with no path', 'http://h.example', '/', ''],
+  ['a full URL with a query and no path', 'http://h.example?r=1', '/', 'r=1'],
   ['a semicolon and an equals sign in the query', '/p?a=1;b==2', '/p',
     'a=1;b==2']
 ];
@@ -80,6 +84,41 @@ describe.each(TARGETS)('with %s', (name, target, path, query) => {
       .toEqual([
         'server.request-method', 'server.request-path', 'server.request-query'
       ]);
+  });
+});
+
+// Each target, with the Host header and the host the evidence gives. The host
+// of a full URL is used rather than the Host header (RFC 9112 section 3.2.2).
+test.each([
+  ['a full URL with the same host', 'http://h.example/p', 'h.example', 'h.example'],
+  ['a full URL with a different host', 'http://h.example/p', 'other.example', 'h.example'],
+  ['a full URL with a port', 'http://h.example:8080/p', 'h.example', 'h.example:8080'],
+  ['a full URL with no path', 'http://h.example?r=1', 'other.example', 'h.example'],
+  ['a full URL with an IPv6 address', 'http://[2001:db8::1]:81/p', 'other.example', '[2001:db8::1]:81'],
+  ['a full URL with a user name', 'http://a:b@h.example/p', 'other.example', 'h.example'],
+  ['a full URL in capitals', 'HTTP://H.example/p', 'other.example', 'H.example'],
+  ['a full URL and no Host header', 'http://h.example/p', undefined, 'h.example'],
+  ['a full URL that names no host', 'file:///p', 'other.example', 'other.example'],
+  ['a path', '/p', 'other.example:8080', 'other.example:8080'],
+  ['a path that starts with two slashes', '//h.example/p', 'other.example', 'other.example'],
+  ['a path whose query holds a full URL', '/p?u=http://h.example/', 'other.example', 'other.example'],
+  ['an asterisk', '*', 'other.example', 'other.example']
+])('the host is right with %s', (name, target, header, host) => {
+  const view = read('GET', target, header === undefined ? {} : { host: header });
+  expect(view['header.host']).toBe(host);
+});
+
+test('the evidence of a request with a path is the headers and what else it carried', () => {
+  expect(read('GET', '/p?a=1', { host: 'h.example', accept: '*/*' })).toEqual({
+    'header.host': 'h.example',
+    'header.accept': '*/*',
+    'header.protocol': 'http',
+    'server.client-ip': '127.0.0.1',
+    'server.host-ip': '127.0.0.1',
+    'query.a': '1',
+    'server.request-method': 'GET',
+    'server.request-path': '/p',
+    'server.request-query': 'a=1'
   });
 });
 

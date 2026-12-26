@@ -66,6 +66,9 @@ declare class Evidence {
      * A cookie that cannot be decoded, or a Referer header that is not a URL,
      * is ignored with a warning, and the rest of the request is still added.
      *
+     * Where the request line's target is a full URL, header.host is the host
+     * of that URL rather than the Host header, as RFC 9112 section 3.2.2 says.
+     *
      * The web request is also added as server.http-request, whether or not an
      * element accepts it, as a frozen object holding every value read from
      * the request under the key it has as evidence, with the request line as

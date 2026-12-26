@@ -208,6 +208,35 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(reasonOf(flowData)).toBe('Malformed');
   });
 
+  // The lines of a repeated header are joined with commas, so an empty line
+  // leaves a comma with nothing beside it (RFC 9110 section 5.2). That is not
+  // a dictionary (RFC 9651 section 4.2.2).
+  test.each(['header.signature', 'header.signature-input'].flatMap((key) => [
+    ['first', key, (one, two) => `, ${one}, ${two}`],
+    ['in the middle', key, (one, two) => `${one}, , ${two}`],
+    ['last', key, (one, two) => `${one}, ${two}, `]
+  ]))('an empty line that comes %s in a repeated %s is Malformed', async (_, key, join) => {
+    const second = {
+      'header.signature': SIGNATURE.replace('sig1', 'sig2'),
+      'header.signature-input': INPUT('other').replace('sig1', 'sig2')
+    };
+    const evidence = {
+      ...PARITY_EVIDENCE,
+      'header.signature': `${PARITY_SIGNATURE}, ${second['header.signature']}`,
+      'header.signature-input': `${PARITY_INPUT}, ${second['header.signature-input']}`
+    };
+    const check = async (given) => {
+      const flowData = await run(given, [new AgentSignatureElement({
+        cache: parityCache(), clock: () => 1735689600000 + 1000
+      })]);
+      return [statusOf(flowData), reasonOf(flowData)];
+    };
+    expect(await check(evidence)).toEqual(['Verified', 'Verified']);
+    expect(await check({
+      ...evidence, [key]: join(PARITY_EVIDENCE[key], second[key])
+    })).toEqual(['Invalid', 'Malformed']);
+  });
+
   test('a Signature-Agent header alone reports Absent', async () => {
     const flowData = await run(
       { 'header.signature-agent': '"https://agent.example"' },
@@ -482,6 +511,33 @@ describe('Agent signature element verifies a real signature', () => {
       .toEqual(new Date(4889289600 * 1000));
     expect(propertyOf(flowData, 'agentsignaturepurpose')).toBe('parity');
   });
+
+  test('checks a request whose target is a full URL against the host of that URL',
+    async () => {
+      const check = async (target, host) => {
+        const flowData = build(new AgentSignatureElement({
+          cache: parityCache(), clock: () => 1735689600000 + 1000
+        })).createFlowData();
+        flowData.evidence.addFromRequest({
+          method: 'GET',
+          url: target,
+          connection: { encrypted: true },
+          headers: {
+            signature: PARITY_SIGNATURE,
+            'signature-input': PARITY_INPUT,
+            'signature-agent': 'agent1="https://agent.parity.test"',
+            host
+          }
+        });
+        await flowData.process();
+        return reasonOf(flowData);
+      };
+      const signed = 'https://example.com/articles/rust';
+      expect(await check(signed, 'example.com')).toBe('Verified');
+      expect(await check(signed, 'other.example')).toBe('Verified');
+      expect(await check('https://other.example/articles/rust', 'example.com'))
+        .toBe('SignatureMismatch');
+    });
 
   test('reads the request line from the request view, as a real request gives it',
     async () => {

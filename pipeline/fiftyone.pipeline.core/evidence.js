@@ -29,21 +29,26 @@ const formContentType = 'application/x-www-form-urlencoded';
  * The path and the query string of a request line's target, undecoded and
  * byte for byte as the request line carried them, being what comes before
  * and after the first question mark and, when the target is a full URL,
- * after its host. The query is empty where the target carries none.
+ * after its host. The query is empty where the target carries none, and the
+ * path of a full URL that has none is /. The host is that of a full URL,
+ * with its port and without any user name, and empty for any other target.
  *
  * @param {*} target the request target, such as /page?a=1
- * @returns {{path: string, query: string}} the two parts
+ * @returns {{host: string, path: string, query: string}} the three parts
  */
 const requestLineParts = function (target) {
   const text = typeof target === 'string' ? target : '';
-  const withoutScheme = text.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
-  const mark = withoutScheme.indexOf('?');
-  if (mark < 0) {
-    return { path: withoutScheme, query: '' };
-  }
+  const absolute = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(text);
+  const host = absolute === null
+    ? ''
+    : absolute[1].substring(absolute[1].lastIndexOf('@') + 1);
+  const rest = absolute === null ? text : text.substring(absolute[0].length);
+  const mark = rest.indexOf('?');
+  const path = mark < 0 ? rest : rest.substring(0, mark);
   return {
-    path: withoutScheme.substring(0, mark),
-    query: withoutScheme.substring(mark + 1)
+    host,
+    path: absolute !== null && path === '' ? '/' : path,
+    query: mark < 0 ? '' : rest.substring(mark + 1)
   };
 };
 
@@ -284,6 +289,9 @@ class Evidence {
    * A cookie that cannot be decoded, or a Referer header that is not a URL,
    * is ignored with a warning, and the rest of the request is still added.
    *
+   * Where the request line's target is a full URL, header.host is the host
+   * of that URL rather than the Host header, as RFC 9112 section 3.2.2 says.
+   *
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
@@ -340,6 +348,14 @@ class Evidence {
         });
       }
     });
+
+    // The host of a request line's target that is a full URL replaces the
+    // Host header, whether or not the two are the same.
+
+    const requestLine = requestLineParts(request.url);
+    if (requestLine.host !== '') {
+      evidence.add('header.host', requestLine.host);
+    }
 
     // Add protocol
 
@@ -437,7 +453,6 @@ class Evidence {
     // request line has it. All three values are always on the view, with
     // the query empty where there was none, so an absent key says the
     // request line was not supplied rather than that it had no query.
-    const requestLine = requestLineParts(request.url);
     httpRequest['server.request-method'] =
       typeof request.method === 'string' ? request.method : '';
     httpRequest['server.request-path'] = requestLine.path;
