@@ -99,3 +99,25 @@ describe('The top level of a key directory', () => {
     expect(parseDirectory(PARITY_DIRECTORY).signatureAgent).toBeNull();
   });
 });
+
+describe('How deep a key directory may be nested', () => {
+  // The document with an array nested so that it has `levels` levels in all,
+  // the object that holds everything being the first.
+  const nested = (levels) => PARITY_DIRECTORY.slice(0, -1) + ',"x":' +
+    '['.repeat(levels - 1) + ']'.repeat(levels - 1) + '}';
+  const read = (json) => parseDirectory(json);
+
+  test('64 levels are read, and 65 are not', () => {
+    expect(read(nested(64))).not.toBeNull();
+    expect(read(nested(65))).toBeNull();
+  });
+
+  test('any depth past that is unreadable and throws nothing', () => {
+    expect(read(nested(100000))).toBeNull();
+  });
+
+  test('brackets inside text are not levels', () => {
+    expect(read(PARITY_DIRECTORY.replace(
+      '"parity"', JSON.stringify('"\\' + '['.repeat(100))))).not.toBeNull();
+  });
+});

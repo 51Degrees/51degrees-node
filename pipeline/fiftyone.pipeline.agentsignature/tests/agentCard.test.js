@@ -81,3 +81,27 @@ describe('Reading an agent card', () => {
     expect(parseAgentCard(json, 'https://a.example/c')).toBeNull();
   });
 });
+
+describe('How deep an agent card may be nested', () => {
+  // The document with an array nested so that it has `levels` levels in all,
+  // the object that holds everything being the first.
+  const nested = (levels) => '{"client_id":"https://a.example/c","x":' +
+    '['.repeat(levels - 1) + ']'.repeat(levels - 1) + '}';
+  const read = (json) => parseAgentCard(json, 'https://a.example/c');
+
+  test('64 levels are read, and 65 are not', () => {
+    expect(read(nested(64))).not.toBeNull();
+    expect(read(nested(65))).toBeNull();
+  });
+
+  test('any depth past that is unreadable and throws nothing', () => {
+    expect(read(nested(100000))).toBeNull();
+  });
+
+  test('an inline key set nested deep is unreadable and throws nothing', () => {
+    const depth = 100000;
+    expect(read('{"client_id":"https://a.example/c","jwks":{"keys":' +
+      '[{"kty":"OKP"}],"x":' + '['.repeat(depth) + ']'.repeat(depth) + '}}'))
+      .toBeNull();
+  });
+});

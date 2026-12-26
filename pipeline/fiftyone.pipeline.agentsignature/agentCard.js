@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { parseJson } = require('./jsonDocument');
 const { parseDirectory } = require('./keyDirectory');
 
 const stringOrNull = (value) => (typeof value === 'string' ? value : null);
@@ -41,12 +42,7 @@ const objectOrNull = (value) =>
  * purpose: (string|null)}|null} The card, or null where it cannot be read.
  */
 function parseAgentCard (json, cardUrl) {
-  let root;
-  try {
-    root = JSON.parse(json);
-  } catch (error) {
-    return null;
-  }
+  const root = parseJson(json);
   if (objectOrNull(root) === null) {
     return null;
   }

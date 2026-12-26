@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { parseJson } = require('./jsonDocument');
 const { jwkThumbprint } = require('./verify');
 
 // A time above this many seconds is read as milliseconds, since no plausible
@@ -108,12 +109,7 @@ function parseKey (source, onMilliseconds) {
  * it cannot be read.
  */
 function parseDirectory (json) {
-  let root;
-  try {
-    root = JSON.parse(json);
-  } catch (error) {
-    return null;
-  }
+  const root = parseJson(json);
   if (root === null || typeof root !== 'object' || !Array.isArray(root.keys)) {
     return null;
   }
