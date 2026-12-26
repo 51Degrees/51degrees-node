@@ -44,15 +44,30 @@ const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
 
 // These tests check what the service answers, not how fast, so they give each
-// request the 15 seconds the geo-location cloud tests do. The Cloud Request
+// request the 15 seconds the geo-location cloud tests do. In 216 jobs of 18
+// nightly builds in December 2026, on each system and version of Node, this
+// whole file took 1.1 seconds at the median and 6.4 at most. The Cloud Request
 // Engine's 2 second default is the one customers get and is left as it is.
 const cloudTimeoutSeconds = 15;
+// A test that takes longer than this has its time written to the log, so that
+// a service slower than that default is still seen.
+const customerTimeoutSeconds = 2;
 
 // A call waits for the two discovery requests, made together, and then for
-// its own. The longest test makes two calls, so it can wait for four requests
-// in turn. The time limit of a test has to be longer than that, or it would
-// stop a slow request before the engine does.
+// its own. The longest test makes two calls, so it can wait for four time
+// limits in turn. The time limit of a test has to be longer than that, or it
+// would stop a slow request before the engine does.
 jest.setTimeout((4 * cloudTimeoutSeconds + 5) * 1000);
+
+let started;
+beforeEach(() => { started = Date.now(); });
+afterEach(() => {
+  const seconds = (Date.now() - started) / 1000;
+  if (seconds > customerTimeoutSeconds) {
+    console.warn(`'${expect.getState().currentTestName}' took ${seconds} ` +
+      `seconds. Customers' requests stop after ${customerTimeoutSeconds}.`);
+  }
+});
 
 /**
  * Fails with the message for a missing key when no key is set.
