@@ -219,6 +219,7 @@ describe('Reading the registries once', () => {
       httpClient: client,
       registries: [REGISTRY_URL],
       clock: () => 1735689600000 + 1000,
+      monotonicClock: () => 1000,
       waitBudget: 200,
       fetchTimeout: 40,
       ...options

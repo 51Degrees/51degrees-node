@@ -177,13 +177,16 @@ describe('A fetch by a client that does not settle within the time limit', () =>
         : new Promise((resolve, reject) => unanswered.push(reject))
     };
     const clock = () => state.now;
+    const monotonicClock = () => 1000;
     const fetcher = new Fetcher({
       client,
       clock,
+      monotonicClock,
       maxResponseBytes: 262144,
       log: (level, message) => lines.push([level, message])
     });
     const cache = newCache(fetcher, clock, {
+      monotonicClock,
       times: {
         lifetime: 1000, negativeLifetime: 100, waitBudget: 5000, fetchTimeout: 40
       }
@@ -276,6 +279,48 @@ describe('Ageing and refreshing', () => {
     now += 100; // Past the negative lifetime.
     await cache.lookup(AGENT);
     expect(fetcher.fetchCalls).toBe(2);
+  });
+
+  test('keys already held answer where a refresh is answered at the time limit', async () => {
+    let now = 1000;
+    let steady = 5000;
+    let taken = 0;
+    const lines = [];
+    const fetcher = new Fetcher({
+      client: {
+        // Holds the thread, so no timer runs before the answer.
+        get: async ({ url }) => {
+          steady += taken;
+          return {
+            status: 200,
+            url,
+            headers: [['Content-Type',
+              'application/http-message-signatures-directory+json']],
+            body: '{"keys":[{"kty":"OKP","crv":"Ed25519",' +
+              '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}]}'
+          };
+        }
+      },
+      clock: () => now,
+      monotonicClock: () => steady,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const cache = newCache(fetcher, () => now, { monotonicClock: () => steady });
+    const first = (await cache.lookup(AGENT)).resolved;
+    expect(first.isSuccess).toBe(true);
+
+    now += 1200; // Stale, but within two lifetimes of the success.
+    taken = 5000;
+    expect((await cache.lookup(AGENT)).resolved).toBe(first);
+    await delay(5);
+    expect((await cache.lookup(AGENT)).resolved).toBe(first);
+    expect(cache.running).toBe(0);
+    expect(lines).toEqual([['warn', expect.stringContaining(
+      `'${AGENT.keyUrl}' could not be read because the fetch timed out`)]]);
+
+    now += 800; // Two lifetimes from the success.
+    expect((await cache.lookup(AGENT)).resolved.isSuccess).toBe(false);
   });
 
   test('keys already held answer whilst a refresh keeps failing', async () => {

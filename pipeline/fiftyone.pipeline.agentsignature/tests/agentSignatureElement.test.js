@@ -751,12 +751,17 @@ describe('Agent signature element warns of a shared secret', () => {
   };
 
   test.each([
-    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified', ['one']],
+    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified',
+      [['warn', 'one']]],
     ['the one before is reported', [DOES_NOT, secret('b', 'one')],
-      'SignatureMismatch', ['one']],
+      'SignatureMismatch', [['warn', 'one']]],
     ['each is made with one', [secret('a', 'one'), secret('b', 'two')],
-      'UnsupportedAlgorithm', ['one', 'two']]
-  ])('for each signature checked, where %s', async (_, signed, reason, keyIds) => {
+      'UnsupportedAlgorithm', [['warn', 'one'], ['warn', 'two']]],
+    ['two are made with the same one', [secret('a', 'one'), secret('b', 'one')],
+      'UnsupportedAlgorithm', [['warn', 'one'], ['debug', 'one']]],
+    ['the one before verifies, so it is not checked',
+      [VERIFIES, secret('b', 'one')], 'Verified', []]
+  ])('for each signature checked, where %s', async (_, signed, reason, expected) => {
     const directory = JSON.parse(PARITY_DIRECTORY);
     directory.keys.push({ kty: 'oct', kid: 'one' }, { kty: 'oct', kid: 'two' });
     const element = new AgentSignatureElement({
@@ -768,8 +773,9 @@ describe('Agent signature element warns of a shared secret', () => {
       clock: () => 1735689600000 + 1000
     });
     const pipeline = build(element);
-    const warnings = [];
-    pipeline.on('warn', (message) => warnings.push(message));
+    const lines = [];
+    element._log = (level, message) =>
+      lines.push([level, /key id '(.*?)'/.exec(message)[1]]);
     const flowData = pipeline.createFlowData();
     const evidence = {
       ...PARITY_EVIDENCE,
@@ -781,8 +787,7 @@ describe('Agent signature element warns of a shared secret', () => {
     }
     await flowData.process();
     expect(reasonOf(flowData)).toBe(reason);
-    expect(warnings).toEqual(keyIds.map(
-      (keyId) => expect.stringContaining(`key id '${keyId}'`)));
+    expect(lines).toEqual(expected);
   });
 
   // The level and key id of each line logged, in order, where each of these is
@@ -985,6 +990,7 @@ describe('Agent signature element with a log listener that throws', () => {
   const elementWith = (get) => new AgentSignatureElement({
     httpClient: { get },
     clock: () => 1735689600000 + 1000,
+    monotonicClock: () => 1000,
     waitBudget: 500,
     fetchTimeout: 40
   });

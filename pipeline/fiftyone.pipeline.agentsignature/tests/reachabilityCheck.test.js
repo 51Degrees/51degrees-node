@@ -117,6 +117,38 @@ describe('Agent signature reachability check', () => {
       expect(logs.error[0]).toContain(CHECK_URL);
     });
 
+  test('a client that answers at the time limit is reported bad', async () => {
+    let now = 5000;
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: {
+        // Holds the thread, so no timer runs before the answer.
+        get: async (request) => {
+          now += 1000;
+          return reachableClient().get(request);
+        }
+      },
+      monotonicClock: () => now,
+      fetchTimeout: 1000
+    });
+    const { logs } = buildWithLog(element);
+    await element.reachabilityCheckDone;
+    expect(logs.info).toEqual([]);
+    expect(logs.error).toEqual([expect.stringMatching(/the fetch timed out/)]);
+  });
+
+  test('an answer with no status is reported bad', async () => {
+    const element = new AgentSignatureElement({
+      reachabilityCheckUrl: CHECK_URL,
+      httpClient: { get: async () => ({ status: null }) }
+    });
+    const { logs } = buildWithLog(element);
+    await element.reachabilityCheckDone;
+    expect(logs.info).toEqual([]);
+    expect(logs.error).toEqual([
+      expect.stringMatching(/the fetch did not complete/)]);
+  });
+
   test('a failed check leaves the warning for its address to a request', async () => {
     const element = new AgentSignatureElement({
       reachabilityCheckUrl: CHECK_URL,
