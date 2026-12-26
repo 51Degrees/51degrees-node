@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { Fetcher } = require('../fetcher');
+const { performance } = require('perf_hooks');
 const { createHttpsClient } = require('../httpsClient');
 
 const DIRECTORY_MEDIA_TYPE =
@@ -391,6 +392,35 @@ describe('Logging what a fetch found', () => {
     expect(await level()).toBe('debug');
     now += 1;
     expect(await level()).toBe('warn');
+  });
+
+  test('the hour is timed by a clock the system clock does not move', async () => {
+    const HOUR = 60 * 60 * 1000;
+    let steady = 5000;
+    let system = 1735689600000;
+    const spies = [
+      jest.spyOn(performance, 'now').mockImplementation(() => steady),
+      jest.spyOn(Date, 'now').mockImplementation(() => system)
+    ];
+    try {
+      const levels = [];
+      const fetcher = new Fetcher({
+        client: clientRejecting(new Error('the network is down')),
+        maxResponseBytes: 262144,
+        log: (level) => levels.push(level)
+      });
+      const fetchOnce = () =>
+        fetcher.fetch('https://a.example/keys', 'directory', system + 1000);
+      await fetchOnce();
+      system -= 24 * HOUR;
+      steady += HOUR - 1;
+      await fetchOnce();
+      steady += 1;
+      await fetchOnce();
+      expect(levels).toEqual(['warn', 'debug', 'warn']);
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
   });
 
   test.each(['directory', 'jwks_uri', 'cimd'])(
