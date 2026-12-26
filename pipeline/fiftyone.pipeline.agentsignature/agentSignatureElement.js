@@ -112,20 +112,24 @@ class AgentSignatureElement extends FlowElement {
     this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
-    // A configuration read from text may give a number as a string or a flag
-    // as a string, so each is read for its type and an unreadable value takes
-    // the default rather than being used as it is: a string clock skew used as
-    // it is would disable the expiry check.
-    this.clockSkew = numberOr(options.clockSkew, C.DEFAULT_CLOCK_SKEW);
-    this.maxLifetime = numberOr(options.maxLifetime, C.DEFAULT_MAX_LIFETIME);
+    // A configuration read from text may give a number or a flag as a string,
+    // so each is read for its type. A period or a size that cannot be used is
+    // refused here, so a mistake in the settings is found when the element is
+    // built rather than by the first request.
+    this.clockSkew = periodOf(options, 'clockSkew', C.DEFAULT_CLOCK_SKEW);
+    this.maxLifetime = periodOf(options, 'maxLifetime', C.DEFAULT_MAX_LIFETIME);
     // The bare quoted string Signature-Agent form is read by default, as the
     // .NET package reads it, so the rule is the same in every language.
     this.allowLegacySignatureAgent =
       boolOr(options.allowLegacySignatureAgent, true);
     this.allowInlineDirectory = boolOr(options.allowInlineDirectory, false);
     this.trustForwardedEvidence = boolOr(options.trustForwardedEvidence, false);
-    this.waitBudget = numberOr(options.waitBudget, C.DEFAULT_WAIT_BUDGET);
-    this.fetchTimeout = numberOr(options.fetchTimeout, C.DEFAULT_FETCH_TIMEOUT);
+    // These two are timed by a Node timer, which fires at once where it is set
+    // for longer than it can run, so each is held to that.
+    this.waitBudget = Math.min(C.MAXIMUM_TIMER_MS,
+      periodOf(options, 'waitBudget', C.DEFAULT_WAIT_BUDGET));
+    this.fetchTimeout = Math.min(C.MAXIMUM_TIMER_MS,
+      periodOf(options, 'fetchTimeout', C.DEFAULT_FETCH_TIMEOUT));
 
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
@@ -134,8 +138,8 @@ class AgentSignatureElement extends FlowElement {
     this.fetcher = new Fetcher({
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
-      maxResponseBytes: numberOr(
-        options.maxResponseBytes, C.DEFAULT_MAX_RESPONSE_BYTES)
+      maxResponseBytes: sizeOf(
+        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
     });
 
     // A directory cache may be given in for testing; otherwise one is built
@@ -143,11 +147,11 @@ class AgentSignatureElement extends FlowElement {
     this.cache = options.cache || new DirectoryCache({
       fetcher: this.fetcher,
       clock: this.clock,
-      size: numberOr(options.cacheSize, C.DEFAULT_CACHE_SIZE),
+      size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
       times: {
-        lifetime: numberOr(options.cacheLifetime, C.DEFAULT_CACHE_LIFETIME),
-        negativeLifetime: numberOr(
-          options.negativeCacheLifetime, C.DEFAULT_NEGATIVE_CACHE_LIFETIME),
+        lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),
+        negativeLifetime: periodOf(options, 'negativeCacheLifetime',
+          C.DEFAULT_NEGATIVE_CACHE_LIFETIME),
         waitBudget: this.waitBudget,
         fetchTimeout: this.fetchTimeout
       }
@@ -443,19 +447,62 @@ function sourceKeys (baseSource, headerKeys) {
 }
 
 /**
- * A non-negative number read from the option, coercing a numeric string, or the
- * fallback where the value is not a non-negative finite number. A configuration
- * read from text may give a number as a string, which must not be used as it is.
+ * The number an option holds, reading the text of one as a configuration may
+ * give it.
  *
  * @param {*} value The option value.
- * @param {number} fallback The default where the value cannot be read.
- * @returns {number} The number, or the fallback.
+ * @returns {number} The number, or NaN where the value is not one.
  */
-function numberOr (value, fallback) {
-  const number = typeof value === 'number'
-    ? value
-    : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
-  return Number.isFinite(number) && number >= 0 ? number : fallback;
+function toNumber (value) {
+  if (typeof value === 'string' && value.trim() !== '') {
+    return Number(value);
+  }
+  return typeof value === 'number' ? value : NaN;
+}
+
+/**
+ * A period read from the options, in milliseconds, or the default where the
+ * option is not set.
+ *
+ * @param {object} options The element's options.
+ * @param {string} name The option name.
+ * @param {number} fallback The default.
+ * @returns {number} The period.
+ * @throws {RangeError} where the option is not a number, is negative, or is
+ * longer than a year
+ */
+function periodOf (options, name, fallback) {
+  const value = options[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  const period = toNumber(value);
+  if (!(period >= 0 && period <= C.MAXIMUM_PERIOD_MS)) {
+    throw new RangeError(
+      format(C.ERROR_PERIOD, name, value, C.MAXIMUM_PERIOD_MS));
+  }
+  return period;
+}
+
+/**
+ * A size read from the options, or the default where the option is not set.
+ *
+ * @param {object} options The element's options.
+ * @param {string} name The option name.
+ * @param {number} fallback The default.
+ * @returns {number} The size.
+ * @throws {RangeError} where the option is not a number of at least one
+ */
+function sizeOf (options, name, fallback) {
+  const value = options[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  const size = toNumber(value);
+  if (!(size >= 1 && Number.isFinite(size))) {
+    throw new RangeError(format(C.ERROR_SIZE, name, value));
+  }
+  return size;
 }
 
 /**

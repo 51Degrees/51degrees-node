@@ -113,7 +113,16 @@ module.exports = {
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
   MESSAGE_NOT_AFTER_DEVICE: 'The agent signature element could not mark a crawler on the device data. It must run in sequence after the device detection element, not in a parallel group with it. The signature status is unaffected.',
 
-  // The default periods, in milliseconds.
+  // The errors a setting that cannot be used is refused with.
+  ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
+  ERROR_SIZE: "The agent signature setting '{0}' is '{1}'. A size must be a number that is at least 1.",
+
+  // The longest any period may be set to, being 365 days, and the longest a
+  // Node timer can run for, both in milliseconds.
+  MAXIMUM_PERIOD_MS: 365 * 24 * 60 * 60 * 1000,
+  MAXIMUM_TIMER_MS: 2 ** 31 - 1,
+
+  // The default periods, in milliseconds, and sizes.
   DEFAULT_CACHE_SIZE: 1000,
   DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,
   DEFAULT_NEGATIVE_CACHE_LIFETIME: 5 * 60 * 1000,

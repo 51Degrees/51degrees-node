@@ -326,13 +326,58 @@ describe('Agent signature element validates its options', () => {
     expect(element.waitBudget).toBe(20);
   });
 
-  test('an unreadable or negative numeric option uses the default', () => {
+  const PERIODS = ['cacheLifetime', 'negativeCacheLifetime', 'waitBudget',
+    'fetchTimeout', 'clockSkew', 'maxLifetime'];
+  const YEAR = 365 * 24 * 60 * 60 * 1000;
+
+  test.each(PERIODS)('a %s that cannot be used is refused', (name) => {
+    for (const value of [-1, '-1', YEAR + 1, Infinity, NaN, 'soon', '', true, {}]) {
+      expect(() => new AgentSignatureElement({ [name]: value }))
+        .toThrow(new RegExp(`'${name}'.*period`));
+    }
+  });
+
+  test.each(PERIODS)('a %s from zero to a year is used', (name) => {
+    for (const value of [0, '1000', YEAR]) {
+      expect(() => new AgentSignatureElement({ [name]: value })).not.toThrow();
+    }
+  });
+
+  test.each(['cacheSize', 'maxResponseBytes'])(
+    'a %s below one is refused', (name) => {
+      for (const value of [0, -1, NaN, Infinity, 'many']) {
+        expect(() => new AgentSignatureElement({ [name]: value }))
+          .toThrow(new RegExp(`'${name}'.*size`));
+      }
+      expect(() => new AgentSignatureElement({ [name]: '1' })).not.toThrow();
+    });
+
+  test('an option that is not set uses its default', () => {
     const element = new AgentSignatureElement({
-      clockSkew: 'not a number',
-      fetchTimeout: -5
+      clockSkew: undefined, fetchTimeout: null
     });
     expect(element.clockSkew).toBe(60000);
     expect(element.fetchTimeout).toBe(5000);
+  });
+
+  test('a wait longer than a timer can run is still a wait', async () => {
+    // A Node timer set for longer than it can run fires at once.
+    let answer;
+    const element = new AgentSignatureElement({
+      httpClient: { get: () => new Promise((resolve) => { answer = resolve; }) },
+      clock: () => 1735689600000 + 1000,
+      waitBudget: YEAR,
+      fetchTimeout: YEAR
+    });
+    const processed = run(PARITY_EVIDENCE, [element]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    answer({
+      status: 200,
+      url: 'https://agent.parity.test/.well-known/http-message-signatures-directory',
+      headers: [['Content-Type', 'application/http-message-signatures-directory+json']],
+      body: Buffer.from(PARITY_DIRECTORY)
+    });
+    expect(statusOf(await processed)).toBe('Verified');
   });
 
   test('a single registry given as a string is read', () => {
