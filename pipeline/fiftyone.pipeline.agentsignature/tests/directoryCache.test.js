@@ -35,7 +35,7 @@ const AGENT = {
 
 // A fetcher whose results and delays are planned per call. Each plan is a
 // function of the clock returning a directory entry, so its fetchedAt reflects
-// the time the fetch finishes.
+// the time the fetch finishes. A plan with `until` finishes after that promise.
 const fakeFetcher = (clock) => {
   const self = {
     fetchCalls: 0,
@@ -48,6 +48,7 @@ const fakeFetcher = (clock) => {
       if (plan.delayMs) {
         await delay(plan.delayMs);
       }
+      await plan.until;
       return plan.make(clock);
     },
     readInline () {
@@ -248,11 +249,14 @@ describe('Keys held for two lifetimes', () => {
       const fetcher = fakeFetcher(() => now);
       const cache = newCache(fetcher, () => now, { maxFetchesRunning: 1 });
       await cache.lookup(AGENT);
-      // Another address takes the one place and keeps it.
-      fetcher.plans.push({ make: fetcher.defaultPlan, delayMs: 100 });
+      // Another address takes the one place and keeps it until it is released.
+      let release;
+      const until = new Promise((resolve) => { release = resolve; });
+      fetcher.plans.push({ make: fetcher.defaultPlan, until });
       await cache.lookup({ ...AGENT, keyUrl: 'https://other.example/' });
       now += age;
       const { resolved } = await cache.lookup(AGENT);
+      release();
       expect(resolved.isSuccess).toBe(answers);
       expect(fetcher.fetchCalls).toBe(2);
       if (!answers) {
