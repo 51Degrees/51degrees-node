@@ -475,7 +475,10 @@ describe('Agent signature element verifies a real signature', () => {
     expect(isCrawler(flowData)).toBe(true);
     expect(propertyOf(flowData, 'agentsignaturekeyid')).toBe(KEYID);
     expect(propertyOf(flowData, 'agentsignatureagent')).toBe('https://agent.parity.test');
-    expect(propertyOf(flowData, 'agentsignaturecreated')).toBe(1735689600);
+    expect(propertyOf(flowData, 'agentsignaturecreated'))
+      .toEqual(new Date('2025-01-01T00:00:00Z'));
+    expect(propertyOf(flowData, 'agentsignatureexpires'))
+      .toEqual(new Date(4889289600 * 1000));
     expect(propertyOf(flowData, 'agentsignaturepurpose')).toBe('parity');
   });
 

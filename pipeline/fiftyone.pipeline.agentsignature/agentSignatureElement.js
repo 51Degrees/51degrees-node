@@ -76,6 +76,17 @@ function property (value, noValueMessage) {
 }
 
 /**
+ * The point in time a signature time names, which is a time a Date can hold
+ * because the element refuses a signature with any other.
+ *
+ * @param {number|null} seconds The time in Unix seconds, or null for none.
+ * @returns {Date|null} The point in time, or null.
+ */
+function dateOf (seconds) {
+  return seconds === null ? null : new Date(seconds * 1000);
+}
+
+/**
  * The element's properties for one outcome, each with its value or the reason
  * it has none.
  *
@@ -91,8 +102,8 @@ function propertiesOf (outcome) {
     [C.PROPERTY_AGENT]: detail(outcome.agent),
     [C.PROPERTY_KEY_ID]: detail(outcome.keyId),
     [C.PROPERTY_ALGORITHM]: detail(outcome.algorithm),
-    [C.PROPERTY_CREATED]: detail(outcome.created),
-    [C.PROPERTY_EXPIRES]: detail(outcome.expires),
+    [C.PROPERTY_CREATED]: detail(dateOf(outcome.created)),
+    [C.PROPERTY_EXPIRES]: detail(dateOf(outcome.expires)),
     [C.PROPERTY_NONCE]: detail(outcome.nonce),
     [C.PROPERTY_PURPOSE]: property(outcome.purpose, outcome.directoryWasRead
       ? C.NO_VALUE_PURPOSE_NOT_STATED
@@ -213,8 +224,8 @@ class AgentSignatureElement extends FlowElement {
       [C.PROPERTY_AGENT]: { type: 'string', description: 'The agent the Signature-Agent header named.' },
       [C.PROPERTY_KEY_ID]: { type: 'string', description: 'The key id the signature named.' },
       [C.PROPERTY_ALGORITHM]: { type: 'string', description: 'The algorithm the signature was verified with.' },
-      [C.PROPERTY_CREATED]: { type: 'int', description: 'When the signature was created, in seconds since the Unix epoch.' },
-      [C.PROPERTY_EXPIRES]: { type: 'int', description: 'When the signature expires, in seconds since the Unix epoch.' },
+      [C.PROPERTY_CREATED]: { type: 'datetime', description: 'When the signature was created, as a Date.' },
+      [C.PROPERTY_EXPIRES]: { type: 'datetime', description: 'When the signature expires, as a Date.' },
       [C.PROPERTY_NONCE]: { type: 'string', description: 'The nonce the signature named.' },
       [C.PROPERTY_PURPOSE]: { type: 'string', description: 'What the agent says it uses fetched pages for.' },
       [C.PROPERTY_NAME]: { type: 'string', description: 'The agent name from the agent card.' },
