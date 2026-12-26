@@ -116,16 +116,38 @@ async function evaluate (context) {
     const result = await evaluateCandidate(
       context, candidate, agents, resolve, attempt);
     if (result.status === C.STATUS_VERIFIED) {
-      return result;
+      return describeFromRegistries(context, result);
     }
     if (firstTagged === null) {
       firstTagged = result;
     }
   }
   if (firstTagged !== null) {
-    return firstTagged;
+    return describeFromRegistries(context, firstTagged);
   }
   return fail(outcome, C.STATUS_INVALID, C.REASON_TAG_MISMATCH);
+}
+
+/**
+ * Fill the card properties of the request's decided outcome from a configured
+ * registry, where the keys came with no card of their own. This wait comes
+ * after every signature's directory wait and has only the time they left, so
+ * a registry that has not answered never changes the signature status.
+ *
+ * @param {object} context The evaluation context.
+ * @param {object} outcome The decided outcome.
+ * @returns {Promise<object>} The outcome.
+ */
+async function describeFromRegistries (context, outcome) {
+  if (outcome.registryKeyUrl !== null &&
+      typeof context.findCardInRegistries === 'function') {
+    const card = await context.findCardInRegistries(
+      outcome.registryKeyUrl, remainingBudget(context));
+    if (card !== null && card !== undefined) {
+      applyCard(outcome, card);
+    }
+  }
+  return outcome;
 }
 
 /**
@@ -222,15 +244,13 @@ async function evaluateCandidate (
   // Once the directory has been read, what the agent publishes about itself is
   // reported whatever the later checks decide.
   outcome.purpose = directory.purpose;
-  // The keys may come with an agent card, for a cimd member; otherwise a card
-  // describing this agent may be found in a configured registry, by the
-  // address the agent's keys are at.
-  let card = entry.card;
-  if (card === null && typeof context.findCardInRegistries === 'function') {
-    card = await context.findCardInRegistries(agent.keyUrl, remainingBudget(context));
-  }
-  if (card !== null && card !== undefined) {
-    applyCard(outcome, card);
+  // The keys may come with an agent card, for a cimd member. Otherwise the
+  // address they are at is kept, to look for a card in the registries by once
+  // the request's outcome is decided.
+  if (entry.card !== null) {
+    applyCard(outcome, entry.card);
+  } else {
+    outcome.registryKeyUrl = agent.keyUrl;
   }
 
   // 12. The directory must hold the key the signature names.
@@ -423,7 +443,9 @@ function newOutcome () {
     purpose: null,
     name: null,
     productToken: null,
-    cardUrl: null
+    cardUrl: null,
+    // The address to look for a card in the registries by, or null.
+    registryKeyUrl: null
   };
 }
 

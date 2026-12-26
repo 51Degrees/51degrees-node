@@ -433,3 +433,75 @@ describe('Parameters written as a Token in place of a String', () => {
     });
   }
 });
+
+describe('The wait for a registry card', () => {
+  const START = 1735689600000 + 1000;
+  const WAIT_BUDGET = 1000;
+  const CARD = {
+    clientName: 'Agent', productToken: null, clientId: 'https://a.test/card', purpose: null
+  };
+  // Two tagged signatures, where the first agent's directory lacks its key and
+  // the second is the parity signature with a directory that holds it.
+  const FIRST = 'sig0=("@authority" "signature-agent";key="agent0");' +
+    'created=1735689600;expires=4889289600;keyid="withdrawn";tag="web-bot-auth"';
+  const twoSignatures = (overrides) => {
+    const agentHeader = 'agent0="https://first.parity.test", ' + AGENT_HEADER;
+    const evidence = { ...PARITY_EVIDENCE, 'header.signature-agent': agentHeader };
+    return ctx({
+      signatureText:
+        'sig0=:' + Buffer.alloc(64, 7).toString('base64') + ':, ' + SIGNATURE,
+      inputText: FIRST + ', ' + PARITY_INPUT,
+      agentHeader,
+      getEvidence: (key) => evidence[key],
+      waitDeadline: START + WAIT_BUDGET,
+      ...overrides
+    });
+  };
+
+  test('comes after every signature\'s directory, for the outcome reported',
+    async () => {
+      let now = START;
+      const waits = [];
+      const outcome = await evaluate(twoSignatures({
+        clock: () => now,
+        cache: {
+          lookup: async (agent, budget) => {
+            waits.push(['directory', agent.label, budget]);
+            now += 100;
+            return { resolved: succeeded(parseDirectory(PARITY_DIRECTORY), 0, null) };
+          }
+        },
+        // A registry that does not answer takes all the time it is given.
+        findCardInRegistries: async (keyUrl, budget) => {
+          waits.push(['card', new URL(keyUrl).hostname, budget]);
+          now += budget;
+          return null;
+        }
+      }));
+      expect(outcome.status).toBe('Verified');
+      expect(outcome.name).toBeNull();
+      expect(waits).toEqual([
+        ['directory', 'agent0', 1000],
+        ['directory', 'agent1', 900],
+        ['card', 'agent.parity.test', 800]
+      ]);
+    });
+
+  test('describes the first signature where none verifies', async () => {
+    const outcome = await evaluate(ctx({
+      inputText: PARITY_INPUT.replace(KEYID, 'withdrawn'),
+      findCardInRegistries: async () => CARD
+    }));
+    expect(outcome.reason).toBe('UnknownKey');
+    expect(outcome.name).toBe('Agent');
+  });
+
+  test('is not made where no directory was read', async () => {
+    const findCardInRegistries = jest.fn();
+    await evaluate(ctx({
+      cache: { lookup: async () => ({ resolved: failed(0, 'down') }) },
+      findCardInRegistries
+    }));
+    expect(findCardInRegistries).not.toHaveBeenCalled();
+  });
+});
