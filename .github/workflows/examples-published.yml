@@ -59,27 +59,34 @@ jobs:
             51Degrees-IPIV4AsnIpiV41.ipi
 
       # A pull request from a fork has no secrets, so it warns and stops.
-      # Anywhere else a missing key is an error, because the cloud examples'
-      # tests would check nothing without it.
-      - name: Check the resource key is available
+      # Anywhere else a missing key is an error. Without the resource key the
+      # cloud examples' tests check nothing, and without the license key the
+      # User-Agent Client Hints example's tests for one header each are
+      # skipped.
+      - name: Check the resource and license keys are available
         id: key
         shell: pwsh
         env:
           _51DEGREES_RESOURCE_KEY_BESPOKE: ${{ secrets._51DEGREES_RESOURCE_KEY_BESPOKE }}
+          _51DEGREES_LICENSE_KEY_BESPOKE: ${{ secrets._51DEGREES_LICENSE_KEY_BESPOKE }}
           _51DEGREES_FROM_FORK: ${{ github.event.pull_request.head.repo.fork == true }}
         run: |
-          if ($env:_51DEGREES_RESOURCE_KEY_BESPOKE) {
+          $missing = @('_51DEGREES_RESOURCE_KEY_BESPOKE',
+            '_51DEGREES_LICENSE_KEY_BESPOKE' |
+            Where-Object { -not [Environment]::GetEnvironmentVariable($_) })
+          if (-not $missing) {
             'run=true' >> $env:GITHUB_OUTPUT
             exit 0
           }
+          $names = $missing -join ' and '
           if ($env:_51DEGREES_FROM_FORK -eq 'true') {
-            Write-Host ("::warning title=No resource key::A fork has no " +
-              "_51DEGREES_RESOURCE_KEY_BESPOKE, so the examples are not tested.")
+            Write-Host ("::warning title=No key::A fork has no $names, " +
+              "so the examples are not tested.")
             'run=false' >> $env:GITHUB_OUTPUT
             exit 0
           }
           Write-Host ("::error title=Missing organization secret::" +
-            "_51DEGREES_RESOURCE_KEY_BESPOKE is not available to this workflow.")
+            "This workflow does not have $names.")
           exit 1
 
       # The update examples refuse a Lite file, and the IP Intelligence
@@ -101,6 +108,7 @@ jobs:
         shell: pwsh
         env:
           _51DEGREES_RESOURCE_KEY_BESPOKE: ${{ secrets._51DEGREES_RESOURCE_KEY_BESPOKE }}
+          _51DEGREES_LICENSE_KEY_BESPOKE: ${{ secrets._51DEGREES_LICENSE_KEY_BESPOKE }}
           # The cloud service the examples ask. The name is removed when the
           # variable is not set, so they ask the public one.
           _51DEGREES_CLOUD_ENDPOINT: ${{ vars._51DEGREES_CLOUD_ENDPOINT }}
