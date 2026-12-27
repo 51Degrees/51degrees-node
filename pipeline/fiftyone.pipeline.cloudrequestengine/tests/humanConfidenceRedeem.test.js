@@ -1350,3 +1350,36 @@ describe('a sealed result that no Flow Element accepts', () => {
     });
   });
 });
+
+// The value comes from the browser, so it can be anything, and an error for
+// one that is too long must not quote it with the License Key beside it.
+describe('a sealed result of a million characters', () => {
+  test.each([
+    ['letters', 'Ab1.'.repeat(250000)],
+    ['characters an expression escapes', '+'.repeat(1000000)]
+  ])('leaves neither itself nor the License Key in an error: %s',
+    async (_, sealed) => {
+      const cloud = new Cloud({
+        postFailure: {
+          statusCode: 500,
+          headers: {},
+          content: `Refused ${LICENSE.toLowerCase()} and ${sealed}`
+        }
+      });
+      const { engine, pipeline, logs } = build({ cloud });
+      const { evidence } = sealedRequest(engine,
+        { 'query.humanconfidence': sealed });
+      const started = Date.now();
+
+      const { flowData, rejection } = await run(pipeline, evidence);
+
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(cloud.posts[0].content.humanconfidence === sealed).toBe(true);
+      const error = flowData.errors.cloud[0].errorMessage;
+      expect(error.slice(-200)).toContain('Refused [hidden] and [hidden]');
+      const shown = util.inspect([logs, flowData.errors, rejection],
+        { depth: null, maxStringLength: null }).toLowerCase();
+      expect(shown.includes(LICENSE.toLowerCase())).toBe(false);
+      expect(shown.includes(sealed.slice(0, 1000).toLowerCase())).toBe(false);
+    }, 30000);
+});

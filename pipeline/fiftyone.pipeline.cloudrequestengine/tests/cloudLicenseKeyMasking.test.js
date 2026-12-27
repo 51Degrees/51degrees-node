@@ -278,10 +278,47 @@ describe('a license key in an answer the engine reads', () => {
     });
 });
 
-test('hides the license key beside a sealed result of any length', () => {
-  const { engine } = build(ANSWERS[0][1]);
-  const sealed = 'Ab1.'.repeat(100000);
-  expect(engine.hideSecrets(
-    'Refused ' + KEY.toLowerCase() + ' ' + sealed, [sealed]))
-    .toBe('Refused ' + HIDDEN + ' ' + HIDDEN);
+// A sealed result comes from the browser, so it can be anything. Each of these
+// takes about 0.2 seconds, and the limit leaves room for a busy machine.
+describe('a license key beside a sealed result of a million characters', () => {
+  const HALF = 500000;
+  test.each([
+    ['letters', 'Ab1.'.repeat(HALF / 2)],
+    ['characters an expression escapes', '+'.repeat(2 * HALF)],
+    ['one that nearly matches everywhere',
+      'a'.repeat(HALF) + 'b' + 'a'.repeat(HALF - 1)]
+  ])('is hidden with it, in good time: %s', (_, sealed) => {
+    const { engine } = build(ANSWERS[0][1]);
+    const almost = 'a'.repeat(2 * HALF);
+    const started = Date.now();
+
+    const text = engine.hideSecrets(
+      `${KEY.toLowerCase()} ${sealed} ${almost}`, [sealed]);
+
+    expect(Date.now() - started).toBeLessThan(5000);
+    // Compared first, so a failure does not print the whole text.
+    expect(text === `${HIDDEN} ${HIDDEN} ${almost}`).toBe(true);
+  }, 30000);
+});
+
+// A page can guess the words around the key in the cloud's answer, and send
+// them with part of the key as its sealed result.
+describe('a sealed result that overlaps the license key in an answer', () => {
+  const AFTER = ' for this account of yours, sorry';
+  test.each([
+    ['its end', KEY.slice(-1) + AFTER, 'The license key ' + HIDDEN],
+    ['its start', 'The license key ' + KEY.slice(0, 1), HIDDEN + AFTER],
+    ['its middle', KEY.slice(4, 12), 'The license key ' + HIDDEN + AFTER],
+    ['nothing, but touches it', AFTER, 'The license key ' + HIDDEN]
+  ])('leaves no part of the key: %s', (_, sealed, shown) => {
+    const { engine } = build(ANSWERS[0][1]);
+    expect(engine.hideSecrets('The license key ' + KEY + AFTER, [sealed]))
+      .toBe(shown);
+  });
+
+  test('hides a key that overlaps itself', () => {
+    const { engine } = build(ANSWERS[0][1]);
+    expect(engine.hideSecrets('is abcabcabc.', ['abcabc']))
+      .toBe('is ' + HIDDEN + '.');
+  });
 });
