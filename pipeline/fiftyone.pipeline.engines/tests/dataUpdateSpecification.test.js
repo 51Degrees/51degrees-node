@@ -161,10 +161,30 @@ const accessError = (url) => expect.stringMatching(new RegExp(
   url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
   "' for engine 'TestEngine'\\. Error detail: .+$"));
 
+// Keeps the listener that fs.watch is given, so that a test raises the event
+// of a change itself. fs.watch can miss a change made straight after it
+// starts, on macOS in particular, and doesn't say when it's ready.
+const holdWatcher = () => {
+  const listeners = [];
+  const spy = jest.spyOn(fs, 'watch').mockImplementation(
+    (watchedPath, options, listener) => {
+      listeners.push(listener);
+      return { close: () => {} };
+    });
+  return {
+    changed: () => listeners.forEach((listener) => listener('change')),
+    restore: () => spy.mockRestore()
+  };
+};
+
 // Resolves at the next updateComplete event.
 const completed = (service) => new Promise((resolve) => {
   service.once('updateComplete', (status) => resolve(status));
 });
+
+// How long a test that waits for the file watcher may take before Jest
+// reports it as stuck.
+const WatchedFileTestMilliseconds = 30000;
 
 describe('If-Modified-Since', () => {
   let folder;
@@ -917,6 +937,7 @@ describe('file system watcher', () => {
     });
     // The wait for the next automatic update is on fake timers, so that it
     // never runs and does not keep the process alive.
+    const watch = jest.spyOn(fs, 'watch');
     jest.useFakeTimers();
     try {
       service.registerDataFile(dataFile);
@@ -927,24 +948,24 @@ describe('file system watcher', () => {
     try {
       expect(logs.map((log) => log.message)
         .includes('Creating file system watcher')).toBe(watched);
+      expect(watch).toHaveBeenCalledTimes(watched ? 1 : 0);
 
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
-      fs.writeFileSync(file, 'version 2');
-      for (let waited = 0; waited < 3000; waited += 50) {
-        if (loaded.includes('version 2')) {
-          break;
+      // The file is written again until it's loaded, because fs.watch can
+      // miss a change made straight after it starts, on macOS in particular.
+      if (watched) {
+        while (!loaded.includes('version 2')) {
+          fs.writeFileSync(file, 'version 2');
+          await sleep(50);
         }
-        await sleep(50);
       }
-      expect(loaded.includes('version 2')).toBe(watched);
     } finally {
+      watch.mockRestore();
       // The folder is left in place. On Windows, removing the folder of a
       // watched file makes fs.watch raise an error that nothing handles.
       finished = true;
       fs.unlinkSync(file);
     }
-  });
+  }, WatchedFileTestMilliseconds);
 
   // A changed file is not loaded until it opens for reading, so a copy
   // still under way is not read part written. The service tries every half
@@ -972,24 +993,12 @@ describe('file system watcher', () => {
     return held;
   };
 
-  // Waits until the condition holds, or until the time given has passed.
-  // The time is counted in waits rather than read from the clock, which one
-  // test below moves on.
-  const until = async (condition, milliseconds) => {
-    for (let waited = 0; waited < milliseconds; waited += 50) {
-      if (condition()) {
-        return;
-      }
+  // Waits until the condition holds, with only the test's own limit over it.
+  const until = async (condition) => {
+    while (!condition()) {
       await sleep(50);
     }
   };
-
-  // How long a test waits for the watcher to see a change and report it,
-  // which in the first test below follows three half second waits.
-  const WatchedFileMilliseconds = 10000;
-
-  // Each test below waits at most twice that, after half a second.
-  const WatchedFileTestMilliseconds = 30000;
 
   // A watched data file at version 1, with each status the service reports
   // and, for each refresh, the file's content and the opens made by then.
@@ -1012,6 +1021,7 @@ describe('file system watcher', () => {
         }
       }
     });
+    watch.watcher = holdWatcher();
     service.registerDataFile(watch.dataFile);
     return watch;
   };
@@ -1020,6 +1030,7 @@ describe('file system watcher', () => {
   const unwatch = (watch) => {
     watch.finished = true;
     watch.held.spy.mockRestore();
+    watch.watcher.restore();
     fs.unlinkSync(watch.file);
   };
 
@@ -1036,11 +1047,9 @@ describe('file system watcher', () => {
     const watch = watchedDataFile();
     watch.held = holdFile(watch.file, 3);
     try {
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
       fs.writeFileSync(watch.file, 'version 2');
-      await until(() => ended(watch.statuses).length > 0,
-        WatchedFileMilliseconds);
+      watch.watcher.changed();
+      await until(() => ended(watch.statuses).length > 0);
       expect(watch.loaded[0]).toEqual({ data: 'version 2', opens: 4 });
       expect(ended(watch.statuses)[0])
         .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
@@ -1060,13 +1069,11 @@ describe('file system watcher', () => {
     const clock = jest.spyOn(Date, 'now')
       .mockImplementation(() => now.call(Date) + moved);
     try {
-      // As in the test above.
-      await sleep(500);
       fs.writeFileSync(watch.file, 'version 2');
-      await until(() => watch.held.opens > 0, WatchedFileMilliseconds);
+      watch.watcher.changed();
+      await until(() => watch.held.opens > 0);
       moved = WatchedFileWaitMilliseconds;
-      await until(() => ended(watch.statuses).length > 0,
-        WatchedFileMilliseconds);
+      await until(() => ended(watch.statuses).length > 0);
       expect(ended(watch.statuses))
         .toEqual([AutoUpdateStatus.AUTO_UPDATE_TIMEOUT]);
       expect(watch.loaded).toEqual([]);
@@ -1107,7 +1114,9 @@ describe('every update reports one status', () => {
       tempDataDirectory: folder
     });
     const seen = record(service, dataFile);
+    const done = completed(service);
     expect(() => service.updateDataFile(dataFile, true)).not.toThrow();
+    await done;
     await sleep(100);
     expect(seen).toEqual([
       { status: AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR, updating: false }
@@ -1130,7 +1139,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(500);
       expect(seen).toEqual([
         { status: AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR, updating: false }
@@ -1209,7 +1221,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1263,7 +1278,10 @@ describe('every update reports one status', () => {
           decompress
         });
         const seen = record(service, dataFile);
+        const done = completed(service);
         service.updateDataFile(dataFile);
+        await done;
+        // Long enough for a second report, if there were one, to arrive.
         await sleep(1000);
         expect(seen).toEqual([{ status, updating: false }]);
         const errors = logs.filter((log) => log.level === 'error');
@@ -1308,7 +1326,10 @@ describe('every update reports one status', () => {
         verifyMD5: true
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1339,7 +1360,10 @@ describe('every update reports one status', () => {
         path: path.join(folder, 'missing-folder', 'data.dat')
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1365,7 +1389,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         { status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, updating: false }
