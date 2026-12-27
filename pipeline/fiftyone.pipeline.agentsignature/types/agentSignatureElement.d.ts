@@ -167,7 +167,8 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      * Read the registries and their cards into `cards` until the deadline.
      *
      * @param {Map<string, object>} cards The cards read, by key address.
-     * @param {number} deadline The time the reading is abandoned at.
+     * @param {number} deadline The time the reading is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @param {object} reading Holds the registries left to read, and is given the
      * registry being fetched, or the count of the one whose cards are being read
      * and the card being fetched. The caller sets `stopped` to end the reading,

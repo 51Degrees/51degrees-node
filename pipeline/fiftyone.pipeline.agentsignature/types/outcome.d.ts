@@ -11,7 +11,12 @@
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
  * @param {object} context.cache The directory cache, with `lookup`.
- * @param {Function} context.clock Reads the time in milliseconds.
+ * @param {Function} context.clock Reads the time in milliseconds since the Unix
+ * epoch, which the signature's times are checked against.
+ * @param {Function} [context.monotonicClock] Reads a time in milliseconds that
+ * setting the system clock does not move, needed where waitDeadline is given.
+ * @param {number} [context.waitDeadline] The time the request's waits end at, in
+ * milliseconds of the monotonic clock.
  * @param {number} context.clockSkew The tolerance on the times, in ms.
  * @param {number} context.maxLifetime The longest a signature may be valid
  * for, in ms, where zero is no limit.
@@ -34,6 +39,8 @@ export function evaluate(context: {
     source: object;
     cache: object;
     clock: Function;
+    monotonicClock?: Function;
+    waitDeadline?: number;
     clockSkew: number;
     maxLifetime: number;
     allowLegacySignatureAgent: boolean;

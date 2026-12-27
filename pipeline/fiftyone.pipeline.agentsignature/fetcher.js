@@ -158,7 +158,7 @@ class Fetcher {
    * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
    * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-   * that setting the system clock does not move.
+   * that setting the system clock does not move, which limits each fetch.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
    * @param {Function} [options.log] Writes a message at a log level.
@@ -188,7 +188,7 @@ class Fetcher {
    * @param {string} url The address to fetch.
    * @param {string} agentType The member type.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address the fetch is on and the kind of
    * document asked for there, for a caller that gives the fetch up to pass to
    * abandoned.
@@ -278,7 +278,8 @@ class Fetcher {
    *
    * @param {{url: string, agentType: string}} attempt The agent card's address,
    * and the member type.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @returns {Promise<object>} The directory entry, carrying the card.
    */
   async fetchCardAndKeys (attempt, deadline) {
@@ -310,7 +311,8 @@ class Fetcher {
    * the reason has been logged.
    *
    * @param {string} url The agent card's address.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address, for a caller that gives the
    * fetch up to pass to cardFailed.
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
@@ -347,7 +349,8 @@ class Fetcher {
    * and is within the response limit.
    *
    * @param {string} url The agent card's address.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @returns {Promise<{card: (object|null), reason: (string|null),
    * tried: boolean}>} The card, or null and the reason it could not be read, and
    * whether a fetch of it was tried.
@@ -384,7 +387,7 @@ class Fetcher {
    *
    * @param {string} url The registry's address.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address, for a caller that gives the
    * fetch up to pass to registryFailed.
    * @returns {Promise<string[]>} The card addresses, or none.
@@ -417,21 +420,23 @@ class Fetcher {
   }
 
   async send (url, accept, deadline) {
-    const timeout = deadline - this.clock();
+    const timeout = deadline - this.monotonicClock();
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
     }
-    const end = this.monotonicClock() + timeout;
     const response = await this.client.get({
       url,
       accept,
       userAgent: this.userAgent,
-      timeout,
+      // A whole number of milliseconds, because AbortSignal.timeout takes no
+      // other. It's rounded up, so it's never 0, and an answer after the
+      // deadline is refused below.
+      timeout: Math.ceil(timeout),
       maxResponseBytes: this.maxResponseBytes
     });
     // A client that holds the thread answers before the timer that ends the
     // fetch can run, so the time is checked here as well.
-    if (this.monotonicClock() >= end) {
+    if (this.monotonicClock() >= deadline) {
       throw new Error('the fetch timed out');
     }
     return response;

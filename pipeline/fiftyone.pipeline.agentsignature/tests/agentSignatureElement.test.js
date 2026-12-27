@@ -751,12 +751,17 @@ describe('Agent signature element warns of a shared secret', () => {
   };
 
   test.each([
-    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified', ['one']],
+    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified',
+      [['warn', 'one']]],
     ['the one before is reported', [DOES_NOT, secret('b', 'one')],
-      'SignatureMismatch', ['one']],
+      'SignatureMismatch', [['warn', 'one']]],
     ['each is made with one', [secret('a', 'one'), secret('b', 'two')],
-      'UnsupportedAlgorithm', ['one', 'two']]
-  ])('for each signature checked, where %s', async (_, signed, reason, keyIds) => {
+      'UnsupportedAlgorithm', [['warn', 'one'], ['warn', 'two']]],
+    ['two are made with the same one', [secret('a', 'one'), secret('b', 'one')],
+      'UnsupportedAlgorithm', [['warn', 'one'], ['debug', 'one']]],
+    ['the one before verifies, so it is not checked',
+      [VERIFIES, secret('b', 'one')], 'Verified', []]
+  ])('for each signature checked, where %s', async (_, signed, reason, expected) => {
     const directory = JSON.parse(PARITY_DIRECTORY);
     directory.keys.push({ kty: 'oct', kid: 'one' }, { kty: 'oct', kid: 'two' });
     const element = new AgentSignatureElement({
@@ -768,8 +773,9 @@ describe('Agent signature element warns of a shared secret', () => {
       clock: () => 1735689600000 + 1000
     });
     const pipeline = build(element);
-    const warnings = [];
-    pipeline.on('warn', (message) => warnings.push(message));
+    const lines = [];
+    element._log = (level, message) =>
+      lines.push([level, /key id '(.*?)'/.exec(message)[1]]);
     const flowData = pipeline.createFlowData();
     const evidence = {
       ...PARITY_EVIDENCE,
@@ -781,8 +787,7 @@ describe('Agent signature element warns of a shared secret', () => {
     }
     await flowData.process();
     expect(reasonOf(flowData)).toBe(reason);
-    expect(warnings).toEqual(keyIds.map(
-      (keyId) => expect.stringContaining(`key id '${keyId}'`)));
+    expect(lines).toEqual(expected);
   });
 
   // The level and key id of each line logged, in order, where each of these is
@@ -902,6 +907,168 @@ describe('Agent signature element logs an address that cannot be read', () => {
   });
 });
 
+describe('Agent signature element time limit for a card and its keys', () => {
+  const CARD_URL = 'https://cards.example/bot';
+  const CARD_KEYS_URL = 'https://cards.example/bot-keys';
+  const LIMIT = 1000;
+
+  // The result where the card takes 100 of the time limit and moves the system
+  // clock by `step`, and its keys take `taken`. The client holds the thread, so
+  // no timer runs before an answer.
+  const requestWith = async (step, taken) => {
+    let now = 5000;
+    let system = 1735689600000 + 60000;
+    const asked = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async ({ url, timeout }) => {
+          asked.push([url, timeout]);
+          if (url === CARD_URL) {
+            now += 100;
+            system += step;
+          } else {
+            now += taken;
+          }
+          return {
+            status: 200,
+            url,
+            headers: [['Content-Type', 'application/json']],
+            body: url === CARD_URL
+              ? JSON.stringify({ client_id: CARD_URL, jwks_uri: CARD_KEYS_URL })
+              : PARITY_DIRECTORY
+          };
+        }
+      },
+      clock: () => system,
+      monotonicClock: () => now,
+      fetchTimeout: LIMIT
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    const evidence = {
+      'header.host': 'example.com',
+      'header.protocol': 'https',
+      'header.signature-agent': `agent1="${CARD_URL}";type=cimd`,
+      'header.signature-input':
+        'sig1=("@authority" "signature-agent";key="agent1");created=1735689600;' +
+        `expires=4889289600;keyid="${KEYID}";tag="web-bot-auth"`,
+      'header.signature': SIGNATURE
+    };
+    for (const key of Object.keys(evidence)) {
+      flowData.evidence.add(key, evidence[key]);
+    }
+    await flowData.process();
+    expect(asked).toEqual([[CARD_URL, LIMIT], [CARD_KEYS_URL, LIMIT - 100]]);
+    expect(element.cache.running).toBe(0);
+    return { reason: reasonOf(flowData), warnings };
+  };
+
+  test.each([0, -3000, 3000])(
+    'is the same where the system clock moves by %i between them', async (step) => {
+      // The keys are read, and the signature is not one made with them.
+      expect(await requestWith(step, LIMIT - 101))
+        .toEqual({ reason: 'SignatureMismatch', warnings: [] });
+      expect(await requestWith(step, LIMIT - 100)).toEqual({
+        reason: 'DirectoryUnavailable',
+        warnings: [expect.stringContaining(
+          `'${CARD_KEYS_URL}' could not be read because the fetch timed out.`)]
+      });
+    });
+});
+
+describe('Agent signature element wait budget', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  test.each([-HOUR, 0, HOUR])(
+    'is the same where the system clock moves by %i while a request waits', async (step) => {
+      let now = 5000;
+      let system = 1735689600000 + 2 * HOUR;
+      const waits = [];
+      const element = new AgentSignatureElement({
+        cache: {
+          // The directory takes 100.25 of the budget to read.
+          lookup: async (agent, budget) => {
+            waits.push(budget);
+            now += 100.25;
+            system += step;
+            return parityCache().lookup(agent);
+          }
+        },
+        clock: () => system,
+        monotonicClock: () => now,
+        waitBudget: 500
+      });
+      element.findCardInRegistries = async (keyUrl, budget) => {
+        waits.push(budget);
+        return null;
+      };
+      const flowData = build(element).createFlowData();
+      for (const key of Object.keys(PARITY_EVIDENCE)) {
+        flowData.evidence.add(key, PARITY_EVIDENCE[key]);
+      }
+      await flowData.process();
+      expect(reasonOf(flowData)).toBe('Verified');
+      // What is left for the card is a whole number, rounded up.
+      expect(waits).toEqual([500, 400]);
+    });
+});
+
+describe('Agent signature element with a client that uses AbortSignal.timeout', () => {
+  const CHECK_URL = 'https://check.example/keys';
+  const CARD_URL = 'https://cards.example/bot';
+  const CARD_KEYS_URL = 'https://cards.example/bot-keys';
+  const REGISTRY_URL = 'https://registry.example/list';
+  const LISTED_URL = 'https://cards.example/listed';
+  const DIRECTORY_TYPE = 'application/http-message-signatures-directory+json';
+  const ANSWERS = {
+    [CHECK_URL]: [DIRECTORY_TYPE, PARITY_DIRECTORY],
+    [CARD_URL]: ['application/json',
+      JSON.stringify({ client_id: CARD_URL, jwks_uri: CARD_KEYS_URL })],
+    [CARD_KEYS_URL]: ['application/json', PARITY_DIRECTORY],
+    [REGISTRY_URL]: ['text/plain', LISTED_URL],
+    [LISTED_URL]: ['application/json',
+      JSON.stringify({ client_id: LISTED_URL, jwks_uri: CARD_KEYS_URL })]
+  };
+
+  test('reads every kind of document, by the clocks it has by default', async () => {
+    const asked = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async ({ url, timeout }) => {
+          // This throws where the timeout is not a whole number.
+          AbortSignal.timeout(timeout);
+          asked.push(url);
+          const [type, body] = ANSWERS[url];
+          return { status: 200, url, headers: [['Content-Type', type]], body };
+        }
+      },
+      reachabilityCheckUrl: CHECK_URL,
+      registries: [REGISTRY_URL]
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    await element.reachabilityCheckDone;
+    const flowData = pipeline.createFlowData();
+    const evidence = {
+      ...PARITY_EVIDENCE,
+      'header.signature-agent': `agent1="${CARD_URL}";type=cimd`
+    };
+    for (const key of Object.keys(evidence)) {
+      flowData.evidence.add(key, evidence[key]);
+    }
+    await flowData.process();
+    // The keys are read, and the signature covers another Signature-Agent.
+    expect(reasonOf(flowData)).toBe('SignatureMismatch');
+    expect((await element.loadCards()).size).toBe(1);
+    // The element reads its registries for the request too, where it wants one.
+    expect(new Set(asked)).toEqual(new Set(Object.keys(ANSWERS)));
+    expect(warnings).toEqual([]);
+  });
+});
+
 describe('Agent signature element with a log listener that throws', () => {
   const throwing = () => { throw new Error('the listener failed'); };
   const answer = (url) => ({
@@ -914,6 +1081,7 @@ describe('Agent signature element with a log listener that throws', () => {
   const elementWith = (get) => new AgentSignatureElement({
     httpClient: { get },
     clock: () => 1735689600000 + 1000,
+    monotonicClock: () => 1000,
     waitBudget: 500,
     fetchTimeout: 40
   });
