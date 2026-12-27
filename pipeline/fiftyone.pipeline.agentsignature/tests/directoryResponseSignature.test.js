@@ -105,7 +105,18 @@ describe('A key directory response signature over the size checked', () => {
     large.headers.push(['x-large', 'a'.repeat(64 * 1024)]);
     const entry = await fetchWith(large);
     expect(entry.isSuccess).toBe(false);
-    expect(entry.failureReason).toMatch(/more than is checked/);
+    expect(entry.failureReason).toBe(
+      'the signature base of the response would be longer than the limit');
+  });
+
+  test('gives the same reason where the signature covers no component', async () => {
+    const entry = await fetchWith(response({
+      input: 'binding0=();tag="http-message-signatures-directory";nonce="' +
+        'a'.repeat(64 * 1024) + '"'
+    }));
+    expect(entry.isSuccess).toBe(false);
+    expect(entry.failureReason).toBe(
+      'the signature base of the response would be longer than the limit');
   });
 });
 

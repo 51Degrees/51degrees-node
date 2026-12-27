@@ -343,6 +343,10 @@ function buildSignatureBase (candidate, resolve) {
     }
     lines.push(identifier + ': ' + value);
   }
+  // With no component, the '@signature-params' line is the whole base.
+  if (length > MAX_SIGNATURE_BASE_BYTES) {
+    return { text: null, tooLarge: true };
+  }
   lines.push(lastLine);
   return { text: lines.join('\n'), tooLarge: false };
 }

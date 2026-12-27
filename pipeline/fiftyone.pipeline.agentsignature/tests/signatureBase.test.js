@@ -254,6 +254,26 @@ describe('The size of a signature base', () => {
       .toEqual({ text: null, tooLarge: true });
   });
 
+  // A base over the components given, whose '@signature-params' line has the
+  // length given.
+  const paramsOf = (length, coveredComponents) => buildSignatureBase({
+    coveredComponents,
+    signatureParams: 'a'.repeat(length - '"@signature-params": '.length)
+  }, resolverFor({}));
+
+  test('the parameters alone are built up to the limit', () => {
+    const base = paramsOf(MAX_BYTES, []);
+    expect(base.tooLarge).toBe(false);
+    expect(base.text).toHaveLength(MAX_BYTES);
+    expect(paramsOf(MAX_BYTES + 1, [])).toEqual({ text: null, tooLarge: true });
+  });
+
+  test('a first component that cannot be rebuilt decides before the parameters',
+    () => {
+      expect(paramsOf(MAX_BYTES + 1, [{ value: '@query', parameters: [] }]))
+        .toEqual({ text: null, tooLarge: false });
+    });
+
   test('a value that is not ASCII is unavailable before its length counts', () => {
     expect(queryOf('\u00e9'.repeat(MAX_BYTES)))
       .toEqual({ text: null, tooLarge: false });
