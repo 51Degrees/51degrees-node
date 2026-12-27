@@ -48,16 +48,19 @@ const der = (tag, ...parts) => {
   if (body.length < 128) {
     return Buffer.concat([Buffer.from([tag, body.length]), body]);
   }
-  const length = Buffer.from([body.length >> 8, body.length & 255]);
-  return Buffer.concat([Buffer.from([tag, 0x82]), length, body]);
+  // The length takes as few bytes as hold it, after a count of them.
+  const length = body.length < 256
+    ? [0x81, body.length]
+    : [0x82, body.length >> 8, body.length & 255];
+  return Buffer.concat([Buffer.from([tag, ...length]), body]);
 };
 const sequence = (...parts) => der(0x30, ...parts);
 const oid = (hex) => der(0x06, Buffer.from(hex, 'hex'));
 
 /**
- * A key and a certificate signed with it, for one host name.
+ * A key and a certificate signed with it, for one host name or IPv4 address.
  *
- * @param {string} host the host name
+ * @param {string} host the host name or the address
  * @returns {{key: string, cert: string}} both as PEM
  */
 const certificateFor = (host) => {
@@ -66,7 +69,9 @@ const certificateFor = (host) => {
   const ecdsaWithSha256 = sequence(oid('2a8648ce3d040302'));
   const name = sequence(der(0x31, sequence(
     oid('550403'), der(0x0c, Buffer.from(host)))));
-  const names = sequence(der(0x82, Buffer.from(host)));
+  const names = sequence(net.isIP(host) === 0
+    ? der(0x82, Buffer.from(host))
+    : der(0x87, Buffer.from(host.split('.').map(Number))));
   const signed = sequence(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, Buffer.from([1])),
@@ -87,7 +92,7 @@ const certificateFor = (host) => {
   };
 };
 
-const { key, cert } = certificateFor(HOST);
+const forHost = certificateFor(HOST);
 
 // What an address does when it is connected to. Each gives a socket.
 const answers = (port) => net.connect({ host: '127.0.0.1', port });
@@ -115,7 +120,7 @@ let attempts;
 beforeEach((done) => {
   requests = [];
   attempts = [];
-  server = https.createServer({ key, cert }, (request, response) => {
+  server = https.createServer(forHost, (request, response) => {
     requests.push({
       host: request.headers.host,
       servername: request.socket.servername
@@ -160,15 +165,16 @@ afterEach(async () => {
  *
  * @param {object} addresses what each address does, in the resolver's order
  * @param {number} timeout the timeout of the fetch
- * @param {object} [options] the path, the host name, or the resolver
+ * @param {object} [options] the path, the host name, the resolver, or the
+ * certificate to trust
  * @returns {Promise<object>} the response
  */
 const fetchFrom = (addresses, timeout, options = {}) => {
   const started = performance.now();
   const client = createHttpsClient({
-    // Trusts the certificate made above, and changes nothing else.
-    request: (requestOptions, callback) =>
-      https.request({ ...requestOptions, ca: cert }, callback),
+    // Trusts the test's certificate, and changes nothing else.
+    request: (requestOptions, callback) => https.request(
+      { ...requestOptions, ca: options.trusts || forHost.cert }, callback),
     resolve: options.resolve || ((hostname, callback) => callback(null,
       Object.keys(addresses).map((address) => ({ address, family: 4 })))),
     connect: ({ host }) => {
@@ -263,6 +269,43 @@ describe('A host with more than one address', () => {
   });
 });
 
+describe('A host with no address to fetch', () => {
+  test('is refused when none may be fetched', async () => {
+    await expect(fetchFrom({ '10.0.0.1': answers, '127.0.0.1': answers }, 10000))
+      .rejects.toMatchObject({ code: 'ADDRESS_REFUSED' });
+    expect(tried()).toEqual([]);
+  });
+
+  test('fails with the error of the resolver', async () => {
+    const failure = new Error('no such host');
+    await expect(fetchFrom({}, 10000, {
+      resolve: (hostname, callback) => callback(failure)
+    })).rejects.toBe(failure);
+    expect(tried()).toEqual([]);
+  });
+});
+
+describe('An address written in the URL', () => {
+  test('is fetched with no lookup and no server name', async () => {
+    const forAddress = certificateFor('8.8.8.8');
+    server.setSecureContext(forAddress);
+    const response = await fetchFrom({ '8.8.8.8': answers }, 10000, {
+      host: '8.8.8.8',
+      trusts: forAddress.cert,
+      resolve: () => { throw new Error('nothing should be looked up'); }
+    });
+    expect(response.status).toBe(200);
+    expect(tried()).toEqual(['8.8.8.8']);
+    expect(requests).toEqual([{ host: '8.8.8.8', servername: false }]);
+  });
+
+  test('is not trusted with a certificate for a name', async () => {
+    await expect(fetchFrom({ '8.8.8.8': answers }, 10000, { host: '8.8.8.8' }))
+      .rejects.toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    expect(requests).toEqual([]);
+  });
+});
+
 describe('A fetch leaves no socket open', () => {
   test('when the body runs over the limit', async () => {
     const response = await fetchFrom(
@@ -320,7 +363,7 @@ describe('A fetch leaves no socket open', () => {
 });
 
 describe('The time each address has', () => {
-  beforeEach(() => jest.useFakeTimers('modern'));
+  beforeEach(() => jest.useFakeTimers());
   afterEach(() => jest.useRealTimers());
 
   // A socket that fails after a time, or does nothing at all.
@@ -364,5 +407,51 @@ describe('The time each address has', () => {
       expect(socket.destroy).toHaveBeenCalledTimes(1);
     }
     expect(done).not.toHaveBeenCalled();
+  });
+
+  test('is none where the time is up, and each is tried in turn', () => {
+    const sockets = [];
+    const done = jest.fn();
+    const stop = connectToAddresses({
+      addresses: ['8.8.8.1', '8.8.8.2', '8.8.8.3'],
+      port: 443,
+      deadline: Date.now() - 1000
+    }, () => {
+      sockets.push(failsAfter(null));
+      return sockets[sockets.length - 1];
+    }, done, () => Date.now());
+    // A timer with no time left fires after 1 ms.
+    jest.advanceTimersByTime(2);
+    expect(sockets.length).toBe(3);
+    stop();
+    expect(done).not.toHaveBeenCalled();
+  });
+});
+
+describe('An address where connect throws', () => {
+  const throwing = new Error('connect threw');
+  const target = (...addresses) =>
+    ({ addresses, port: 443, deadline: performance.now() + 60000 });
+
+  test('is followed by the next address', () => {
+    const socket = new EventEmitter();
+    const done = jest.fn();
+    connectToAddresses(target('8.8.8.1', '8.8.8.2'), ({ host }) => {
+      if (host === '8.8.8.1') {
+        throw throwing;
+      }
+      return socket;
+    }, done);
+    socket.emit('connect');
+    expect(done.mock.calls).toEqual([[null, socket]]);
+  });
+
+  test('gives its error where it is the last', () => {
+    const done = jest.fn();
+    const stop = connectToAddresses(target('8.8.8.1', '8.8.8.2'), () => {
+      throw throwing;
+    }, done);
+    stop();
+    expect(done.mock.calls).toEqual([[throwing]]);
   });
 });

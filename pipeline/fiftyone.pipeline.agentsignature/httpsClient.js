@@ -41,8 +41,8 @@ const { addressRefused, isGloballyReachableAddress } = require('./addressSafety'
  * @param {object} [options] The client's dependencies, for testing.
  * @param {Function} [options.request] Makes the HTTPS request, as https.request
  * does.
- * @param {Function} [options.resolve] Resolves a host name to one address,
- * calling back with an error, or the address and its family.
+ * @param {Function} [options.resolve] Resolves a host name, calling back with
+ * an error, or a list of address and family pairs.
  * @param {Function} [options.connect] Opens a TCP connection, as net.connect
  * does.
  * @returns {{get: Function}} The client.
@@ -62,8 +62,8 @@ function createHttpsClient (options = {}) {
 }
 
 /**
- * A DNS lookup that keeps only the resolved addresses the special-purpose
- * registries mark as globally reachable, and refuses the fetch where none is.
+ * A DNS lookup that keeps only the IP addresses the special-purpose registries
+ * mark as globally reachable, and refuses the fetch where there is none.
  * The request connects to one of the addresses this returns, so the address
  * checked is the address connected to. As dns.lookup does, it answers with a
  * list of address and family pairs when the `all` option asks for it, and with
@@ -86,7 +86,7 @@ function checkedLookup (resolve) {
       const list = Array.isArray(addresses)
         ? addresses
         : [{ address: addresses, family: undefined }];
-      const safe = list.filter((entry) =>
+      const safe = list.filter((entry) => net.isIP(entry.address) !== 0 &&
         isGloballyReachableAddress(entry.address));
       if (safe.length === 0) {
         done(addressRefused('the address the host resolved to may not be fetched'));
@@ -106,7 +106,8 @@ function checkedLookup (resolve) {
  * them in the order given. Each has an equal share of the time left among the
  * addresses still to try, and the last has all that is left, which the caller
  * ends by calling the function returned. An address that takes no connection
- * in its share is left as one that refused it is, and the next is tried.
+ * in its share is left as one that refused it is, and the next is tried. So is
+ * one where connect throws.
  *
  * @param {object} target Where to connect to.
  * @param {string[]} target.addresses The addresses, at least one.
@@ -122,11 +123,24 @@ function checkedLookup (resolve) {
 function connectToAddresses (target, connect, done,
   clock = () => performance.now()) {
   const { addresses, port, deadline } = target;
-  let leave = null;
+  let leave = () => {};
 
   const attempt = (index) => {
     const remaining = addresses.length - index;
-    const socket = connect({ host: addresses[index], port, noDelay: true });
+    const next = (error) => {
+      if (remaining > 1) {
+        attempt(index + 1);
+      } else {
+        done(error);
+      }
+    };
+    let socket;
+    try {
+      socket = connect({ host: addresses[index], port, noDelay: true });
+    } catch (error) {
+      next(error);
+      return;
+    }
     let share = null;
     const connected = () => {
       clearTimeout(share);
@@ -135,11 +149,7 @@ function connectToAddresses (target, connect, done,
     };
     const failed = (error) => {
       leave();
-      if (remaining > 1) {
-        attempt(index + 1);
-      } else {
-        done(error);
-      }
+      next(error);
     };
     leave = () => {
       clearTimeout(share);

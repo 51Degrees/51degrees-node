@@ -85,8 +85,8 @@ describe('The checked DNS lookup', () => {
 
   test('returns every globally reachable address when all are wanted',
     (done) => {
-      // Node asks a custom lookup for every address since autoSelectFamily,
-      // and expects a list of address and family pairs in return.
+      // The client's agent asks for every address, and expects a list of
+      // address and family pairs in return.
       const lookup = checkedLookup(resolvesTo('10.0.0.1', '8.8.8.8', '1.1.1.1'));
       lookup('agent.example', { all: true }, (error, addresses) => {
         expect(error).toBeNull();
@@ -97,6 +97,16 @@ describe('The checked DNS lookup', () => {
         done();
       });
     });
+
+  test('returns only entries that are IP addresses', (done) => {
+    const lookup = checkedLookup(resolvesTo('1.2.3.4::5', '8.8.8.8::1',
+      '8.8.8.8'));
+    lookup('agent.example', { all: true }, (error, addresses) => {
+      expect(error).toBeNull();
+      expect(addresses).toEqual([{ address: '8.8.8.8', family: 4 }]);
+      done();
+    });
+  });
 
   test('returns one address where one is wanted', (done) => {
     const lookup = checkedLookup(resolvesTo('8.8.8.8'));
