@@ -27,6 +27,9 @@ const { performance } = require('perf_hooks');
 
 const { addressRefused, isGloballyReachableAddress } = require('./addressSafety');
 
+// The most addresses of one host a fetch tries to connect to.
+const MAX_ADDRESSES_TRIED = 8;
+
 /**
  * The HTTP client the element uses where a host supplies none, so an element
  * built from a configuration fetches the keys agents publish. It does what the
@@ -107,7 +110,8 @@ function checkedLookup (resolve) {
  * addresses still to try, and the last has all that is left, which the caller
  * ends by calling the function returned. An address that takes no connection
  * in its share is left as one that refused it is, and the next is tried. So is
- * one where connect throws.
+ * one where connect throws. Only the first eight are tried, and none is once the
+ * time is up.
  *
  * @param {object} target Where to connect to.
  * @param {string[]} target.addresses The addresses, at least one.
@@ -122,10 +126,16 @@ function checkedLookup (resolve) {
  */
 function connectToAddresses (target, connect, done,
   clock = () => performance.now()) {
-  const { addresses, port, deadline } = target;
+  const { port, deadline } = target;
+  const addresses = target.addresses.slice(0, MAX_ADDRESSES_TRIED);
   let leave = () => {};
 
   const attempt = (index) => {
+    const left = deadline - clock();
+    if (left <= 0) {
+      done(new Error('the request timed out'));
+      return;
+    }
     const remaining = addresses.length - index;
     const next = (error) => {
       if (remaining > 1) {
@@ -162,7 +172,7 @@ function connectToAddresses (target, connect, done,
     socket.once('connect', connected);
     socket.once('error', failed);
     if (remaining > 1) {
-      share = setTimeout(failed, (deadline - clock()) / remaining);
+      share = setTimeout(failed, Math.max(1, left / remaining));
     }
   };
 

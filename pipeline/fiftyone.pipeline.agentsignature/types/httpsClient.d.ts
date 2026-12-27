@@ -44,7 +44,8 @@ export function checkedLookup(resolve: Function): Function;
  * addresses still to try, and the last has all that is left, which the caller
  * ends by calling the function returned. An address that takes no connection
  * in its share is left as one that refused it is, and the next is tried. So is
- * one where connect throws.
+ * one where connect throws. Only the first eight are tried, and none is once the
+ * time is up.
  *
  * @param {object} target Where to connect to.
  * @param {string[]} target.addresses The addresses, at least one.

@@ -287,6 +287,21 @@ describe('A fetch leaves no socket open', () => {
     expect(response.body.length).toBeGreaterThan(1000);
   });
 
+  test('when TLS cannot start', async () => {
+    const reason = new Error('no TLS');
+    const start = jest.spyOn(https.Agent.prototype, 'createConnection')
+      .mockImplementation(() => {
+        throw reason;
+      });
+    try {
+      await expect(fetchFrom({ '8.8.8.8': answers }, LONG_MS))
+        .rejects.toBe(reason);
+    } finally {
+      start.mockRestore();
+    }
+    expect(attempts[0].socket.destroyed).toBe(true);
+  });
+
   test('when the one address is silent until the timeout', async () => {
     await expect(fetchFrom({ '8.8.8.8': isSilent }, 100))
       .rejects.toThrow(/^the request timed out$/);
@@ -425,22 +440,60 @@ describe('The time each address has', () => {
     expect(done).not.toHaveBeenCalled();
   });
 
-  test('is none where the time is up, and each is tried in turn', () => {
-    const sockets = [];
+  test('is none where the time is up, so no address is tried', () => {
+    const connect = jest.fn();
     const done = jest.fn();
-    const stop = connectToAddresses({
-      addresses: ['8.8.8.1', '8.8.8.2', '8.8.8.3'],
+    connectToAddresses({
+      addresses: ['8.8.8.1', '8.8.8.2'],
       port: 443,
-      deadline: Date.now() - 1000
-    }, () => {
-      sockets.push(failsAfter(null));
-      return sockets[sockets.length - 1];
-    }, done, () => Date.now());
-    // A timer with no time left fires after 1 ms.
-    jest.advanceTimersByTime(2);
-    expect(sockets.length).toBe(3);
+      deadline: Date.now()
+    }, connect, done, () => Date.now());
+    expect(connect).not.toHaveBeenCalled();
+    expect(done.mock.calls).toEqual([[new Error('the request timed out')]]);
+  });
+
+  test('is up before the next address where the first used all of it', () => {
+    const connect = jest.fn(() => failsAfter(600));
+    const done = jest.fn();
+    let now = 0;
+    connectToAddresses({
+      addresses: ['8.8.8.1', '8.8.8.2'],
+      port: 443,
+      deadline: 1000
+    }, connect, done, () => now);
+    now = 1000;
+    jest.advanceTimersByTime(500);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(done.mock.calls).toEqual([[new Error('the request timed out')]]);
+  });
+
+  test('is at least a millisecond', () => {
+    const waits = jest.spyOn(global, 'setTimeout');
+    const stop = connectToAddresses({
+      addresses: ['8.8.8.1', '8.8.8.2'],
+      port: 443,
+      deadline: 0.5
+    }, () => failsAfter(null), jest.fn(), () => 0);
+    const given = waits.mock.calls.map((call) => call[1]);
+    waits.mockRestore();
     stop();
-    expect(done).not.toHaveBeenCalled();
+    expect(given).toEqual([1]);
+  });
+
+  test('is an eighth of it where a host has more than eight', () => {
+    const connect = jest.fn(() => failsAfter(null));
+    const began = Date.now();
+    const stop = connectToAddresses({
+      addresses: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((last) => `8.8.8.${last}`),
+      port: 443,
+      deadline: began + 800
+    }, connect, jest.fn(), () => Date.now());
+    jest.advanceTimersByTime(99);
+    expect(connect).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(700);
+    expect(connect.mock.calls.map(([options]) => options.host)).toEqual(
+      [1, 2, 3, 4, 5, 6, 7, 8].map((last) => `8.8.8.${last}`));
+    stop();
   });
 });
 
