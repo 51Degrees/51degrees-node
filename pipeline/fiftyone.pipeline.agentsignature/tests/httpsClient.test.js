@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { EventEmitter } = require('events');
+const https = require('https');
 const { createHttpsClient, checkedLookup } = require('../httpsClient');
 
 // A stand-in for https.request that plays a scripted response, so the client's
@@ -237,8 +238,9 @@ describe('The HTTPS client', () => {
     expect(captured.servername).toBe('agent.example');
     expect(captured.headers.Host).toBe('agent.example:8443');
     expect(typeof captured.lookup).toBe('function');
-    // No connection pool, so every fetch goes through the checked lookup.
-    expect(captured.agent).toBe(false);
+    // An agent of its own, so no fetch reuses a connection of another.
+    expect(captured.agent).toBeInstanceOf(https.Agent);
+    expect(captured.agent).not.toBe(https.globalAgent);
   });
 
   test('connects to an IPv6 literal without its brackets', async () => {

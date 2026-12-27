@@ -23,6 +23,7 @@
 const https = require('https');
 const net = require('net');
 const dns = require('dns');
+const { performance } = require('perf_hooks');
 
 const { addressRefused, isGloballyReachableAddress } = require('./addressSafety');
 
@@ -31,16 +32,19 @@ const { addressRefused, isGloballyReachableAddress } = require('./addressSafety'
  * built from a configuration fetches the keys agents publish. It does what the
  * element asks of a client: it does not follow redirects, it reads at most the
  * response limit, it honours the timeout, and it reports the address it reached
- * so a redirect is seen. It connects only to the address a name resolves to
+ * so a redirect is seen. It connects only to an address a name resolves to
  * after that address is found globally reachable, and connects to that same
  * address, so a name cannot resolve to one address for the check and another
- * for the connection.
+ * for the connection. It tries each of those addresses in turn, as
+ * connectToAddresses does.
  *
  * @param {object} [options] The client's dependencies, for testing.
  * @param {Function} [options.request] Makes the HTTPS request, as https.request
  * does.
  * @param {Function} [options.resolve] Resolves a host name to one address,
  * calling back with an error, or the address and its family.
+ * @param {Function} [options.connect] Opens a TCP connection, as net.connect
+ * does.
  * @returns {{get: Function}} The client.
  */
 function createHttpsClient (options = {}) {
@@ -49,9 +53,10 @@ function createHttpsClient (options = {}) {
     ((hostname, callback) =>
       dns.lookup(hostname, { all: true, verbatim: true }, callback));
   const lookup = checkedLookup(resolve);
+  const connect = options.connect || net.connect;
   return {
     get (requestOptions) {
-      return performGet(requestOptions, request, lookup);
+      return performGet(requestOptions, request, lookup, connect);
     }
   };
 }
@@ -60,10 +65,9 @@ function createHttpsClient (options = {}) {
  * A DNS lookup that keeps only the resolved addresses the special-purpose
  * registries mark as globally reachable, and refuses the fetch where none is.
  * The request connects to one of the addresses this returns, so the address
- * checked is the address connected to. Since Node turned on selecting the
- * address family automatically, it calls a custom lookup with the `all` option
- * and expects a list of address and family pairs, so this answers in that form
- * when `all` is asked for, and with one address otherwise.
+ * checked is the address connected to. As dns.lookup does, it answers with a
+ * list of address and family pairs when the `all` option asks for it, and with
+ * one address otherwise.
  *
  * @param {Function} resolve Resolves a host name, calling back with an error,
  * or a list of address and family pairs.
@@ -98,15 +102,143 @@ function checkedLookup (resolve) {
 }
 
 /**
+ * Open a TCP connection to the first of the addresses that takes one, trying
+ * them in the order given. Each has an equal share of the time left among the
+ * addresses still to try, and the last has all that is left, which the caller
+ * ends by calling the function returned. An address that takes no connection
+ * in its share is left as one that refused it is, and the next is tried.
+ *
+ * @param {object} target Where to connect to.
+ * @param {string[]} target.addresses The addresses, at least one.
+ * @param {number} target.port The port.
+ * @param {number} target.deadline When the time is up, by the clock.
+ * @param {Function} connect Opens a TCP connection, as net.connect does.
+ * @param {Function} done Called once with the error of the last address, or
+ * with null and the connected socket.
+ * @param {Function} [clock] Reads a time in milliseconds that setting the
+ * system clock does not move.
+ * @returns {Function} Stops the attempt, after which done is not called.
+ */
+function connectToAddresses (target, connect, done,
+  clock = () => performance.now()) {
+  const { addresses, port, deadline } = target;
+  let leave = null;
+
+  const attempt = (index) => {
+    const remaining = addresses.length - index;
+    const socket = connect({ host: addresses[index], port, noDelay: true });
+    let share = null;
+    const connected = () => {
+      clearTimeout(share);
+      socket.removeListener('error', failed);
+      done(null, socket);
+    };
+    const failed = (error) => {
+      leave();
+      if (remaining > 1) {
+        attempt(index + 1);
+      } else {
+        done(error);
+      }
+    };
+    leave = () => {
+      clearTimeout(share);
+      socket.removeListener('connect', connected);
+      socket.removeListener('error', failed);
+      // Nothing more is wanted of this socket, whatever it reports.
+      socket.on('error', () => {});
+      socket.destroy();
+    };
+    socket.once('connect', connected);
+    socket.once('error', failed);
+    if (remaining > 1) {
+      share = setTimeout(failed, (deadline - clock()) / remaining);
+    }
+  };
+
+  attempt(0);
+  return () => leave();
+}
+
+/**
+ * An agent for one request, which connects through connectToAddresses and then
+ * runs TLS over that connection just as https.Agent does over its own. The
+ * server name, the certificate check, and the Host header stay those of the
+ * URL, because only the TCP connection is made here. No other request uses it,
+ * so a kept-alive socket the host application opened to the same name and port
+ * cannot be reused in place of a fresh connection to a checked address.
+ *
+ * @param {Function} connect Opens a TCP connection, as net.connect does.
+ * @param {number} deadline When the fetch ends, by performance.now.
+ * @returns {{agent: https.Agent, stop: Function}} The agent, and what stops it
+ * connecting.
+ */
+function addressAgent (connect, deadline) {
+  const agent = new https.Agent();
+  const secure = agent.createConnection;
+  let stopped = false;
+  let leave = null;
+
+  agent.createConnection = (options, callback) => {
+    const start = (error, found) => {
+      if (stopped) {
+        return;
+      }
+      if (error) {
+        callback(error);
+        return;
+      }
+      leave = connectToAddresses({
+        addresses: found.map((entry) => entry.address),
+        port: Number(options.port),
+        deadline
+      }, connect, (failure, socket) => {
+        leave = null;
+        if (failure) {
+          callback(failure);
+          return;
+        }
+        let secured;
+        try {
+          secured = secure.call(agent, { ...options, socket });
+        } catch (reason) {
+          socket.destroy();
+          callback(reason);
+          return;
+        }
+        callback(null, secured);
+      });
+    };
+    // An address written as an IP needs no lookup.
+    if (net.isIP(options.host) !== 0) {
+      start(null, [{ address: options.host }]);
+    } else {
+      options.lookup(options.host, { all: true }, start);
+    }
+  };
+
+  return {
+    agent,
+    stop () {
+      stopped = true;
+      if (leave !== null) {
+        leave();
+      }
+    }
+  };
+}
+
+/**
  * Make one GET request and read its response, enforcing the limit and the
  * timeout and following no redirect.
  *
  * @param {object} requestOptions The request, as the fetcher builds it.
  * @param {Function} request Makes the HTTPS request.
  * @param {Function} lookup The checked DNS lookup.
+ * @param {Function} connect Opens a TCP connection, as net.connect does.
  * @returns {Promise<object>} The response, with status, url, headers and body.
  */
-function performGet (requestOptions, request, lookup) {
+function performGet (requestOptions, request, lookup, connect) {
   return new Promise((resolve, reject) => {
     let url;
     try {
@@ -139,6 +271,8 @@ function performGet (requestOptions, request, lookup) {
       settle(reject, addressRefused('the address may not be fetched'));
       return;
     }
+    const { agent, stop } = addressAgent(
+      connect, performance.now() + requestOptions.timeout);
     const clientRequest = request({
       method: 'GET',
       hostname,
@@ -147,10 +281,7 @@ function performGet (requestOptions, request, lookup) {
       // RFC 6066 section 3 does not allow an IP address as the server name.
       servername: isLiteral ? undefined : hostname,
       lookup,
-      // No connection pool, so a kept-alive socket the host application opened
-      // to the same name and port cannot be reused in place of a fresh
-      // connection that goes through the checked lookup.
-      agent: false,
+      agent,
       timeout: requestOptions.timeout,
       headers: {
         Accept: requestOptions.accept,
@@ -195,7 +326,11 @@ function performGet (requestOptions, request, lookup) {
     // deadline destroys the request whatever it is doing, so a fetch cannot
     // outlast its timeout and hold its slot in the cache.
     deadlineTimer = setTimeout(() => {
-      clientRequest.destroy(new Error('the request timed out'));
+      const timedOut = new Error('the request timed out');
+      stop();
+      clientRequest.destroy(timedOut);
+      // A request with no socket yet reports nothing when it is destroyed.
+      settle(reject, timedOut);
     }, requestOptions.timeout);
     clientRequest.end();
   });
@@ -203,5 +338,6 @@ function performGet (requestOptions, request, lookup) {
 
 module.exports = {
   createHttpsClient,
-  checkedLookup
+  checkedLookup,
+  connectToAddresses
 };
