@@ -173,11 +173,16 @@ test('share usage filter - never shared in every mode', () => {
     'header.id.salt', 'HEADER.ID.SALT',
     'server.request-query', 'SERVER.REQUEST-QUERY',
     'server.request-path', 'SERVER.REQUEST-PATH',
-    'header.cookie', 'HEADER.COOKIE'
+    'header.cookie', 'HEADER.COOKIE',
+    'query.humanconfidence', 'Query.HumanConfidence',
+    'query.humanconfidencepage', 'header.humanconfidencepage'
   ];
   for (const filter of filters) {
     for (const key of keys) {
       expect([key, filter.filterEvidenceKey(key)]).toEqual([key, false]);
+      // One a Flow Element accepts isn't shared either.
+      expect([key, ShareUsageEvidenceKeyFilter.isParameter(key)])
+        .toEqual([key, false]);
     }
   }
 });

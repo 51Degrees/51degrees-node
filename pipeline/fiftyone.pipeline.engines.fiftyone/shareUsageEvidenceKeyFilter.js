@@ -38,8 +38,11 @@ const FIFTYONE_PREFIX = '51d_';
 // would make each page a visitor opens look like a new session to the tracker.
 // 'header.cookie' is the Cookie header, which carries every cookie, and the
 // cookies that are shared are shared as their own 'cookie.' evidence.
+// 'humanconfidence' is a sealed result, which is redeemed once, and
+// 'humanconfidencepage' names the page it came from.
 const NEVER_SHARED_KEYS = [
-  'id.email', 'id.salt', 'request-query', 'request-path', 'header.cookie'
+  'id.email', 'id.salt', 'request-query', 'request-path', 'header.cookie',
+  'humanconfidence', 'humanconfidencepage'
 ];
 
 /**
