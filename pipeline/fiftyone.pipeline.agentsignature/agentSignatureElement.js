@@ -184,6 +184,7 @@ class AgentSignatureElement extends FlowElement {
     this.cache = options.cache || new DirectoryCache({
       fetcher: this.fetcher,
       clock: this.clock,
+      monotonicClock: this.monotonicClock,
       size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
       times: {
         lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),

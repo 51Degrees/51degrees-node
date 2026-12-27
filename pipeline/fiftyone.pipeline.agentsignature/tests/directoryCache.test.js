@@ -69,6 +69,7 @@ const newCache = (fetcher, clock, overrides = {}) => {
   return new DirectoryCache({
     fetcher,
     clock,
+    monotonicClock: clock,
     size: 10,
     times: {
       lifetime: 1000,
@@ -180,6 +181,7 @@ describe('A fetch by a client that does not settle within the time limit', () =>
     const fetcher = new Fetcher({
       client,
       clock,
+      monotonicClock: clock,
       maxResponseBytes: 262144,
       log: (level, message) => lines.push([level, message])
     });
@@ -227,6 +229,7 @@ describe('A fetch by a client whose answer is not a response', () => {
     const fetcher = new Fetcher({
       client: { get: async () => undefined },
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144,
       log: (level, message) => lines.push([level, message])
     });
