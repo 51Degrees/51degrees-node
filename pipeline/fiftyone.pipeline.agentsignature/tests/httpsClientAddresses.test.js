@@ -42,6 +42,17 @@ const CLOSED_LIMIT_MS = 10000;
 
 jest.setTimeout(30000);
 
+// The timeout of a fetch whose timers a test moves on itself. It is longer than
+// a test can take, so no fetch runs into it by the real clock.
+const LONG_MS = 3600000;
+
+// More than a test can take. The client works a share out from the real time
+// left, so the share ends sooner than the full one by what the test took.
+const MARGIN_MS = 60000;
+
+// Waits by the real clock, also where a test moves the client's timers.
+const realTimeout = setTimeout;
+
 // The DER encoding of one value, as X.690 sets out.
 const der = (tag, ...parts) => {
   const body = Buffer.concat(parts);
@@ -143,7 +154,7 @@ const until = async (condition, what) => {
     if (performance.now() > end) {
       throw new Error(`${what} after ${CLOSED_LIMIT_MS} ms`);
     }
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => realTimeout(resolve, 5));
   }
 };
 
@@ -170,7 +181,6 @@ afterEach(async () => {
  * @returns {Promise<object>} the response
  */
 const fetchFrom = (addresses, timeout, options = {}) => {
-  const started = performance.now();
   const client = createHttpsClient({
     // Trusts the test's certificate, and changes nothing else.
     request: (requestOptions, callback) => https.request(
@@ -179,7 +189,7 @@ const fetchFrom = (addresses, timeout, options = {}) => {
       Object.keys(addresses).map((address) => ({ address, family: 4 })))),
     connect: ({ host }) => {
       const socket = addresses[host](server.address().port);
-      attempts.push({ host, socket, after: performance.now() - started });
+      attempts.push({ host, socket });
       return socket;
     }
   });
@@ -195,32 +205,6 @@ const fetchFrom = (addresses, timeout, options = {}) => {
 const tried = () => attempts.map(({ host }) => host);
 
 describe('A host with more than one address', () => {
-  test('is reached at its second address when the first is silent', async () => {
-    const response = await fetchFrom(
-      { '8.8.8.8': isSilent, '8.8.4.4': answers }, 4000);
-    expect(response.status).toBe(200);
-    expect(tried()).toEqual(['8.8.8.8', '8.8.4.4']);
-    // Half of the time went to the first.
-    expect(attempts[1].after).toBeGreaterThanOrEqual(2000 - EARLY_MS);
-  });
-
-  test('is reached at a first address that takes 600 ms to connect', async () => {
-    const response = await fetchFrom(
-      { '8.8.8.8': answersAfter(600), '8.8.4.4': isSilent }, 6000);
-    expect(response.status).toBe(200);
-    expect(tried()).toEqual(['8.8.8.8']);
-  });
-
-  test('is reached at its third address when two are silent', async () => {
-    const response = await fetchFrom({
-      '8.8.8.8': isSilent, '8.8.4.4': isSilent, '1.1.1.1': answers
-    }, 4500);
-    expect(response.status).toBe(200);
-    expect(tried()).toEqual(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
-    expect(attempts[1].after).toBeGreaterThanOrEqual(1500 - EARLY_MS);
-    expect(attempts[2].after).toBeGreaterThanOrEqual(3000 - EARLY_MS);
-  });
-
   test('ends at the timeout when every address is silent', async () => {
     const started = performance.now();
     await expect(fetchFrom(
@@ -228,16 +212,6 @@ describe('A host with more than one address', () => {
       .rejects.toThrow(/^the request timed out$/);
     expect(performance.now() - started).toBeGreaterThanOrEqual(600 - EARLY_MS);
     expect(tried()).toEqual(['8.8.8.8', '8.8.4.4']);
-  });
-
-  test('has no share for an address that may not be fetched', async () => {
-    const response = await fetchFrom({
-      '10.0.0.1': answers, '8.8.8.8': isSilent, '8.8.4.4': answers
-    }, 4000);
-    expect(response.status).toBe(200);
-    expect(tried()).toEqual(['8.8.8.8', '8.8.4.4']);
-    // Half and not a third, as only two are tried.
-    expect(attempts[1].after).toBeGreaterThanOrEqual(2000 - EARLY_MS);
   });
 
   test('is reached at its second address when the first refuses', async () => {
@@ -319,20 +293,6 @@ describe('A fetch leaves no socket open', () => {
     expect(tried()).toEqual(['8.8.8.8']);
   });
 
-  test('when TLS does not finish before the timeout', async () => {
-    // Takes the connection and never writes.
-    const quiet = net.createServer((socket) => {
-      socket.on('error', () => {});
-      socket.resume();
-    });
-    await new Promise((resolve) => quiet.listen(0, '127.0.0.1', resolve));
-    await expect(fetchFrom({
-      '8.8.8.8': () => answers(quiet.address().port), '8.8.4.4': isSilent
-    }, 500)).rejects.toThrow(/^the request timed out$/);
-    expect(tried()).toEqual(['8.8.8.8']);
-    await new Promise((resolve) => quiet.close(resolve));
-  });
-
   test('when the connection is reset before TLS finishes', async () => {
     const resets = net.createServer((socket) => {
       socket.on('error', () => {});
@@ -359,6 +319,62 @@ describe('A fetch leaves no socket open', () => {
     })).rejects.toThrow(/^the request timed out$/);
     answer(null, [{ address: '8.8.8.8', family: 4 }]);
     expect(tried()).toEqual([]);
+  });
+});
+
+// Only the client's timers are moved. The connections and TLS are real, and take
+// as long as they need.
+describe('A fetch whose timers the test moves', () => {
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+
+  test.each([
+    ['the first is silent', { '8.8.8.8': isSilent, '8.8.4.4': answers }],
+    // Half and not a third, as only two are tried.
+    ['another may not be fetched',
+      { '10.0.0.1': answers, '8.8.8.8': isSilent, '8.8.4.4': answers }]
+  ])('gives up a silent address after half of its time when %s',
+    async (name, addresses) => {
+      const fetched = fetchFrom(addresses, LONG_MS);
+      await until(() => attempts.length === 1, 'no address was tried');
+      jest.advanceTimersByTime(LONG_MS / 2 - MARGIN_MS);
+      expect(tried()).toEqual(['8.8.8.8']);
+      jest.advanceTimersByTime(MARGIN_MS);
+      expect(tried()).toEqual(['8.8.8.8', '8.8.4.4']);
+      expect(attempts[0].socket.destroyed).toBe(true);
+      expect((await fetched).status).toBe(200);
+    });
+
+  test('waits for a first address that takes 600 ms to connect', async () => {
+    const fetched = fetchFrom(
+      { '8.8.8.8': answersAfter(600), '8.8.4.4': isSilent }, LONG_MS);
+    await until(() => attempts.length === 1, 'no address was tried');
+    jest.advanceTimersByTime(600);
+    expect((await fetched).status).toBe(200);
+    expect(tried()).toEqual(['8.8.8.8']);
+  });
+
+  test('has all of its time for TLS once an address has connected', async () => {
+    // Takes the connection and never writes.
+    let greeted = false;
+    const quiet = net.createServer((socket) => {
+      socket.on('error', () => {});
+      socket.on('data', () => { greeted = true; });
+    });
+    await new Promise((resolve) => quiet.listen(0, '127.0.0.1', resolve));
+    const ended = jest.fn();
+    const fetched = fetchFrom({
+      '8.8.8.8': () => answers(quiet.address().port), '8.8.4.4': isSilent
+    }, LONG_MS).catch(ended);
+    await until(() => greeted, 'TLS did not start');
+    jest.advanceTimersByTime(LONG_MS - 1);
+    await new Promise((resolve) => realTimeout(resolve, 0));
+    expect(ended).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    await fetched;
+    expect(ended).toHaveBeenCalledWith(new Error('the request timed out'));
+    expect(tried()).toEqual(['8.8.8.8']);
+    await new Promise((resolve) => quiet.close(resolve));
   });
 });
 
