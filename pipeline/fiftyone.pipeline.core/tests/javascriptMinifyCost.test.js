@@ -22,7 +22,7 @@
 
 // What minifying the JavaScript Builder's script adds to each request
 // (javascript-builder.md lines 109 to 114). On Linux x64, with Node 20, 22,
-// and 24, the multiple is between 360 and 620. Each run writes what it
+// and 24, the multiple is between 340 and 650. Each run writes what it
 // measured to the log, so check the other runners there before changing the
 // limit.
 

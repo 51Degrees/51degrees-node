@@ -265,13 +265,15 @@ test('a dictionary read looks at its contents once', () => {
 
 // The most getInternal may cost, as a multiple of the plain read below. Both
 // are measured in the CPU time this process uses, so the time it waits for a
-// processor on a busy machine isn't counted. Coverage counts lines in the
-// package's read and not in the plain one, so the limit leaves room for that.
+// processor on a busy machine isn't counted. With nothing wrong the multiple
+// was between 0.9 and 4.8 on Linux and macOS. It depends on what ran before in
+// the process and on coverage, so the limit leaves room for both.
 const READ_COST_LIMIT = 15;
-// Windows counts CPU time in steps of about 16 ms, so the times of all the
-// rounds are added up.
-const READ_ROUNDS = 20;
-const READS_PER_ROUND = 500000;
+// Each side reads until its CPU time has moved this far, and the time per read
+// is compared. Windows counts CPU time in steps of about 16 ms, so this is
+// many steps, however fast the machine is.
+const READ_CPU_MS = 300;
+const READS_PER_LOOK = 100000;
 const READ_COST_TIMEOUT_MS = 300000;
 
 test('a dictionary read does little more than a plain read', () => {
@@ -280,34 +282,34 @@ test('a dictionary read does little more than a plain read', () => {
     return this._contents[key];
   };
   let sum = 0;
-  const cpuMs = (read) => {
+  let reads = 0;
+  const nsPerRead = (read) => {
     const start = process.cpuUsage();
-    for (let i = 0; i < READS_PER_ROUND; i++) {
-      sum += read.call(data, 'one');
+    const before = reads;
+    let cpuMs = 0;
+    while (cpuMs < READ_CPU_MS) {
+      for (let i = 0; i < READS_PER_LOOK; i++) {
+        sum += read.call(data, 'one');
+      }
+      reads += READS_PER_LOOK;
+      const used = process.cpuUsage(start);
+      cpuMs = (used.user + used.system) / 1e3;
     }
-    const used = process.cpuUsage(start);
-    return (used.user + used.system) / 1e3;
+    return cpuMs * 1e6 / (reads - before);
   };
   const { getInternal } = AspectDataDictionary.prototype;
-  cpuMs(plainRead);
-  cpuMs(getInternal);
+  nsPerRead(plainRead);
+  nsPerRead(getInternal);
 
-  // The order turns each round so that neither always runs first.
-  let plainMs = 0;
-  let readMs = 0;
-  for (let round = 0; round < READ_ROUNDS; round++) {
-    if (round % 2 === 0) {
-      plainMs += cpuMs(plainRead);
-      readMs += cpuMs(getInternal);
-    } else {
-      readMs += cpuMs(getInternal);
-      plainMs += cpuMs(plainRead);
-    }
-  }
-  const multiple = readMs / plainMs;
-  process.stdout.write(`READ_COST read ${readMs.toFixed(0)} ms plain ` +
-    `${plainMs.toFixed(0)} ms multiple ${multiple.toFixed(2)} ` +
+  // Each side goes first once, so that neither gains from the order.
+  let plainNs = nsPerRead(plainRead);
+  let readNs = nsPerRead(getInternal);
+  readNs += nsPerRead(getInternal);
+  plainNs += nsPerRead(plainRead);
+  const multiple = readNs / plainNs;
+  process.stdout.write(`READ_COST read ${(readNs / 2).toFixed(1)} ns plain ` +
+    `${(plainNs / 2).toFixed(1)} ns multiple ${multiple.toFixed(2)} ` +
     `node ${process.version} ${process.platform} ${process.arch}\n`);
-  expect(sum).toBe(2 * (READ_ROUNDS + 1) * READS_PER_ROUND);
+  expect(sum).toBe(reads);
   expect(multiple).toBeLessThan(READ_COST_LIMIT);
 }, READ_COST_TIMEOUT_MS);
