@@ -15,6 +15,9 @@ export class DirectoryCache {
      * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
      * `logUnread` and `readInline`.
      * @param {Function} [options.clock] Reads the time in milliseconds.
+     * @param {Function} [options.monotonicClock] Reads a time in milliseconds
+     * that setting the system clock does not move, which gives the age of what
+     * is held.
      * @param {number} options.size The most directories held.
      * @param {object} options.times The cache periods, all in milliseconds:
      * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -23,12 +26,14 @@ export class DirectoryCache {
     constructor(options: {
         fetcher: object;
         clock?: Function;
+        monotonicClock?: Function;
         size: number;
         times: object;
         maxFetchesRunning?: number;
     });
     fetcher: object;
     clock: Function;
+    monotonicClock: Function;
     size: number;
     times: object;
     maxFetchesRunning: number;
@@ -148,7 +153,8 @@ declare class Slot {
     /**
      * The keys last read, where they are less than two lifetimes old.
      *
-     * @param {Function} clock Reads the time in milliseconds.
+     * @param {Function} clock Reads a time in milliseconds that setting the
+     * system clock does not move.
      * @param {object} times The cache periods.
      * @returns {object|null} The last directory read, or null.
      */

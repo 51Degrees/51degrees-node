@@ -62,8 +62,8 @@ const DIGEST_SHA_256 = 'sha-256';
  * Unverified status, not as evidence against the agent.
  *
  * @param {object|null} directory The directory, or null where the fetch failed.
- * @param {number} fetchedAt When the fetch finished, in milliseconds since the
- * Unix epoch, which the cache ages the entry from.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds of the
+ * monotonic clock, which the cache ages the entry from.
  * @param {string|null} failureReason Why the fetch failed, or null on success.
  * @param {number|null} maxAge The response's max-age in milliseconds, or null.
  * @param {object|null} card The agent card the keys came from, for a cimd
@@ -85,8 +85,8 @@ function directoryEntry (directory, fetchedAt, failureReason, maxAge, card) {
  * A successful directory entry holding the directory that was read.
  *
  * @param {object} directory The directory that was read.
- * @param {number} fetchedAt When the fetch finished, in milliseconds since the
- * Unix epoch.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds of the
+ * monotonic clock.
  * @param {number|null} maxAge The response's max-age in milliseconds, or null.
  * @param {object} [card] The agent card the keys came from, for a cimd member.
  * @returns {object} The entry.
@@ -98,8 +98,8 @@ function succeeded (directory, fetchedAt, maxAge, card) {
 /**
  * A failed directory entry holding the reason the fetch did not complete.
  *
- * @param {number} fetchedAt When the fetch finished, in milliseconds since the
- * Unix epoch.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds of the
+ * monotonic clock.
  * @param {string} reason Why the fetch failed.
  * @returns {object} The entry.
  */
@@ -236,7 +236,7 @@ class Fetcher {
         'the directory could not be read', false);
     }
     this.logKeyTimes(name, directory);
-    return succeeded(directory, this.clock(), null);
+    return succeeded(directory, this.monotonicClock(), null);
   }
 
   async fetchDirectory (attempt, deadline, card) {
@@ -268,7 +268,7 @@ class Fetcher {
       return this.failed(attempt, reason);
     }
     this.logKeyTimes(url, directory);
-    return succeeded(directory, this.clock(), maxAge(response), card || null);
+    return succeeded(directory, this.monotonicClock(), maxAge(response), card || null);
   }
 
   /**
@@ -290,7 +290,7 @@ class Fetcher {
     }
     if (card.jwks !== null) {
       this.logKeyTimes(url, card.jwks);
-      return succeeded(card.jwks, this.clock(), null, card);
+      return succeeded(card.jwks, this.monotonicClock(), null, card);
     }
     if (card.jwksUri === null || card.jwksUri === '') {
       return this.failed(attempt, 'the agent card names no keys');
@@ -472,7 +472,7 @@ class Fetcher {
     if (!attempt.stopped) {
       this.logUnread(C.MESSAGE_DIRECTORY_FETCH_FAILED, attempt, reason, tried);
     }
-    return failed(this.clock(), reason);
+    return failed(this.monotonicClock(), reason);
   }
 
   /**
