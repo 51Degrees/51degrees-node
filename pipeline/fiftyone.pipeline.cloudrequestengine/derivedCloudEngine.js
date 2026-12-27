@@ -136,7 +136,7 @@ class DerivedCloudEngine extends CloudEngine {
    * for that request alone.
    *
    * @param {FlowData} flowData FlowData to process
-   * @returns {Promise<true|void>} Completion promise, as for any engine
+   * @returns {Promise<void>} Completion promise, as for any cloud engine
    */
   process (flowData) {
     if (hasRequestEngine(flowData.pipeline)) {
