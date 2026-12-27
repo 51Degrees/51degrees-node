@@ -729,7 +729,7 @@ function verifyResponseSignature (url, response, body, directory) {
   const base = buildSignatureBase(
     candidate, responseResolver(response, requestAuthority(url)));
   if (base.tooLarge) {
-    return 'the response signature covered more than is checked';
+    return 'the signature base of the response would be longer than the limit';
   }
   if (base.text === null) {
     return 'a covered component of the response signature could not be rebuilt';
