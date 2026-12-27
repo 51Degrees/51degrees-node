@@ -38,7 +38,7 @@ declare class ShareUsage extends ShareUsage_base {
      * @param {boolean} [options.shareAllQueryStringParameters] Deprecated, and
      * has no effect. A query string or HTTP form parameter is shared when its
      * name starts with '51D_' or a Flow Element of the Pipeline accepts it,
-     * whatever the settings.
+     * whatever the settings, apart from the evidence that is never shared.
      * @param {Array<string>|string|null} [options.queryWhitelist] Deprecated,
      * and has no effect, as shareAllQueryStringParameters says.
      * @param {Array<string>|string} options.headerBlacklist By default, all
@@ -51,8 +51,9 @@ declare class ShareUsage extends ShareUsage_base {
      * sharing data. The default is https://devices-v4.51degrees.com/new.ashx.
      * @param {boolean} options.shareAll If true, all evidence is shared apart
      * from the email address, the salt used for hashed email identifiers, the
-     * request's query string and path, and every cookie whose name does not
-     * start with '51D_'. False by default.
+     * request's query string and path, a sealed Human Confidence result and
+     * its page id, and every cookie whose name does not start with '51D_'.
+     * False by default.
      * @param {boolean} options.trackSession If true, the cookie named by
      * cookie is used to tell user sessions apart, so evidence already shared
      * is shared again when it comes from a new session. False by default. It
@@ -148,7 +149,8 @@ declare class ShareUsage extends ShareUsage_base {
      * Whether a key is shared. A query string or form parameter the filter
      * leaves out is still shared when a Flow Element of the Pipeline accepts
      * it, being Evidence the Pipeline uses, as the element's specification
-     * lists it where the element gives that list.
+     * lists it where the element gives that list. Evidence that is never shared
+     * stays left out.
      *
      * @param {ShareUsageEvidenceKeyFilter} filter the filter to ask first
      * @param {string} key the evidence key

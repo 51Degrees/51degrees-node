@@ -38,18 +38,22 @@ const FIFTYONE_PREFIX = '51d_';
 // would make each page a visitor opens look like a new session to the tracker.
 // 'header.cookie' is the Cookie header, which carries every cookie, and the
 // cookies that are shared are shared as their own 'cookie.' evidence.
+// 'humanconfidence' is a sealed Human Confidence result and
+// 'humanconfidencepage' the page id it is sent back with, which only the
+// server that served the page may use.
 const NEVER_SHARED_KEYS = [
-  'id.email', 'id.salt', 'request-query', 'request-path', 'header.cookie'
+  'id.email', 'id.salt', 'request-query', 'request-path', 'header.cookie',
+  'humanconfidence', 'humanconfidencepage'
 ];
 
 /**
  * The ShareUsageEvidenceKeyFilter decides which evidence the 51Degrees
  * ShareUsage service is sent. Headers are shared unless they are blocked,
  * cookies only when their names start with 51D_, whatever the settings,
- * session values only when their names start with 51D_, and every query
- * string and form parameter unless sharing them all is turned off, when only
- * those whose names start with 51D_ or are on the list to share are. Any
- * other evidence is shared.
+ * session values only when their names start with 51D_, and query string and
+ * form parameters only when their names start with 51D_ or are on the list of
+ * those to keep. Any other evidence is shared. The evidence that is never
+ * shared is left out of all of these.
  */
 class ShareUsageEvidenceKeyFilter extends EvidenceKeyFilter {
   /**
@@ -128,8 +132,9 @@ class ShareUsageEvidenceKeyFilter extends EvidenceKeyFilter {
     if (prefix === 'query') {
       // A query string or form parameter is shared when its name starts
       // with 51D_, whatever the settings. One a Flow Element of the
-      // Pipeline accepts is shared too, which the usage sharing element
-      // decides, as only it knows the Pipeline.
+      // Pipeline accepts is shared too, apart from the evidence that is
+      // never shared. The usage sharing element decides that, as only it
+      // knows the Pipeline.
       return field.startsWith(FIFTYONE_PREFIX) ||
         this.keptQueryParameters.includes(field);
     }
