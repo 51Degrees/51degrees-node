@@ -436,6 +436,8 @@ class Evidence {
 
     // Get querystring data. The visitor's browser sends the request URL, so
     // one that cannot be read leaves out the query string, not the request.
+    // It is read from request.url on purpose, as the site's own middleware may
+    // have changed the query there.
 
     let URL;
     try {
