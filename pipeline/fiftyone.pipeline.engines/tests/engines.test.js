@@ -209,117 +209,36 @@ test('a read that finds its key as given never looks at letter case', () => {
   expect(caseLookups).toBe(1);
 });
 
-// Reads a key only as given, as the dictionary did before letter case was
-// ignored, so the read before and after can be timed in the same job. It
-// keeps its own copy of that read rather than inheriting getInternal, so a
-// read made slower in AspectDataDictionary slows only the side it is on.
-class ReadByKeyOnly extends AspectDataDictionary {
-  getInternal (key) {
-    return this._contents[key];
+// Counts the calls that fold or compare letter case while work runs.
+const letterCaseCalls = (work) => {
+  let calls = 0;
+  const spies = ['toLowerCase', 'toUpperCase', 'toLocaleLowerCase',
+    'toLocaleUpperCase', 'localeCompare'].map((name) => {
+    const original = String.prototype[name];
+    return jest.spyOn(String.prototype, name)
+      .mockImplementation(function (...args) {
+        calls++;
+        return original.apply(this, args);
+      });
+  });
+  try {
+    work();
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
   }
+  return calls;
+};
 
-  getInternalIgnoringCase (key) {
-    return undefined;
-  }
-}
-
-// A measurement takes under a second on a quiet runner, but a runner busy
-// enough to need a second measurement is also one that takes longer over
-// both, so the test below gets more than the ten seconds setup.js gives every
-// other test in the package.
-const timingTestTimeoutMilliseconds = 60000;
-
-// Backstop for a read made slower in a way the count above cannot see, such
-// as letter case folded inside getInternal rather than in the second look.
-test('a dictionary read is no slower than it was', () => {
-  const timedReads = 10000;
-  const pairs = 10;
-  const roundsPerPair = 20;
-  // The most the read may cost over the read it replaced, as a ratio.
-  // Folding case on every read, which is what this catches, measures about
-  // 1.5 to 2.0 on Linux and Windows. An unchanged read measures up to about
-  // 1.1, in part because coverage counts lines in the package's read and not
-  // in the copy above. The bound sits between the two. The read of One in
-  // the log below is a different path, being a miss and then the second
-  // look, so it is dearer again and is not what this bound is set from.
-  const allowedRatio = 1.25;
-  const timeOf = (data, key) => {
-    for (let i = 0; i < timedReads; i++) {
-      data.get(key);
-    }
-    const start = process.hrtime.bigint();
-    for (let i = 0; i < timedReads; i++) {
-      data.get(key);
-    }
-    return Number(process.hrtime.bigint() - start) / timedReads;
-  };
-  const middleOf = (values) => {
-    const sorted = [...values].sort((a, b) => a - b);
-    return sorted[Math.floor(sorted.length / 2)];
-  };
-  // Both dictionaries are timed one after the other inside each round and
-  // that round keeps its own ratio, so a runner that speeds up or slows down
-  // between rounds moves both times together and cancels out. Which of the
-  // two goes first changes each round, so neither gets the warm cache every
-  // time. Each pair is built fresh because the engine can settle on a faster
-  // shape for one object in a process, which has nothing to do with the code.
-  // The middle of the rounds decides a measurement, so no single round that
-  // lost its turn on a shared machine can.
-  const measure = () => {
-    const beforeTimes = [];
-    const afterTimes = [];
-    const ratios = [];
-    let last;
-    for (let pair = 0; pair < pairs; pair++) {
-      const flowElement = { dataKey: 'timing' };
-      const contents = { one: 1, two: 2, noCache: false };
-      const before = new ReadByKeyOnly({ flowElement, contents });
-      const after = new AspectDataDictionary({ flowElement, contents });
-      last = after;
-      for (let round = 0; round < roundsPerPair; round++) {
-        let beforeTime;
-        let afterTime;
-        if (round % 2 === 0) {
-          beforeTime = timeOf(before, 'one');
-          afterTime = timeOf(after, 'one');
-        } else {
-          afterTime = timeOf(after, 'one');
-          beforeTime = timeOf(before, 'one');
-        }
-        beforeTimes.push(beforeTime);
-        afterTimes.push(afterTime);
-        ratios.push(afterTime / beforeTime);
-      }
-    }
-    return {
-      before: middleOf(beforeTimes),
-      after: middleOf(afterTimes),
-      ratio: middleOf(ratios),
-      lowest: Math.min(...ratios),
-      highest: Math.max(...ratios),
-      mixedCase: timeOf(last, 'One')
-    };
-  };
-  // A whole measurement can land in a slow patch, so one over the allowance
-  // is taken again and the better of the two decides it. A read that really
-  // is slower is slower in both.
-  let result = measure();
-  let measurements = 1;
-  if (result.ratio > allowedRatio) {
-    const again = measure();
-    measurements = 2;
-    if (again.ratio < result.ratio) {
-      result = again;
-    }
-  }
-  console.log(
-    `Dictionary read of one, the middle of ${pairs * roundsPerPair} rounds ` +
-    `of ${timedReads} reads, each round timing a before and an after side ` +
-    `by side, before ${result.before.toFixed(1)} ns, after ` +
-    `${result.after.toFixed(1)} ns, middle ratio ${result.ratio.toFixed(3)}, ` +
-    `the rounds ranging from ${result.lowest.toFixed(3)} to ` +
-    `${result.highest.toFixed(3)}, from ${measurements} measurement` +
-    `${measurements === 1 ? '' : 's'}. A read of One, which found nothing ` +
-    `before, ${result.mixedCase.toFixed(1)} ns.`);
-  expect(result.ratio).toBeLessThanOrEqual(allowedRatio);
-}, timingTestTimeoutMilliseconds);
+// A read made slower in a way the count above cannot see, such as letter case
+// folded inside getInternal rather than in the second look, shows in what the
+// read calls. That is the same on every runner, as the time of a read is not.
+test('a dictionary read folds no letter case', () => {
+  const data = new AspectDataDictionary({
+    flowElement: { dataKey: 'work' },
+    contents: { one: 1, two: 2, noCache: false }
+  });
+  expect(letterCaseCalls(() => data.get('one'))).toBe(0);
+  expect(letterCaseCalls(() => data.get('noCache'))).toBe(0);
+  // The count does see the letter case a second look folds.
+  expect(letterCaseCalls(() => data.get('One'))).toBeGreaterThan(0);
+});
