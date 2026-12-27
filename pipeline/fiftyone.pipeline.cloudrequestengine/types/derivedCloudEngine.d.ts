@@ -10,8 +10,9 @@ export = DerivedCloudEngine;
  * Unlike the other cloud engines, it can be added to a Pipeline with no
  * Cloud Request Engine. Nothing is redeemed there, so it gives only the two
  * Properties: on a request that carries a sealed result, Medium and no
- * source, and on any other request, no value for either. The message says
- * the Pipeline has no Cloud Request Engine.
+ * source, with a message saying nothing in the Pipeline redeems it, and on
+ * any other request, no value for either, with a message saying the
+ * Pipeline has no Cloud Request Engine.
  */
 declare class DerivedCloudEngine extends CloudEngine {
 }

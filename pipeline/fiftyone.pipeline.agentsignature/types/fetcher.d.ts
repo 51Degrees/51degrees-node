@@ -217,8 +217,8 @@ export class Fetcher {
  * A successful directory entry holding the directory that was read.
  *
  * @param {object} directory The directory that was read.
- * @param {number} fetchedAt When the fetch finished, in milliseconds since the
- * Unix epoch.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds of the
+ * monotonic clock.
  * @param {number|null} maxAge The response's max-age in milliseconds, or null.
  * @param {object} [card] The agent card the keys came from, for a cimd member.
  * @returns {object} The entry.
@@ -227,8 +227,8 @@ export function succeeded(directory: object, fetchedAt: number, maxAge: number |
 /**
  * A failed directory entry holding the reason the fetch did not complete.
  *
- * @param {number} fetchedAt When the fetch finished, in milliseconds since the
- * Unix epoch.
+ * @param {number} fetchedAt When the fetch finished, in milliseconds of the
+ * monotonic clock.
  * @param {string} reason Why the fetch failed.
  * @returns {object} The entry.
  */

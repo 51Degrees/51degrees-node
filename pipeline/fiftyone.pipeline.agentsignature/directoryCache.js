@@ -114,7 +114,8 @@ class DirectoryCache {
    * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
    * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-   * that setting the system clock does not move, which limits each fetch.
+   * that setting the system clock does not move, which limits each fetch
+   * and gives the age of what is held.
    * @param {number} options.size The most directories held.
    * @param {object} options.times The cache periods, all in milliseconds:
    * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -151,7 +152,7 @@ class DirectoryCache {
       return { resolved: this.fetcher.readInline(agent.value, agent.inlineDirectory) };
     }
     const slot = this.slot(agent.keyUrl || '', agent.agentType);
-    return slot.resolve(this.clock, this.times, budget);
+    return slot.resolve(this.monotonicClock, this.times, budget);
   }
 
   /**
@@ -285,7 +286,8 @@ class Slot {
   /**
    * The keys last read, where they are less than two lifetimes old.
    *
-   * @param {Function} clock Reads the time in milliseconds.
+   * @param {Function} clock Reads a time in milliseconds that setting the
+   * system clock does not move.
    * @param {object} times The cache periods.
    * @returns {object|null} The last directory read, or null.
    */

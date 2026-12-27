@@ -944,7 +944,7 @@ class DidClient {
       });
     }
     refuseRedirect(this._endpoint + 'id/verify', response);
-    const hidden = [withLicence ? this._licenceKey : null];
+    const hidden = licenseKeysOf(withLicence ? this._licenceKey : null);
     const body = await response.text();
     const shown = hideValues(body, hidden);
     const parsed = tryParseJson(body);
@@ -1050,7 +1050,7 @@ class DidClient {
     // the transaction the request sent, for example when it refuses the
     // key, so each is left out of the message and the body of each error
     // made from the answer.
-    const hidden = [this._licenceKey, sealed, bound];
+    const hidden = [...licenseKeysOf(this._licenceKey), sealed, bound];
     const shown = hideValues(body, hidden);
     if (response.status === 400) {
       const parsed = tryParseJson(body);
@@ -1460,7 +1460,8 @@ const HIDDEN = '(hidden)';
  * The longest value goes first, so a short one that is part of a longer
  * one can't break it up before it's found. A JSON body can hold a value
  * escaped, so a body that changes once decoded is written again from the
- * decoded form. A value is also found in its URL encoded forms.
+ * decoded form. A value is also found in its URL encoded forms, and in any
+ * letter case.
  *
  * @param {string} text the text
  * @param {Array<string|null>} values the values the call sent, null where
@@ -1468,12 +1469,18 @@ const HIDDEN = '(hidden)';
  * @returns {string} the text with the values left out
  */
 function hideValues (text, values) {
-  const hidden = [...new Set(values.filter((value) =>
-    typeof value === 'string' && value.length > 0))]
-    .sort((a, b) => b.length - a.length);
-  if (typeof text !== 'string' || hidden.length === 0) {
+  const forms = new Set();
+  for (const value of values) {
+    if (typeof value === 'string' && value.length > 0) {
+      forms.add(value);
+      forms.add(encodeURIComponent(value));
+      forms.add(new URLSearchParams({ v: value }).toString().slice(2));
+    }
+  }
+  if (typeof text !== 'string' || forms.size === 0) {
     return text;
   }
+  const hidden = [...forms].sort((a, b) => b.length - a.length);
   let result = text;
   const parsed = tryParseJson(result);
   if (parsed !== null && typeof parsed === 'object') {
@@ -1487,17 +1494,56 @@ function hideValues (text, values) {
       result = JSON.stringify(cleaned);
     }
   }
-  for (const value of hidden) {
-    const forms = new Set([
-      value,
-      encodeURIComponent(value),
-      new URLSearchParams({ v: value }).toString().slice(2)
-    ]);
-    for (const form of forms) {
-      result = result.split(form).join(HIDDEN);
+  return replaceForms(result, hidden, HIDDEN);
+}
+
+/**
+ * The text with each form replaced, in upper or lower case. The forms are
+ * searched for and not made into an expression, because a sealed result can
+ * be any length, and the error for an expression that is too long quotes
+ * all of it.
+ *
+ * @param {string} text the text
+ * @param {string[]} forms the forms to find, none of them empty, the ones to
+ * find first before the others
+ * @param {string} replacement what to write in place of each
+ * @returns {string} the text without them
+ */
+function replaceForms (text, forms, replacement) {
+  // Only A to Z change, so each character stays at the same place.
+  const lower = (value) =>
+    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
+  let result = text;
+  for (const form of forms) {
+    const within = lower(result);
+    const sought = lower(form);
+    let kept = '';
+    let from = 0;
+    let at = within.indexOf(sought);
+    while (at !== -1) {
+      kept += result.slice(from, at) + replacement;
+      from = at + sought.length;
+      at = within.indexOf(sought, from);
+    }
+    if (from > 0) {
+      result = kept + result.slice(from);
     }
   }
   return result;
+}
+
+/**
+ * What to hide for a License Key setting, being the setting whole and, where
+ * it joins several keys with a comma or a pipe, each of them, because an
+ * answer can repeat just one.
+ *
+ * @param {string|null} setting the setting, or null where there is none
+ * @returns {string[]} the values to hide
+ */
+function licenseKeysOf (setting) {
+  return setting === null
+    ? []
+    : [setting].concat(setting.split(/[,|]/).map((key) => key.trim()));
 }
 
 /**
@@ -1505,13 +1551,12 @@ function hideValues (text, values) {
  * included.
  *
  * @param {*} parsed the decoded JSON
- * @param {string[]} hidden the values, longest first
+ * @param {string[]} hidden the forms to find, longest first
  * @returns {*} the decoded JSON with the values left out
  */
 function hideInJson (parsed, hidden) {
   if (typeof parsed === 'string') {
-    return hidden.reduce(
-      (text, value) => text.split(value).join(HIDDEN), parsed);
+    return replaceForms(parsed, hidden, HIDDEN);
   }
   if (Array.isArray(parsed)) {
     return parsed.map((item) => hideInJson(item, hidden));
@@ -1820,7 +1865,7 @@ class HumanConfidenceClient {
       form.set('license', license);
     }
     const url = this._endpoint + 'hc/redeem';
-    const hidden = [license, sealed, bound];
+    const hidden = [...licenseKeysOf(license), sealed, bound];
     let response;
     try {
       response = await this._fetch(url, {
