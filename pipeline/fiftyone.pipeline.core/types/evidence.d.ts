@@ -53,7 +53,8 @@ declare class Evidence {
      * Add evidence to flowData from an HTTP request
      * This helper automatically adds evidence:
      * headers, cookies, session values, protocol, IP, query params and, for a
-     * POST with a form body, the form values.
+     * POST with a form body, the form values. The pseudo-headers of an HTTP/2
+     * request, such as :path, are not headers, so they are not added.
      *
      * Form values are added as query evidence after the query string, so a
      * form value replaces a query string value of the same name. They are
