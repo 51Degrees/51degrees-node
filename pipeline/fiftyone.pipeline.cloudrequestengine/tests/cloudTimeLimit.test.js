@@ -99,7 +99,7 @@ const routeOf = (url) => {
  * limit and recovery period from, until the test moves the time on.
  *
  * @returns {object} advance(), which moves the time on by the milliseconds
- * given and runs the timers that are then due
+ * given, runs the timers that are then due, and gives how many it ran
  */
 const holdClock = () => {
   let now = 0;
@@ -115,10 +115,12 @@ const holdClock = () => {
   return {
     advance: (milliseconds) => {
       now += milliseconds;
-      for (const timer of [...timers].filter((each) => each.due <= now)) {
+      const due = [...timers].filter((each) => each.due <= now);
+      for (const timer of due) {
         timers.delete(timer);
         timer.callback();
       }
+      return due.length;
     }
   };
 };
@@ -129,8 +131,8 @@ const holdClock = () => {
  * connection when it is closed.
  *
  * @param {net.Server} server the server
- * @returns {Promise<object>} baseURL, accepted(), open(), received() and
- * close()
+ * @returns {Promise<object>} baseURL, accepted(), open(), received(),
+ * and close()
  */
 const start = (server) => new Promise((resolve) => {
   const sockets = new Set();
@@ -245,20 +247,30 @@ const settle = async () => {
   }
 };
 
+// How many tests have ended.
+let ended = 0;
+
 /**
  * Waits until the condition holds, with only the test's own limit over it.
+ * The wait stops with the test, so a test that has run out of time does
+ * nothing more.
  *
  * @param {Function} condition what to wait for
  */
 const until = async (condition) => {
+  const endedBefore = ended;
   while (condition() === false) {
     await new Promise((resolve) => setImmediate(resolve));
+    if (ended !== endedBefore) {
+      throw new Error('The test ended before what it waited for.');
+    }
   }
 };
 
 /**
  * Moves the clock to one millisecond before the time limit, checks that no
- * request has finished, then moves it to the limit.
+ * request has finished, then moves it to the limit, where the engine's own
+ * timer must run.
  *
  * @param {object} clock the clock, as holdClock() gives it
  * @param {number} limit the time limit in milliseconds
@@ -269,7 +281,7 @@ const finishAtLimit = async (clock, limit, batch) => {
   clock.advance(limit - 1);
   await settle();
   expect(batch.finished()).toBe(0);
-  clock.advance(1);
+  expect(clock.advance(1)).toBeGreaterThan(0);
   return batch.all;
 };
 
@@ -283,6 +295,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  ended++;
   jest.restoreAllMocks();
 });
 

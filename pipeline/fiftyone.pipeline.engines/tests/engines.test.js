@@ -229,9 +229,8 @@ const letterCaseCalls = (work) => {
   return calls;
 };
 
-// A read made slower in a way the count above cannot see, such as letter case
-// folded inside getInternal rather than in the second look, shows in what the
-// read calls. That is the same on every runner, as the time of a read is not.
+// Letter case folded inside getInternal rather than in the second look isn't
+// in the count above, so this counts the calls that fold it.
 test('a dictionary read folds no letter case', () => {
   const data = new AspectDataDictionary({
     flowElement: { dataKey: 'work' },
@@ -242,3 +241,73 @@ test('a dictionary read folds no letter case', () => {
   // The count does see the letter case a second look folds.
   expect(letterCaseCalls(() => data.get('One'))).toBeGreaterThan(0);
 });
+
+test('a dictionary read looks at its contents once', () => {
+  const looks = [];
+  const count = (name) => (target, ...args) => {
+    looks.push(name);
+    return Reflect[name](target, ...args);
+  };
+  const contents = new Proxy({ one: 1, two: 2 }, {
+    get: count('get'),
+    has: count('has'),
+    ownKeys: count('ownKeys'),
+    getOwnPropertyDescriptor: count('getOwnPropertyDescriptor')
+  });
+  const data = new AspectDataDictionary({
+    flowElement: { dataKey: 'looks' },
+    contents
+  });
+  looks.length = 0;
+  expect(data.get('one')).toBe(1);
+  expect(looks).toEqual(['get']);
+});
+
+// The most getInternal may cost, as a multiple of the plain read below. Both
+// are measured in the CPU time this process uses, so the time it waits for a
+// processor on a busy machine isn't counted. Coverage counts lines in the
+// package's read and not in the plain one, so the limit leaves room for that.
+const READ_COST_LIMIT = 15;
+// Windows counts CPU time in steps of about 16 ms, so the times of all the
+// rounds are added up.
+const READ_ROUNDS = 20;
+const READS_PER_ROUND = 500000;
+const READ_COST_TIMEOUT_MS = 300000;
+
+test('a dictionary read does little more than a plain read', () => {
+  const data = { _contents: { one: 1, two: 2, noCache: false } };
+  const plainRead = function (key) {
+    return this._contents[key];
+  };
+  let sum = 0;
+  const cpuMs = (read) => {
+    const start = process.cpuUsage();
+    for (let i = 0; i < READS_PER_ROUND; i++) {
+      sum += read.call(data, 'one');
+    }
+    const used = process.cpuUsage(start);
+    return (used.user + used.system) / 1e3;
+  };
+  const { getInternal } = AspectDataDictionary.prototype;
+  cpuMs(plainRead);
+  cpuMs(getInternal);
+
+  // The order turns each round so that neither always runs first.
+  let plainMs = 0;
+  let readMs = 0;
+  for (let round = 0; round < READ_ROUNDS; round++) {
+    if (round % 2 === 0) {
+      plainMs += cpuMs(plainRead);
+      readMs += cpuMs(getInternal);
+    } else {
+      readMs += cpuMs(getInternal);
+      plainMs += cpuMs(plainRead);
+    }
+  }
+  const multiple = readMs / plainMs;
+  process.stdout.write(`READ_COST read ${readMs.toFixed(0)} ms plain ` +
+    `${plainMs.toFixed(0)} ms multiple ${multiple.toFixed(2)} ` +
+    `node ${process.version} ${process.platform} ${process.arch}\n`);
+  expect(sum).toBe(2 * (READ_ROUNDS + 1) * READS_PER_ROUND);
+  expect(multiple).toBeLessThan(READ_COST_LIMIT);
+}, READ_COST_TIMEOUT_MS);

@@ -38,6 +38,25 @@ const AutoUpdateStatus = require(
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// How many tests have ended.
+let ended = 0;
+
+afterEach(() => {
+  ended++;
+});
+
+// A short pause between two looks at something. It fails once the test has
+// ended, so a test that has run out of time does nothing more.
+const pauseWithinTest = () => {
+  const endedBefore = ended;
+  return async () => {
+    await sleep(50);
+    if (ended !== endedBefore) {
+      throw new Error('The test ended before what it waited for.');
+    }
+  };
+};
+
 const MinuteMilliseconds = 60000;
 const HourMilliseconds = 60 * MinuteMilliseconds;
 const DayMilliseconds = 24 * HourMilliseconds;
@@ -953,9 +972,10 @@ describe('file system watcher', () => {
       // The file is written again until it's loaded, because fs.watch can
       // miss a change made straight after it starts, on macOS in particular.
       if (watched) {
+        const nextLook = pauseWithinTest();
         while (!loaded.includes('version 2')) {
           fs.writeFileSync(file, 'version 2');
-          await sleep(50);
+          await nextLook();
         }
       }
     } finally {
@@ -995,8 +1015,9 @@ describe('file system watcher', () => {
 
   // Waits until the condition holds, with only the test's own limit over it.
   const until = async (condition) => {
+    const nextLook = pauseWithinTest();
     while (!condition()) {
-      await sleep(50);
+      await nextLook();
     }
   };
 
