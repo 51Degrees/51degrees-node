@@ -146,8 +146,9 @@ class ShareUsage extends Engine {
    * sharing data. The default is https://devices-v4.51degrees.com/new.ashx.
    * @param {boolean} options.shareAll If true, all evidence is shared apart
    * from the email address, the salt used for hashed email identifiers, the
-   * request's query string and path, and every cookie whose name does not
-   * start with '51D_'. False by default.
+   * request's query string and path, a sealed Human Confidence result and
+   * its page id, and every cookie whose name does not start with '51D_'.
+   * False by default.
    * @param {boolean} options.trackSession If true, the cookie named by
    * cookie is used to tell user sessions apart, so evidence already shared
    * is shared again when it comes from a new session. False by default. It

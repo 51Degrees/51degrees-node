@@ -158,8 +158,9 @@ test('share usage filter - share all', () => {
 
 /**
  * Check that the email address, the salt for hashed email identifiers, the
- * query string, the path and the Cookie header are never shared, whether
- * bare or after a prefix, and without regard to case.
+ * query string, the path, the Cookie header, a sealed result, and its page
+ * are never shared, whether bare or after a prefix, and without regard to
+ * case.
  */
 test('share usage filter - never shared in every mode', () => {
   const filters = [
@@ -174,8 +175,10 @@ test('share usage filter - never shared in every mode', () => {
     'server.request-query', 'SERVER.REQUEST-QUERY',
     'server.request-path', 'SERVER.REQUEST-PATH',
     'header.cookie', 'HEADER.COOKIE',
+    'humanconfidence', 'humanconfidencepage',
     'query.humanconfidence', 'Query.HumanConfidence',
-    'query.humanconfidencepage', 'header.humanconfidencepage'
+    'query.humanconfidencepage', 'header.humanconfidencepage',
+    'cookie.humanconfidence', 'session.humanconfidence'
   ];
   for (const filter of filters) {
     for (const key of keys) {
@@ -199,6 +202,9 @@ test('share usage filter - never shared keys match whole parts', () => {
 
   expect(named.filterEvidenceKey('query.valid.email')).toBe(false);
   expect(all.filterEvidenceKey('query.valid.email')).toBe(false);
+  expect(all.filterEvidenceKey('header.myhumanconfidence')).toBe(true);
+  expect(ShareUsageEvidenceKeyFilter.isParameter('query.myhumanconfidence'))
+    .toBe(true);
 });
 
 /**

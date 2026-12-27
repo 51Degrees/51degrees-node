@@ -21,7 +21,8 @@
  * ********************************************************************* */
 
 const {
-  PipelineBuilder, FlowElement, ElementDataDictionary
+  PipelineBuilder, FlowElement, ElementDataDictionary,
+  BasicListEvidenceKeyFilter
 } = require('fiftyone.pipeline.core');
 const ShareUsage = require('../shareUsage');
 const http = require('http');
@@ -868,6 +869,52 @@ test('share usage - never shared evidence', done => {
     }).catch(done);
   });
 });
+
+/**
+ * Check that a sealed result and its page are not sent, though a Flow
+ * Element before usage sharing accepts both, and that another parameter it
+ * accepts is.
+ */
+test.each([
+  ['the evidence', false, false],
+  ['the web request', true, false],
+  ['the evidence, with all evidence shared', false, true],
+  ['the web request, with all evidence shared', true, true]
+])('share usage - sealed result and its page not sent from %s',
+  async (name, inRequest, shareAll) => {
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new FlowElement({
+        dataKey: 'reader',
+        evidenceKeyFilter: new BasicListEvidenceKeyFilter([
+          'query.humanconfidence', 'query.humanconfidencepage',
+          'query.campaign'
+        ])
+      }))
+      .add(new ShareUsage({
+        requestedPackageSize: 1, endpoint: receiverUrl, shareAll
+      }))
+      .build();
+    const parameters = {
+      'query.humanconfidence': 'sealed value',
+      'query.humanconfidencepage': 'page value',
+      'query.campaign': 'campaign value'
+    };
+    const flowData = pipeline.createFlowData();
+    if (inRequest) {
+      flowData.evidence.add('server.http-request', parameters);
+    } else {
+      flowData.evidence.addObject(parameters);
+    }
+
+    await flowData.process();
+    await afterReceiving(1);
+
+    expect(received).toHaveLength(1);
+    expect(received[0])
+      .toContain('<query Name="campaign">campaign value</query>');
+    expect(received[0]).not.toContain('sealed value');
+    expect(received[0]).not.toContain('page value');
+  });
 
 /**
  * Check that sharing all evidence shares what the other rules leave out,
