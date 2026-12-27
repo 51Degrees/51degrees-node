@@ -68,7 +68,8 @@ declare class Evidence {
      *
      * Where the request line's target is a full URL, header.host is the host
      * of that URL rather than the Host header, as RFC 9112 sections 3.2.2 and
-     * 3.3 say.
+     * 3.3 say. The :authority of an HTTP/2 request is used in the same way, as
+     * RFC 9113 section 8.3.1 says.
      *
      * The web request is also added as server.http-request, whether or not an
      * element accepts it, as a frozen object holding every value read from

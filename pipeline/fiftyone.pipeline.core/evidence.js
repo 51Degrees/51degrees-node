@@ -297,7 +297,8 @@ class Evidence {
    *
    * Where the request line's target is a full URL, header.host is the host
    * of that URL rather than the Host header, as RFC 9112 sections 3.2.2 and
-   * 3.3 say.
+   * 3.3 say. The :authority of an HTTP/2 request is used in the same way, as
+   * RFC 9113 section 8.3.1 says.
    *
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
@@ -356,12 +357,15 @@ class Evidence {
       }
     });
 
-    // The host of a request line's target that is a full URL replaces the
-    // Host header, whether or not the two are the same.
+    // The :authority of an HTTP/2 request, or the host of a request line's
+    // target that is a full URL, replaces the Host header, whether or not
+    // the two are the same.
 
     const requestLine = requestLineParts(request.url);
-    if (requestLine.host !== null) {
-      evidence.add('header.host', requestLine.host);
+    const authority = request.headers[':authority'];
+    const host = typeof authority === 'string' ? authority : requestLine.host;
+    if (host !== null) {
+      evidence.add('header.host', host);
     }
 
     // Add protocol
