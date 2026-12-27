@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
 const { performance } = require('perf_hooks');
 const core = require('fiftyone.pipeline.core');
 const { AspectDataDictionary } = require('fiftyone.pipeline.engines');
@@ -528,6 +529,45 @@ describe('Agent signature element verifies a real signature', () => {
     expect(reasonOf(flowData)).toBe('DirectoryUnavailable');
     expect(isCrawler(flowData)).toBe(true);
   });
+
+  test.each([
+    [1024, 'Verified', 'Verified'],
+    [64 * 1024 + 1, 'Unverified', 'DirectoryUnavailable']
+  ])('a directory signed over no component with a base of %i bytes gives %s, %s',
+    async (length, status, reason) => {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+      const body = JSON.stringify({
+        keys: [
+          ...JSON.parse(PARITY_DIRECTORY).keys,
+          { ...publicKey.export({ format: 'jwk' }), kid: 'directory' }
+        ]
+      });
+      // The '@signature-params' line is the whole base, and has the length
+      // given.
+      const name = '"@signature-params": ';
+      const start = name + '();keyid="directory";' +
+        'tag="http-message-signatures-directory";nonce="';
+      const base = start.padEnd(length - 1, 'a') + '"';
+      const signature = crypto.sign(null, Buffer.from(base), privateKey);
+      const element = new AgentSignatureElement({
+        httpClient: {
+          get: async ({ url }) => ({
+            status: 200,
+            url,
+            headers: [
+              ['Content-Type', 'application/http-message-signatures-directory+json'],
+              ['Signature-Input', 'sig1=' + base.slice(name.length)],
+              ['Signature', 'sig1=:' + signature.toString('base64') + ':']
+            ],
+            body
+          })
+        },
+        clock: () => 1735689600000 + 1000
+      });
+      const flowData = await run(PARITY_EVIDENCE, [element]);
+      expect(errorKeys(flowData)).toEqual([]);
+      expect([statusOf(flowData), reasonOf(flowData)]).toEqual([status, reason]);
+    });
 });
 
 describe('Agent signature element follows the specification rulings', () => {
