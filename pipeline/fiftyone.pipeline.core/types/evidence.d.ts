@@ -75,7 +75,8 @@ declare class Evidence {
      * element accepts it, as a frozen object holding every value read from
      * the request under the key it has as evidence, with the request line as
      * server.request-method, server.request-path and server.request-query.
-     * It is there
+     * Where a framework gives the whole target as request.originalUrl, as
+     * Express does, the path includes the one a router is mounted at. It is there
      * for elements that read the request without accepting evidence, such as
      * the usage sharing element, and so that what the request carried can be
      * used once processing is done, when the request's socket may have

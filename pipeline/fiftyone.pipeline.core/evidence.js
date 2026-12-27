@@ -59,6 +59,20 @@ const requestLineParts = function (target) {
 };
 
 /**
+ * The target of the request line as it was sent. Express takes the path a
+ * router is mounted at off request.url, and keeps the whole target in
+ * request.originalUrl. A plain Node request has only request.url.
+ *
+ * @param {object} request an HTTP request object
+ * @returns {*} the request target
+ */
+const requestTarget = function (request) {
+  return typeof request.originalUrl === 'string' && request.originalUrl !== ''
+    ? request.originalUrl
+    : request.url;
+};
+
+/**
  * Whether the request is a POST whose body is a form.
  *
  * @param {object} request an HTTP request object
@@ -304,7 +318,8 @@ class Evidence {
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
    * server.request-method, server.request-path and server.request-query.
-   * It is there
+   * Where a framework gives the whole target as request.originalUrl, as
+   * Express does, the path includes the one a router is mounted at. It is there
    * for elements that read the request without accepting evidence, such as
    * the usage sharing element, and so that what the request carried can be
    * used once processing is done, when the request's socket may have
@@ -361,7 +376,7 @@ class Evidence {
     // target that is a full URL, replaces the Host header, whether or not
     // the two are the same.
 
-    const requestLine = requestLineParts(request.url);
+    const requestLine = requestLineParts(requestTarget(request));
     const authority = request.headers[':authority'];
     const host = typeof authority === 'string' ? authority : requestLine.host;
     if (host !== null) {

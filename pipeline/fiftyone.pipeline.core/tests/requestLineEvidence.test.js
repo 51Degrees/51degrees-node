@@ -31,7 +31,7 @@ const Constants = require('../constants');
 
 // What the server.http-request view holds after reading a request whose
 // request line carried the method and target given.
-const read = (method, target, headers = {}) => {
+const read = (method, target, headers = {}, others = {}) => {
   const flowData = new PipelineBuilder({
     addJavaScriptBuilder: false,
     useSetHeaderProperties: false
@@ -40,7 +40,8 @@ const read = (method, target, headers = {}) => {
     method,
     url: target,
     headers,
-    connection: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }
+    connection: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' },
+    ...others
   });
   return flowData.evidence.get(Constants.evidenceHttpRequest);
 };
@@ -111,6 +112,26 @@ test.each([
 ])('the host is right with %s', (name, target, header, host) => {
   const view = read('GET', target, header === undefined ? {} : { host: header });
   expect(view['header.host']).toBe(host);
+});
+
+// Express takes the path a router is mounted at off request.url, and keeps the
+// whole target in request.originalUrl. Each has the request.url and the
+// request.originalUrl, then the path, query, and host they give.
+test.each([
+  ['the router', '/a%2Fb?x=%20', '/app/a%2Fb?x=%20', '/app/a%2Fb', 'x=%20', 'h.example'],
+  ['the root of the router', '/?x=1', '/app?x=1', '/app', 'x=1', 'h.example'],
+  ['a router in a router', '/c?x=1', '/app/b/c?x=1', '/app/b/c', 'x=1', 'h.example'],
+  ['a full URL', 'http://t.example/a?x=1', 'http://t.example/app/a?x=1', '/app/a', 'x=1', 't.example'],
+  ['no originalUrl', '/a?x=1', undefined, '/a', 'x=1', 'h.example'],
+  ['an originalUrl that is null', '/a?x=1', null, '/a', 'x=1', 'h.example'],
+  ['an originalUrl that is empty', '/a?x=1', '', '/a', 'x=1', 'h.example'],
+  ['an originalUrl that is no text', '/a?x=1', { path: '/b' }, '/a', 'x=1', 'h.example']
+])('the path is the one sent with %s', (name, url, originalUrl, path, query, host) => {
+  const view = read('GET', url, { host: 'h.example' }, { originalUrl });
+  expect(view['server.request-path']).toBe(path);
+  expect(view['server.request-query']).toBe(query);
+  expect(view['header.host']).toBe(host);
+  expect(view['query.x']).toBe(new URLSearchParams(query).get('x'));
 });
 
 test('the evidence of a request with a path is the headers and what else it carried', () => {
