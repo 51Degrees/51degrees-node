@@ -914,6 +914,46 @@ test.each([
       .toContain('<query Name="campaign">campaign value</query>');
     expect(received[0]).not.toContain('sealed value');
     expect(received[0]).not.toContain('page value');
+    // The elements that read them still have them.
+    expect(inRequest
+      ? flowData.evidence.get('server.http-request')
+      : flowData.evidence.getAll()).toMatchObject(parameters);
+  });
+
+/**
+ * Check that two requests that differ only in the sealed result and its page
+ * are one to usage sharing, and that one that differs in another parameter
+ * the Pipeline accepts is not.
+ */
+test.each([[false], [true]])(
+  'share usage - a request that differs only in a sealed result is a repeat, with shareAll %s',
+  async (shareAll) => {
+    const keys = [
+      'query.humanconfidence', 'query.humanconfidencepage', 'query.campaign'
+    ];
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new FlowElement({
+        dataKey: 'reader',
+        evidenceKeyFilter: new BasicListEvidenceKeyFilter(keys)
+      }))
+      .add(new ShareUsage({
+        requestedPackageSize: 1, endpoint: receiverUrl, shareAll
+      }))
+      .build();
+    for (const values of [
+      ['result 1', 'page 1', 'campaign one'],
+      ['result 2', 'page 2', 'campaign one'],
+      ['result 2', 'page 2', 'campaign two']
+    ]) {
+      const flowData = pipeline.createFlowData();
+      keys.forEach((key, i) => flowData.evidence.add(key, values[i]));
+      await flowData.process();
+    }
+
+    await afterReceiving(2);
+
+    const campaigns = received.join('').match(/campaign (one|two)/g);
+    expect(campaigns).toEqual(['campaign one', 'campaign two']);
   });
 
 /**
