@@ -61,6 +61,7 @@ const fetchWith = (resp) => {
   const fetcher = new Fetcher({
     client: { get: () => Promise.resolve(resp) },
     clock: () => 1000,
+    monotonicClock: () => 1000,
     maxResponseBytes: 262144
   });
   return fetcher.fetch(URL_DIRECTORY, 'directory', 9999);

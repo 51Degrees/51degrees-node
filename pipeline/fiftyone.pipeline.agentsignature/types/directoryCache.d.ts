@@ -14,10 +14,11 @@ export class DirectoryCache {
      * @param {object} options The cache's dependencies.
      * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
      * `logUnread` and `readInline`.
-     * @param {Function} [options.clock] Reads the time in milliseconds.
+     * @param {Function} [options.clock] Reads the time in milliseconds since the
+     * Unix epoch.
      * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-     * that setting the system clock does not move, which gives the age of what
-     * is held.
+     * that setting the system clock does not move, which limits each fetch
+     * and gives the age of what is held.
      * @param {number} options.size The most directories held.
      * @param {object} options.times The cache periods, all in milliseconds:
      * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.

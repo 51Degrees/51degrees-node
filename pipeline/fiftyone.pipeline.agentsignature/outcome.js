@@ -37,7 +37,8 @@ const C = require('./constants');
  * The time left, in milliseconds, to the one wait budget a request is given for
  * all its fetches, or undefined where no deadline was set, in which case each
  * wait falls back to its own configured budget. Never negative, so a deadline
- * already past means no further waiting.
+ * already past means no further waiting. It's a whole number, rounded up, because
+ * a timer drops a part of a millisecond.
  *
  * @param {object} context The evaluation context.
  * @returns {number|undefined} The milliseconds left, or undefined.
@@ -46,7 +47,7 @@ function remainingBudget (context) {
   if (context.waitDeadline === undefined) {
     return undefined;
   }
-  return Math.max(0, context.waitDeadline - context.clock());
+  return Math.max(0, Math.ceil(context.waitDeadline - context.monotonicClock()));
 }
 
 /**
@@ -62,7 +63,12 @@ function remainingBudget (context) {
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
  * @param {object} context.cache The directory cache, with `lookup`.
- * @param {Function} context.clock Reads the time in milliseconds.
+ * @param {Function} context.clock Reads the time in milliseconds since the Unix
+ * epoch, which the signature's times are checked against.
+ * @param {Function} [context.monotonicClock] Reads a time in milliseconds that
+ * setting the system clock does not move, needed where waitDeadline is given.
+ * @param {number} [context.waitDeadline] The time the request's waits end at, in
+ * milliseconds of the monotonic clock.
  * @param {number} context.clockSkew The tolerance on the times, in ms.
  * @param {number} context.maxLifetime The longest a signature may be valid
  * for, in ms, where zero is no limit.
