@@ -309,6 +309,26 @@ describe('The case of a component name', () => {
   });
 });
 
+describe('The port of the host', () => {
+  test.each([
+    ['example.com:', 'http', 'example.com'],
+    ['example.com:', 'https', 'example.com'],
+    ['[::1]:', 'http', '[::1]'],
+    ['[::1]:', 'https', '[::1]'],
+    ['example.com:80', 'http', 'example.com'],
+    ['example.com:80', 'https', 'example.com:80'],
+    ['example.com:443', 'http', 'example.com:443'],
+    ['[::1]:443', 'https', '[::1]']
+  ])('%s over %s gives the authority %s', (host, scheme, authority) => {
+    const resolve = resolverFor({
+      ...PARITY_EVIDENCE, 'header.host': host, 'header.protocol': scheme
+    });
+    expect(resolve({ value: '@authority', parameters: [] })).toBe(authority);
+    expect(resolve({ value: '@target-uri', parameters: [] }))
+      .toBe(`${scheme}://${authority}/articles/rust`);
+  });
+});
+
 describe('A host with no name before the port', () => {
   test.each([':443', ':', ':8443', ' :443', '::1'])(
     'gives no @authority and no @target-uri where it is %j', (host) => {

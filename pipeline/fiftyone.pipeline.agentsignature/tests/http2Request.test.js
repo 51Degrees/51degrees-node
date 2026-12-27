@@ -103,7 +103,8 @@ describe('Agent signature element over HTTP/2', () => {
     ['both the same', SIGNED_HOST, SIGNED_HOST, SIGNED_HOST, 'Verified'],
     ['both, and :authority signed', SIGNED_HOST, 'other.example', SIGNED_HOST, 'Verified'],
     ['both, and Host signed', 'other.example', SIGNED_HOST, 'other.example', 'SignatureMismatch'],
-    ['only Host', undefined, SIGNED_HOST, SIGNED_HOST, 'Verified']
+    ['only Host', undefined, SIGNED_HOST, SIGNED_HOST, 'Verified'],
+    ['an empty port', `${SIGNED_HOST}:`, undefined, `${SIGNED_HOST}:`, 'Verified']
   ])('a signed request with %s', async (name, authority, host, given, reason) => {
     expect(await send({
       ...(authority === undefined ? {} : { ':authority': authority }),

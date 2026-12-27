@@ -29,10 +29,9 @@ export namespace QUERY_SOURCE {
     export { query_1 as query };
 }
 /**
- * The authority a signature binds: the host without case or a default port.
- * The port is stripped only where it is the scheme's own default, and the port
- * separator is searched for after the last `]` so an IPv6 host keeps its
- * colons.
+ * The authority a signature binds: the host without case, a default port, or an
+ * empty port. Any other port is kept, and the port separator is searched for
+ * after the last `]` so an IPv6 host keeps its colons.
  *
  * @param {string} host The host, optionally with a port.
  * @param {string} scheme The URL scheme, used to find the default port.

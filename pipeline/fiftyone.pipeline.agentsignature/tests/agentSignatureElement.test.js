@@ -512,6 +512,15 @@ describe('Agent signature element verifies a real signature', () => {
     expect(propertyOf(flowData, 'agentsignaturepurpose')).toBe('parity');
   });
 
+  test('checks a host with an empty port as the host without it', async () => {
+    const flowData = await run({ ...PARITY_EVIDENCE, 'header.host': 'example.com:' },
+      [new AgentSignatureElement({
+        cache: parityCache(), clock: () => 1735689600000 + 1000
+      })]);
+    expect(flowData.evidence.get('header.host')).toBe('example.com:');
+    expect(reasonOf(flowData)).toBe('Verified');
+  });
+
   test('checks a request whose target is a full URL against the host of that URL',
     async () => {
       const check = async (target, host) => {
