@@ -26,6 +26,7 @@
 // the log messages.
 
 const fs = require('fs');
+const zlib = require('zlib');
 const http = require('http');
 const os = require('os');
 const path = require('path');
@@ -1270,15 +1271,12 @@ describe('every update reports one status', () => {
   });
 
   // Reading the download has no row of its own in the specification's
-  // table. It keeps the status code that callers already check, being
-  // Cannot Rename Master File for an uncompressed download and Error
-  // Reading Stream for a compressed one.
-  test.each([
-    [false, AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME],
-    [true, AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM]
-  ])(
-    'a download that cannot be read is reported once, compressed %s',
-    async (decompress, status) => {
+  // table, so it is the last row, any other error, with that row's status,
+  // whether or not the download is compressed.
+  test.each([false, true])(
+    'a download that cannot be read is an unknown error reported once, ' +
+    'compressed %s',
+    async (decompress) => {
       const remote = await serve(200, 'version 2');
       const readFile = fs.readFile;
       const failing = jest.spyOn(fs, 'readFile').mockImplementation(
@@ -1304,7 +1302,10 @@ describe('every update reports one status', () => {
         await done;
         // Long enough for a second report, if there were one, to arrive.
         await sleep(1000);
-        expect(seen).toEqual([{ status, updating: false }]);
+        expect(seen).toEqual([{
+          status: AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR,
+          updating: false
+        }]);
         const errors = logs.filter((log) => log.level === 'error');
         expect(errors).toHaveLength(1);
         expect(errors[0].message).toBe(
@@ -1316,6 +1317,52 @@ describe('every update reports one status', () => {
         stop(remote.server);
       }
     });
+
+  // The decompressed download is written beside the compressed one before it
+  // is copied over the existing data file, so a failure to write it is not a
+  // failure to copy.
+  test('a decompressed download that cannot be written is an unknown ' +
+    'error reported once', async () => {
+    const remote = await serve(200, zlib.gzipSync('version 2'));
+    const writeFile = fs.writeFile;
+    const failing = jest.spyOn(fs, 'writeFile').mockImplementation(
+      (name, ...rest) => {
+        if (String(name).endsWith('_done')) {
+          rest[rest.length - 1](Object.assign(new Error('cannot write'),
+            { code: 'ENOSPC' }));
+        } else {
+          writeFile(name, ...rest);
+        }
+      });
+    try {
+      const { service, logs } = loggingService();
+      const dataFile = standInDataFile({
+        updateUrl: remote.url,
+        tempDataDirectory: folder,
+        path: file,
+        decompress: true
+      });
+      const seen = record(service, dataFile);
+      const done = completed(service);
+      service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
+      await sleep(1000);
+      expect(seen).toEqual([{
+        status: AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR,
+        updating: false
+      }]);
+      expect(logs.filter((log) => log.level === 'error')
+        .map((log) => log.message)).toEqual([
+        'An unhandled error occurred while checking for automatic ' +
+        "updates for engine 'TestEngine'. Error detail: cannot write"
+      ]);
+      expect(fs.readFileSync(file, 'utf8')).toBe('version 1');
+    } finally {
+      failing.mockRestore();
+      stop(remote.server);
+    }
+  });
 
   test('a download the MD5 check cannot read is reported once and ' +
     'removed', async () => {

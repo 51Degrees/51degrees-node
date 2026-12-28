@@ -1144,11 +1144,12 @@ class DataFileUpdateService {
 
     fs.readFile(filename, function (err, data) {
       if (err) {
-        // The download could not be read.
+        // Reading the download has no row of its own, so it is any other
+        // error.
         dataFileUpdateService.unhandled(dataFile, err);
         dataFileUpdateService.fail(
           dataFile,
-          AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME);
+          AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
         return;
       }
 
@@ -1209,11 +1210,12 @@ class DataFileUpdateService {
     if (dataFile.decompress) {
       fs.readFile(filename, function (err, buffer) {
         if (err) {
-          // The download could not be read.
+          // Reading the download has no row of its own, so it is any other
+          // error.
           dataFileUpdateService.unhandled(dataFile, err);
           dataFileUpdateService.fail(
             dataFile,
-            AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM);
+            AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
           return;
         }
 
@@ -1233,10 +1235,12 @@ class DataFileUpdateService {
 
           fs.writeFile(doneFileName, data, function (err) {
             if (err) {
+              // Nor has writing the decompressed download, which is not yet
+              // the copy over the existing data file.
               dataFileUpdateService.unhandled(dataFile, err);
               dataFileUpdateService.fail(
                 dataFile,
-                AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
+                AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
               return;
             }
             dataFileUpdateService.fileReady(dataFile, doneFileName);
