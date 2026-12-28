@@ -33,6 +33,13 @@ declare class CloudEngine extends CloudEngine_base {
      */
     _missingElementReported: boolean;
     /**
+     * Whether to log an answer that lacks this engine's element. Set it
+     * false in an engine whose element only comes with some requests.
+     *
+     * @type {boolean}
+     */
+    warnsOnMissingElement: boolean;
+    /**
      * Handles the registration of the Cloud Engine in a pipeline.
      * This method is called when a pipeline is registered,
      * and it ensures that the CloudRequestEngine is present in the pipeline.
@@ -67,24 +74,6 @@ declare class CloudEngine extends CloudEngine_base {
      */
     ignoreCache(warn: Function): void;
     /**
-     * A cloud response parsed from JSON, with the License Key left out of its
-     * values, its reasons and any error, because the cloud's text can name the
-     * key it was sent.
-     *
-     * @param {string} text the response
-     * @returns {*} the response parsed
-     */
-    parseAnswer(text: string): any;
-    /**
-     * Processes every request without a cache. A cache set on the engine
-     * since it was made is dropped, with the warning logged to the Pipeline,
-     * and never read from or stored in.
-     *
-     * @param {FlowData} flowData FlowData to process
-     * @returns {Promise<void>} Completion promise
-     */
-    process(flowData: FlowData): Promise<void>;
-    /**
      * Waits for the Cloud Request Engine's raw JSON response. A failed
      * request is recorded once, as the Cloud Request Engine's error, and
      * gives undefined, so the cloud engine adds no data and no error of its
@@ -95,12 +84,45 @@ declare class CloudEngine extends CloudEngine_base {
      */
     readResponse(flowData: FlowData): Promise<string | undefined>;
     /**
+     * A cloud response parsed from JSON, with the License Key left out of its
+     * values, its reasons and any error, because the cloud's text can name the
+     * key it was sent.
+     *
+     * @param {string} text the response
+     * @returns {*} the response parsed
+     */
+    parseAnswer(text: string): any;
+    /**
      * Internal process method for all cloud engines
      *
      * @param {FlowData} flowData FlowData to process
      * @returns {Promise<void> | void} Completion promise
      */
     processInternal(flowData: FlowData): Promise<void> | void;
+    /**
+     * Processes every request without a cache. A cache set on the engine
+     * since it was made is dropped, with the warning logged to the Pipeline,
+     * and never read from or stored in. For the derived element on a request
+     * that carries a sealed Human Confidence result, gives HumanConfidence
+     * Medium and HumanConfidenceSource no value, with a message that says
+     * why, wherever there is no response to read. A failed request is then
+     * recorded once, as the Cloud Request Engine's error, and this engine adds
+     * no error of its own. Its Element Data then holds no values, and a read
+     * of a Property says that the cloud request failed.
+     *
+     * @param {FlowData} flowData FlowData to process
+     * @returns {Promise<void>} Completion promise
+     */
+    process(flowData: FlowData): Promise<void>;
+    /**
+     * Adds Element Data that holds no values where the Cloud Request Engine's
+     * request failed and this engine has added none, so that a read of a
+     * Property says why there is no value.
+     *
+     * @param {FlowData} flowData the flow data being processed
+     */
+    addFailedRequestData(flowData: FlowData): void;
+    readonly readsLazyPropertiesAsync: boolean;
 }
 declare namespace CloudEngine {
     export { Pipeline, FlowElement, FlowData, CloudRequestEngine };

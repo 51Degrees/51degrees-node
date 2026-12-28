@@ -313,7 +313,9 @@ function demoRoutes ({
     let failure;
     await flowData.process().catch((error) => { failure = error; });
     const derived = flowData.tryGet('derived');
-    if (derived === undefined) {
+    // A failed request leaves the derived Element Data with no values.
+    if (derived === undefined ||
+      (failure !== undefined && [...derived].length === 0)) {
       return failed(failure, license);
     }
     const level = propertyOf(derived, 'humanconfidence', license);

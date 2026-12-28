@@ -25,6 +25,7 @@ const engines = require('fiftyone.pipeline.engines');
 const core = require('fiftyone.pipeline.core');
 const errorMessages = require('./errorMessages');
 const humanConfidence = require('./humanConfidence');
+const FailedRequestPropertyService = require('./failedRequestPropertyService');
 const Engine = engines.Engine;
 const AspectDataDictionary = engines.AspectDataDictionary;
 const AspectPropertyValue = core.AspectPropertyValue;
@@ -209,15 +210,6 @@ class CloudEngine extends Engine {
   processInternal (flowData) {
     const engine = this;
 
-    // Where the Cloud Request Engine failed before it added its data, such
-    // as when its discovery failed, that failure is this engine's too,
-    // rather than a reason to ask for discovery again.
-    const request = engine._cloudRequestEngine;
-    if (request && flowData.tryGet(request.dataKey) === undefined &&
-      flowData.errors && flowData.errors[request.dataKey] !== undefined) {
-      return Promise.reject(flowData.errors[request.dataKey]);
-    }
-
     return engine.ready().then(function () {
       return engine.readResponse(flowData);
     }).then(function (response) {
@@ -290,19 +282,36 @@ class CloudEngine extends Engine {
    * Medium and HumanConfidenceSource no value, with a message that says
    * why, wherever there is no response to read. A failed request is then
    * recorded once, as the Cloud Request Engine's error, and this engine adds
-   * no error of its own.
+   * no error of its own. Its Element Data then holds no values, and a read
+   * of a Property says that the cloud request failed.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise<void>} Completion promise
    */
   process (flowData) {
     this.ignoreCache((message) => flowData.pipeline.log('warn', message));
+
+    // Where the Cloud Request Engine failed before it added its data, such
+    // as when its discovery failed, there is no response to wait for, and
+    // discovery is not asked for again.
+    const request = this._cloudRequestEngine;
+    const failedBefore = request !== undefined &&
+      flowData.tryGet(request.dataKey) === undefined &&
+      requestFailed(flowData, request);
+
     if (this.dataKey !== humanConfidence.derivedKey ||
       humanConfidence.sealedResult(flowData.evidence) === undefined) {
-      return Promise.resolve(this.processInternal(flowData));
+      if (failedBefore) {
+        this.addFailedRequestData(flowData);
+        return Promise.resolve();
+      }
+      return Promise.resolve(this.processInternal(flowData))
+        .then(() => this.addFailedRequestData(flowData));
     }
     return Promise.resolve()
-      .then(() => this.processInternal(flowData))
+      .then(() => failedBefore
+        ? Promise.reject(flowData.errors[request.dataKey])
+        : this.processInternal(flowData))
       .catch(() => humanConfidence.noteNotRedeemed(flowData,
         humanConfidence.notRedeemedReasons.requestFailed))
       .then(() => {
@@ -316,6 +325,37 @@ class CloudEngine extends Engine {
         }
       });
   }
+
+  /**
+   * Adds Element Data that holds no values where the Cloud Request Engine's
+   * request failed and this engine has added none, so that a read of a
+   * Property says why there is no value.
+   *
+   * @param {FlowData} flowData the flow data being processed
+   */
+  addFailedRequestData (flowData) {
+    if (this._cloudRequestEngine !== undefined &&
+      requestFailed(flowData, this._cloudRequestEngine) &&
+      hasData(flowData, this.dataKey) === false) {
+      flowData.setElementData(new AspectDataDictionary({
+        flowElement: this,
+        contents: {},
+        missingPropertyService: new FailedRequestPropertyService()
+      }));
+    }
+  }
+}
+
+/**
+ * Whether the Cloud Request Engine has recorded a failure for a Flow Data.
+ *
+ * @param {FlowData} flowData the flow data
+ * @param {CloudRequestEngine} request the Cloud Request Engine
+ * @returns {boolean} true when it has
+ */
+function requestFailed (flowData, request) {
+  return Boolean(flowData.errors) &&
+    flowData.errors[request.dataKey] !== undefined;
 }
 
 /**
