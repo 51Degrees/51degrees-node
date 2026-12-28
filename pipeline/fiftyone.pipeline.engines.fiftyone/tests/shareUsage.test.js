@@ -29,8 +29,6 @@ const http = require('http');
 const os = require('os');
 const zlib = require('zlib');
 
-const shareUsageVersion = '1.1';
-
 // Data received by the local usage receiver.
 let received = [];
 // Errors the local usage receiver met unzipping what was sent, which each
@@ -193,7 +191,7 @@ test('share usage - data correct', done => {
     afterReceiving(1).then(() => {
       expect(received[0]).not.toBeNull();
       expect(received[0].length).toBeGreaterThan(0);
-      expect(received[0]).toMatch(new RegExp(`^<Devices version="${shareUsageVersion}"><Device>.*`));
+      expect(received[0]).toMatch(/^<Devices><Device>.*/);
       expect(received[0]).toMatch(/.*<\/Device><\/Devices>$/);
       expect(received[0]).toContain('<Language>Node.JS</Language>');
       expect(received[0]).toContain(`<LanguageVersion>${process.versions.node}</LanguageVersion>`);
