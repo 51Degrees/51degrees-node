@@ -269,7 +269,8 @@ const report = function (service, dataFile, status) {
  * Refreshes the engine of a data file from the file just written to its
  * path, trying up to RefreshTries times, RefreshRetryMilliseconds apart.
  * Only the last failure is logged. A first try that works calls back before
- * this returns.
+ * this returns, unless the data file refreshes with refreshAsync, which lets
+ * the Pipeline go on processing Flow Data until the refresh ends.
  *
  * @param {DataFileUpdateService} service the update service, which logs
  * @param {DataFile} dataFile the data file to refresh
@@ -282,18 +283,30 @@ const refreshFromFile = function (service, dataFile, whenRefreshed) {
   let tries = 0;
   const attempt = function () {
     tries++;
+    let refreshing;
     try {
-      dataFile.refresh();
-    } catch (e) {
-      if (tries < RefreshTries) {
-        setTimeout(attempt, RefreshRetryMilliseconds);
+      if (typeof dataFile.refreshAsync === 'function') {
+        refreshing = dataFile.refreshAsync();
       } else {
-        service.log('error', refreshErrorText(dataFile, tries, e));
-        whenRefreshed(false);
+        dataFile.refresh();
       }
+    } catch (e) {
+      failed(e);
       return;
     }
-    whenRefreshed(true);
+    if (refreshing && typeof refreshing.then === 'function') {
+      refreshing.then(() => whenRefreshed(true), failed);
+    } else {
+      whenRefreshed(true);
+    }
+  };
+  const failed = function (e) {
+    if (tries < RefreshTries) {
+      setTimeout(attempt, RefreshRetryMilliseconds);
+    } else {
+      service.log('error', refreshErrorText(dataFile, tries, e));
+      whenRefreshed(false);
+    }
   };
   attempt();
 };

@@ -747,6 +747,88 @@ describe('log messages', () => {
     }
   }, FailedRefreshTestMilliseconds);
 
+  // Flow Data is processed while the data refreshes (data-updates.md lines 43
+  // to 45), so the update ends when the promise of the refresh does. A refresh
+  // that fails is tried again as one that throws is.
+  test('an update waits for a refresh that goes on by itself', async () => {
+    const remote = await serve(200, 'version 2');
+    try {
+      const { service, logs } = loggingService();
+      const events = [];
+      const dataFile = standInDataFile({
+        updateUrl: remote.url,
+        tempDataDirectory: folder,
+        path: file,
+        refresh: () => events.push('refresh'),
+        refreshAsync: async () => {
+          events.push('start');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          events.push('end ' + dataFile.updating);
+          if (events.length < 6) {
+            throw new Error('The data cannot be used yet.');
+          }
+        }
+      });
+      const done = completed(service).then((status) => {
+        events.push(status);
+      });
+      service.updateDataFile(dataFile);
+      await done;
+      expect(events).toEqual(['start', 'end true', 'start', 'end true',
+        'start', 'end true', AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+      expect(dataFile.updating).toBe(false);
+      expect(logs.filter((log) => log.level === 'error')).toEqual([]);
+    } finally {
+      stop(remote.server);
+    }
+  }, FailedRefreshTestMilliseconds);
+
+  test('an update ends where a refresh gives something other than a promise',
+    async () => {
+      const remote = await serve(200, 'version 2');
+      try {
+        const { service, logs } = loggingService();
+        const done = completed(service);
+        service.updateDataFile(standInDataFile({
+          updateUrl: remote.url,
+          tempDataDirectory: folder,
+          path: file,
+          refreshAsync: () => true
+        }));
+        expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+        expect(logs.filter((log) => log.level === 'error')).toEqual([]);
+      } finally {
+        stop(remote.server);
+      }
+    }, FailedRefreshTestMilliseconds);
+
+  test('an update fails when a refresh that goes on by itself does',
+    async () => {
+      const remote = await serve(200, 'version 2');
+      try {
+        const { service, logs } = loggingService();
+        const dataFile = standInDataFile({
+          updateUrl: remote.url,
+          tempDataDirectory: folder,
+          path: file,
+          refreshAsync: () => Promise.reject(
+            new Error('The data cannot be used.'))
+        });
+        const done = completed(service);
+        service.updateDataFile(dataFile);
+        expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+        expect(logs.filter((log) => log.level === 'error')
+          .map((log) => log.message)).toEqual([
+          'Error during check for data update. Error detail: ' +
+          'An error occurred when applying a data ' +
+          "update to engine 'TestEngine' after 10 tries. Error detail: The " +
+          'data cannot be used.'
+        ]);
+      } finally {
+        stop(remote.server);
+      }
+    }, FailedRefreshTestMilliseconds);
+
   test('a response with no MD5 header is a warning and the check goes on',
     async () => {
       const remote = await serve(200, 'version 2');
