@@ -97,18 +97,37 @@ const isWeightedItem = function (item) {
       typeof item.rawweighting === 'number');
 };
 
+// The types of a Property whose value is WKT text, in lower case.
+const wktTypes = ['wkb', 'wkbr', 'wkt', 'wktstring'];
+
+/**
+ * The type a Property's metadata gives, in lower case.
+ *
+ * @param {object} metadata the Property's metadata
+ * @returns {string} the type, or empty text where there is none
+ */
+const typeOf = function (metadata) {
+  const key = Object.keys(metadata).find(
+    (name) => name.toLowerCase() === 'type');
+  return key === undefined ? '' : String(metadata[key]).toLowerCase();
+};
+
 /**
  * A Property's value as the JSON carries it. Each item of a weighted value
  * has the lower-case keys rawweighting and value, and keeps the weight and
  * rawWeight it had beside them, which are deprecated and go in a later
- * release. Each item of any other list is written as listItem writes it.
+ * release. WKT text is an object with the one member, value. Each item of any
+ * other list is written as listItem writes it.
  *
  * @param {*} value the value
+ * @param {string} type the Property's type, in lower case
  * @returns {*} the value as the JSON carries it
  */
-const jsonValue = function (value) {
+const jsonValue = function (value, type) {
   if (Array.isArray(value) === false) {
-    return value;
+    return typeof value === 'string' && wktTypes.includes(type)
+      ? { value }
+      : value;
   }
   return value.map((item) => {
     if (isWeightedItem(item) === false) {
@@ -338,10 +357,9 @@ class JSONBundlerElement extends FlowElement {
             value = valueContainer;
           }
 
-          // Each item of a weighted value gets rawweighting and value, and
-          // each item of a list of Element Data, such as the hardware
-          // profiles, is written as that Element Data's own Properties are.
-          value = jsonValue(value);
+          // A weighted value, WKT text and a list of Element Data, such as
+          // the hardware profiles, each have a form of their own.
+          value = jsonValue(value, typeOf(properties[property]));
         } catch (e) {
           // Catching missing property exceptions and other errors
 
@@ -374,14 +392,7 @@ class JSONBundlerElement extends FlowElement {
         const propertyObject = properties[property];
 
         if (sequence < MaxJavaScriptSequence) {
-          const type =
-            propertyObject[
-              Object.keys(propertyObject).find(
-                (key) => key.toLowerCase() === 'type'
-              )
-            ];
-
-          if (type && type.toLowerCase() === 'javascript') {
+          if (typeOf(propertyObject) === 'javascript') {
             if (value) {
               output.javascriptProperties.push(flowElement.toLowerCase() + '.' + property.toLowerCase());
             }

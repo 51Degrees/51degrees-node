@@ -22,7 +22,8 @@
 
 // The JSON Builder writes each item of a weighted value with the lower-case
 // keys rawweighting and value (weighted-values.md lines 45 to 58), keeping
-// the weight and rawWeight it had beside them.
+// the weight and rawWeight it had beside them. It writes WKT text as an object
+// with the one member, value (value-types.md lines 123 to 130).
 
 const core = require('fiftyone.pipeline.core');
 
@@ -90,6 +91,33 @@ describe('JSON value forms', () => {
         { rawweighting: 65535, value: 'First', weight: 1, rawWeight: 65535 }
       ]);
     });
+
+  test.each(['wkb', 'wkbr', 'WktString', 'WKT'])(
+    'text of type %s is an object with the text as its value',
+    async (type) => {
+      const written = await json(
+        { areas: { type } }, { areas: withValue('POINT(2 4)') });
+      expect(written.areas).toEqual({ value: 'POINT(2 4)' });
+    });
+
+  test('WKT the cloud service sent as an object, and no WKT, are kept as ' +
+    'they are', async () => {
+    const none = new core.AspectPropertyValue('no areas');
+    const written = await json(
+      { areas: { Type: 'WktString' }, none: { type: 'wkbr' } },
+      { areas: withValue({ value: 'POINT(2 4)' }), none });
+    expect(written.areas).toEqual({ value: 'POINT(2 4)' });
+    expect(written.none).toBeNull();
+    expect(written.nonenullreason).toBe('no areas');
+  });
+
+  test('WKT in a weighted value stays text', async () => {
+    const written = await json(
+      { areas: { type: 'weightedwkb' } },
+      { areas: withValue([weighted('POINT(2 4)', 65535)]) });
+    expect(written.areas).toEqual(
+      [{ rawweighting: 65535, ...weighted('POINT(2 4)', 65535) }]);
+  });
 
   test('other values are written as they are', async () => {
     const written = await json(
