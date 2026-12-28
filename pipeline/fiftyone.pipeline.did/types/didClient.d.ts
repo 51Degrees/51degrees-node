@@ -482,7 +482,11 @@ export class RedeemResult {
     constructor(statusCode: number, raw: string, parsed: object);
     /** @type {number} the HTTP status the cloud answered with */
     statusCode: number;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     raw: string;
     /**
      * @type {string} the `context` string exactly as the cloud sent it,
@@ -649,7 +653,11 @@ export class HumanConfidenceRedeemResult {
     constructor(statusCode: number, raw: string);
     /** @type {number} the HTTP status the cloud answered with */
     statusCode: number;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     raw: string;
     /** @type {string | undefined} the `status` exactly as the cloud sent it */
     statusRaw: string | undefined;

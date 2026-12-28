@@ -190,14 +190,26 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {*} text the text
      * @param {Array<string|undefined>} [withheld] other values to leave out,
      * such as a sealed Human Confidence result and its transaction
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {string} the text without them
      */
-    hideSecrets(text: any, withheld?: Array<string | undefined>): string;
+    hideSecrets(text: any, withheld?: Array<string | undefined>, keys?: string[]): string;
     /**
-     * A cloud response parsed from JSON. The error for one that is not JSON
-     * quotes the start of the text, which can be part of the License Key, so
-     * where the engine has a License Key the error says only that it is not
-     * JSON.
+     * The text of a log entry about an error of any element. The License Key of
+     * every Cloud Request Engine in the Pipeline and the value of every License
+     * Key parameter are left out first, and then the sealed Human Confidence
+     * result and each transaction, one the request came with included.
+     *
+     * @param {string} text the text of the error
+     * @param {FlowData} flowData the FlowData the error is recorded on
+     * @param {*} error the error
+     * @param {FlowElement} [failed] the element the error is recorded for
+     * @returns {string} the text to log
+     */
+    errorLogText(text: string, flowData: FlowData, error: any, failed?: FlowElement): string;
+    /**
+     * A cloud response parsed from JSON.
      *
      * @param {string} text the response
      * @returns {*} the response parsed
@@ -206,8 +218,8 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
     parseAnswer(text: string): any;
     /**
      * A cloud response with the License Key left out of every string in it, at
-     * any depth, because a value or a reason can be sent to the page. The
-     * response is changed in place.
+     * any depth. The value of any License Key parameter is left out of its null
+     * reasons, errors, and warnings. The response is changed in place.
      *
      * @param {*} answer the response, parsed
      * @returns {*} the response without the key
@@ -215,7 +227,7 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
     hideInAnswer(answer: any): any;
     /**
      * The headers of a cloud response for an error to hold, with the License
-     * Key left out of each value.
+     * Key left out of each name and value.
      *
      * @param {*} headers the headers
      * @returns {*} the headers without the key
@@ -231,16 +243,22 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {Array<string|undefined>} [withheld] for a request that carries a
      * sealed Human Confidence result, the other values the warnings must not
      * hold
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      */
-    logWarnings(answer: any, pipelines: Array<object>, withheld?: Array<string | undefined>): void;
+    logWarnings(answer: any, pipelines: Array<object>, withheld?: Array<string | undefined>, keys?: string[]): void;
     /**
      * Used to handle errors from http requests
      *
      * @param {import('http').ServerResponse} response Responce to get errors from
      * @param {string} [url] the address the request went to
+     * @param {Array<string|undefined>} [withheld] for a request that carries a
+     * sealed Human Confidence result, the other values to leave out of errors
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
      */
-    getErrorsFromResponse(response: import("http").ServerResponse, url?: string): Array<CloudRequestError>;
+    getErrorsFromResponse(response: import("http").ServerResponse, url?: string, withheld?: Array<string | undefined>, keys?: string[]): Array<CloudRequestError>;
     /**
      * The errors an answer with a success status carries, being one for each
      * entry of its errors array, with the license key left out, or one saying
@@ -248,9 +266,13 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      *
      * @param {string} body the answer
      * @param {string} url the address the request went to
+     * @param {Array<string|undefined>} [withheld] for a request that carries a
+     * sealed Human Confidence result, the other values to leave out of errors
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {Array<CloudRequestError>} the errors, none for a good answer
      */
-    answerErrors(body: string, url: string): Array<CloudRequestError>;
+    answerErrors(body: string, url: string, withheld?: Array<string | undefined>, keys?: string[]): Array<CloudRequestError>;
     /**
      * Internal process to fetch all the properties available under a resourcekey
      *
@@ -390,4 +412,5 @@ import RequestClient = require("./requestClient");
 import CloudDiscoveryState = require("./cloudDiscoveryState");
 import CloudRequestError = require("./cloudRequestError");
 type FlowData = import("fiftyone.pipeline.core/types/flowData");
+type FlowElement = import("fiftyone.pipeline.core/types/flowElement");
 type Evidence = import("fiftyone.pipeline.core/types/evidence");

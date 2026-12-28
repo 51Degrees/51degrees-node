@@ -23,6 +23,10 @@
 const FodId = require('./fodId');
 const layout = require('./internal/layout');
 const { trimWhiteSpace } = require('./internal/base64');
+const {
+  licenseKeysOf, hideInText, hideInJson, hideInNullReasons, hideInError,
+  hiderOf, parseMessages
+} = require('./internal/hiding');
 const IdType = require('./idType');
 const PublicKeys = require('./publicKeys');
 const packageVersion = require('./package.json').version;
@@ -383,7 +387,11 @@ class RedeemResult {
   constructor (statusCode, raw, parsed) {
     /** @type {number} the HTTP status the cloud answered with */
     this.statusCode = statusCode;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     this.raw = raw;
     const body = parsed !== null && typeof parsed === 'object' ? parsed : {};
     const context = typeof body.context === 'string' ? body.context : '';
@@ -714,6 +722,8 @@ class DidClient {
     const licenseKey = [options.licenseKey, options.licenceKey].find(
       (key) => typeof key === 'string' && key.length > 0);
     this._licenceKey = licenseKey === undefined ? null : licenseKey;
+    // The License Key is not enumerable.
+    Object.defineProperty(this, '_licenceKey', { enumerable: false });
     const fetchFunction = options.fetch || globalThis.fetch;
     if (typeof fetchFunction !== 'function') {
       throw new TypeError('No fetch function is available. Run on Node 18 ' +
@@ -916,6 +926,7 @@ class DidClient {
    */
   async _verify (fodId, withLicence) {
     const id = identifierText(fodId);
+    const keys = licenseKeysOf(this._licenceKey);
     let response;
     if (withLicence) {
       const form = new URLSearchParams();
@@ -925,29 +936,29 @@ class DidClient {
       form.set('51did', id);
       form.set('owid', id);
       form.set('license', this._licenceKey);
-      response = await this._fetch(this._endpoint + 'id/verify', {
-        method: 'POST',
-        headers: requestHeaders({
-          'Content-Type': 'application/x-www-form-urlencoded'
-        }),
-        body: form.toString(),
-        redirect: 'manual'
-      });
+      response = await fromTransport(
+        () => this._fetch(this._endpoint + 'id/verify', {
+          method: 'POST',
+          headers: requestHeaders({
+            'Content-Type': 'application/x-www-form-urlencoded'
+          }),
+          body: form.toString(),
+          redirect: 'manual'
+        }), keys);
     } else {
       const url = this._endpoint + this._route('id/verify') +
         '?51did=' + encodeURIComponent(id) +
         '&owid=' + encodeURIComponent(id);
-      response = await this._fetch(url, {
+      response = await fromTransport(() => this._fetch(url, {
         method: 'GET',
         headers: requestHeaders(),
         redirect: 'manual'
-      });
+      }), keys);
     }
     refuseRedirect(this._endpoint + 'id/verify', response);
-    const hidden = licenseKeysOf(withLicence ? this._licenceKey : null);
-    const body = await response.text();
-    const shown = hideValues(body, hidden);
-    const parsed = tryParseJson(body);
+    const body = await fromTransport(() => response.text(), keys);
+    const shown = hideValues(body, keys);
+    const parsed = tryParseJson(hideInJson(body, keys, HIDDEN));
     if (parsed && typeof parsed === 'object') {
       // Only a 200 answers whether the signature is valid. The cloud
       // answers a signature that fails with a 400 holding valid false, so a
@@ -963,8 +974,7 @@ class DidClient {
       }
       if (response.status === 400 && Array.isArray(parsed.errors)) {
         throw new DidArgumentError(
-          hideValues(parsed.errors.join(' '), hidden),
-          response.status, shown);
+          errorsMessage(body, keys), response.status, shown);
       }
     }
     throw new DidClientError(
@@ -1033,29 +1043,31 @@ class DidClient {
       form.set('license', this._licenceKey);
     }
     const url = this._endpoint + 'id/redeem';
-    const response = await this._fetch(url, {
+    // The License Key, the sealed result, and the transaction are left out of
+    // the message and the body of each error made from the answer, and of the
+    // message and the stack of what the transport throws. A result leaves out
+    // the License Key, and its null reason leaves out all three.
+    const keys = licenseKeysOf(this._licenceKey);
+    const others = [sealed, bound];
+    const response = await fromTransport(() => this._fetch(url, {
       method: 'POST',
       headers: requestHeaders({
         'Content-Type': 'application/x-www-form-urlencoded'
       }),
       body: form.toString(),
       redirect: 'manual'
-    });
+    }), keys, others);
     refuseRedirect(url, response);
-    const body = await response.text();
+    const body = await fromTransport(() => response.text(), keys, others);
     if (response.status === 200 || response.status === 503) {
-      return RedeemResult.fromResponse(response.status, body);
+      return RedeemResult.fromResponse(response.status,
+        redeemBody(body, keys, others));
     }
-    // The cloud's answer can repeat the licence key, the sealed result or
-    // the transaction the request sent, for example when it refuses the
-    // key, so each is left out of the message and the body of each error
-    // made from the answer.
-    const hidden = [...licenseKeysOf(this._licenceKey), sealed, bound];
-    const shown = hideValues(body, hidden);
+    const shown = hideValues(body, keys, others);
     if (response.status === 400) {
       const parsed = tryParseJson(body);
       const message = parsed && Array.isArray(parsed.errors)
-        ? hideValues(parsed.errors.join(' '), hidden)
+        ? errorsMessage(body, keys, others)
         : shown;
       throw new DidArgumentError(message, response.status, shown);
     }
@@ -1192,13 +1204,15 @@ class DidClient {
       url += '?datetime=' + encodeURIComponent(
         since.toISOString().replace(/\.\d+Z$/, 'Z'));
     }
-    const response = await this._fetch(url, {
+    const keys = licenseKeysOf(this._licenceKey);
+    const response = await fromTransport(() => this._fetch(url, {
       method: 'GET',
       headers: requestHeaders(),
       redirect: 'manual'
-    });
+    }), keys);
     refuseRedirect(this._endpoint + 'id/key', response);
-    const body = await response.text();
+    const body = hideInJson(
+      await fromTransport(() => response.text(), keys), keys, HIDDEN);
     if (response.status !== 200) {
       throw new DidClientError(
         `Public keys answered HTTP ${response.status}: ${body}`,
@@ -1457,115 +1471,69 @@ const HIDDEN = '(hidden)';
  * or transaction reaches one, as the specification asks:
  * https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/human-confidence.md#what-a-package-never-exposes
  *
- * The longest value goes first, so a short one that is part of a longer
- * one can't break it up before it's found. A JSON body can hold a value
- * escaped, so a body that changes once decoded is written again from the
- * decoded form. A value is also found in its URL encoded forms, and in any
- * letter case.
+ * A value is found in any letter case, and whichever of its characters are
+ * escaped as in JSON or percent-encoded as in a URL or a form.
  *
  * @param {string} text the text
- * @param {Array<string|null>} values the values the call sent, null where
- * one was not sent
+ * @param {string[]} keys the License Keys
+ * @param {string[]} [others] the sealed result and the transaction, where
+ * the call sent them
  * @returns {string} the text with the values left out
  */
-function hideValues (text, values) {
-  const forms = new Set();
-  for (const value of values) {
-    if (typeof value === 'string' && value.length > 0) {
-      forms.add(value);
-      forms.add(encodeURIComponent(value));
-      forms.add(new URLSearchParams({ v: value }).toString().slice(2));
-    }
-  }
-  if (typeof text !== 'string' || forms.size === 0) {
-    return text;
-  }
-  const hidden = [...forms].sort((a, b) => b.length - a.length);
-  let result = text;
-  const parsed = tryParseJson(result);
-  if (parsed !== null && typeof parsed === 'object') {
-    const cleaned = hideInJson(parsed, hidden);
-    if (JSON.stringify(cleaned) !== JSON.stringify(parsed)) {
-      result = JSON.stringify(cleaned);
-    }
-  } else if (typeof parsed === 'string') {
-    const cleaned = hideInJson(parsed, hidden);
-    if (cleaned !== parsed) {
-      result = JSON.stringify(cleaned);
-    }
-  }
-  return replaceForms(result, hidden, HIDDEN);
+function hideValues (text, keys, others = []) {
+  return typeof text === 'string'
+    ? hideInText(text, keys, others, HIDDEN)
+    : text;
 }
 
 /**
- * The text with each form replaced, in upper or lower case. The forms are
- * searched for and not made into an expression, because a sealed result can
- * be any length, and the error for an expression that is too long quotes
- * all of it.
+ * The body of a redeem answer for a result, with the License Keys left out of
+ * every value, and the values the call sent left out of
+ * `humanConfidenceNullReason`. A string or a number with nothing left out stays
+ * as it came.
  *
- * @param {string} text the text
- * @param {string[]} forms the forms to find, none of them empty, the ones to
- * find first before the others
- * @param {string} replacement what to write in place of each
- * @returns {string} the text without them
+ * @param {string} body the body
+ * @param {string[]} keys the License Keys
+ * @param {string[]} others the sealed result and the transaction
+ * @returns {string} the body with the values left out
  */
-function replaceForms (text, forms, replacement) {
-  // Only A to Z change, so each character stays at the same place.
-  const lower = (value) =>
-    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-  let result = text;
-  for (const form of forms) {
-    const within = lower(result);
-    const sought = lower(form);
-    let kept = '';
-    let from = 0;
-    let at = within.indexOf(sought);
-    while (at !== -1) {
-      kept += result.slice(from, at) + replacement;
-      from = at + sought.length;
-      at = within.indexOf(sought, from);
-    }
-    if (from > 0) {
-      result = kept + result.slice(from);
-    }
-  }
-  return result;
+function redeemBody (body, keys, others) {
+  const shown = hideInJson(body, keys, HIDDEN);
+  return tryParseJson(shown) === null
+    ? shown
+    : hideInNullReasons(shown, hiderOf(keys, others, HIDDEN));
 }
 
 /**
- * What to hide for a License Key setting, being the setting whole and, where
- * it joins several keys with a comma or a pipe, each of them, because an
- * answer can repeat just one.
+ * Calls the transport. What it throws is thrown as the same object, with each
+ * of the values left out of its message and its stack, where they can be set.
  *
- * @param {string|null} setting the setting, or null where there is none
- * @returns {string[]} the values to hide
+ * @template T
+ * @param {function(): Promise<T>} call calls the transport
+ * @param {string[]} keys the License Keys
+ * @param {string[]} [others] the sealed result and the transaction, where
+ * the call sent them
+ * @returns {Promise<T>} what the transport gives
  */
-function licenseKeysOf (setting) {
-  return setting === null
-    ? []
-    : [setting].concat(setting.split(/[,|]/).map((key) => key.trim()));
+async function fromTransport (call, keys, others = []) {
+  try {
+    return await call();
+  } catch (error) {
+    throw hideInError(error, keys, others, HIDDEN);
+  }
 }
 
 /**
- * Decoded JSON with each value left out of every string in it, names
- * included.
+ * The message an answer's errors list gives, with the values left out. The
+ * body is the one that arrived.
  *
- * @param {*} parsed the decoded JSON
- * @param {string[]} hidden the forms to find, longest first
- * @returns {*} the decoded JSON with the values left out
+ * @param {string} body the body, whose `errors` is a list
+ * @param {string[]} keys the License Keys
+ * @param {string[]} [others] the sealed result and the transaction
+ * @returns {string} the entries of the list, joined by spaces
  */
-function hideInJson (parsed, hidden) {
-  if (typeof parsed === 'string') {
-    return replaceForms(parsed, hidden, HIDDEN);
-  }
-  if (Array.isArray(parsed)) {
-    return parsed.map((item) => hideInJson(item, hidden));
-  }
-  if (parsed !== null && typeof parsed === 'object') {
-    return Object.fromEntries(Object.entries(parsed).map(
-      ([name, item]) => [hideInJson(name, hidden), hideInJson(item, hidden)]));
-  }
-  return parsed;
+function errorsMessage (body, keys, others) {
+  return hideValues(parseMessages(body).errors.join(' '), keys, others);
 }
 
 /**
@@ -1712,7 +1680,11 @@ class HumanConfidenceRedeemResult {
     const word = typeof body.status === 'string' ? body.status : undefined;
     /** @type {number} the HTTP status the cloud answered with */
     this.statusCode = statusCode;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     this.raw = raw;
     /**
      * @type {string | undefined} the `status` exactly as the cloud sent it,
@@ -1844,7 +1816,9 @@ class HumanConfidenceClient {
    * redeems once, and never follows a redirect. A 200 and a 503 give a
    * result, a 503 being `unconfirmed` whatever its body holds. The sealed
    * result, the transaction and the License Key read as `(hidden)` in the
-   * message and body of each error.
+   * message and body of each error. An error `fetch` raises while the body is
+   * read is raised as the same object, with the three left out of its message
+   * and its stack, where they can be set.
    *
    * @param {string} sealedResult the sealed result exactly as the page
    * received it
@@ -1865,7 +1839,8 @@ class HumanConfidenceClient {
       form.set('license', license);
     }
     const url = this._endpoint + 'hc/redeem';
-    const hidden = [...licenseKeysOf(license), sealed, bound];
+    const keys = licenseKeysOf(license);
+    const others = [sealed, bound];
     let response;
     try {
       response = await this._fetch(url, {
@@ -1881,14 +1856,15 @@ class HumanConfidenceClient {
         ? error.cause.message
         : error && error.message ? error.message : String(error);
       throw new DidClientError(hideValues(
-        `${url} could not be reached: ${reason}`, hidden));
+        `${url} could not be reached: ${reason}`, keys, others));
     }
     refuseRedirect(url, response);
-    const body = await response.text();
+    const body = await fromTransport(() => response.text(), keys, others);
     if (response.status === 200 || response.status === 503) {
-      return HumanConfidenceRedeemResult.fromResponse(response.status, body);
+      return HumanConfidenceRedeemResult.fromResponse(response.status,
+        redeemBody(body, keys, others));
     }
-    const shown = hideValues(body, hidden);
+    const shown = hideValues(body, keys, others);
     throw new DidClientError(
       `${url} answered HTTP ${response.status}: ${shown}`,
       response.status, shown);

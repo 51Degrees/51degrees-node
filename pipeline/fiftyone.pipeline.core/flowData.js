@@ -65,6 +65,99 @@ function orderedNodes (flowData) {
     .map(({ node }) => node);
 }
 
+// The text logged for each error that is recorded as a masked copy, so that an
+// element that fails with the copy is logged with the same text.
+const loggedTexts = new WeakMap();
+
+/**
+ * The text a log entry gives for an error. Each element of the Pipeline can
+ * change it.
+ *
+ * @param {*} error the error
+ * @param {FlowData} flowData the FlowData the error is recorded on
+ * @param {FlowElement} [failed] the element the error is recorded for
+ * @returns {string} the text to log
+ */
+function errorLogText (error, flowData, failed) {
+  let text;
+  try {
+    text = loggedTexts.get(error) || String(error);
+  } catch (failure) {
+    return errorMessages.errorWithoutText;
+  }
+  return changedByElements(text, error, flowData, failed);
+}
+
+/**
+ * A text of an error as each element of the Pipeline in turn changes it.
+ *
+ * @param {string} text the text
+ * @param {*} error the error
+ * @param {FlowData} flowData the FlowData the error is recorded on
+ * @param {FlowElement} [failed] the element the error is recorded for
+ * @returns {string} the text the last element leaves
+ */
+function changedByElements (text, error, flowData, failed) {
+  const elements = (flowData.pipeline.flowElementsChain || []).flat(Infinity);
+  for (const element of elements) {
+    try {
+      const changed = element.errorLogText(text, flowData, error, failed);
+      if (typeof changed === 'string') {
+        text = changed;
+      }
+    } catch (failure) {
+      // The text stays as it was before this element.
+    }
+  }
+  return text;
+}
+
+/**
+ * Whether an object's property can be set. A frozen error's message can't be,
+ * nor can a DOMException's.
+ *
+ * @param {object} object the object
+ * @param {string} name the property
+ * @returns {boolean} true where it can be set
+ */
+function canBeSet (object, name) {
+  for (let holder = object; holder !== null;
+    holder = Object.getPrototypeOf(holder)) {
+    const property = Object.getOwnPropertyDescriptor(holder, name);
+    if (property !== undefined) {
+      return 'value' in property
+        ? property.writable &&
+          (holder === object || Object.isExtensible(object))
+        : property.set !== undefined;
+    }
+  }
+  return Object.isExtensible(object);
+}
+
+/**
+ * Whether an error's message or stack holds text the elements change, and
+ * can't be set.
+ *
+ * @param {*} error the error
+ * @param {function(string): string} change changes a text as the elements do
+ * @returns {boolean} true where it does
+ */
+function holdsFixedText (error, change) {
+  if (error === null || typeof error !== 'object') {
+    return false;
+  }
+  try {
+    return ['message', 'stack'].some((name) => {
+      const text = error[name];
+      return typeof text === 'string' && !canBeSet(error, name) &&
+        change(text) !== text;
+    });
+  } catch (failure) {
+    // An error whose text can't be read is recorded as it is.
+    return false;
+  }
+}
+
 /**
  * FlowData is created by a specific pipeline
  * It collects evidence set by the user
@@ -165,6 +258,20 @@ class FlowData {
   }
 
   /**
+   * A text about this Flow Data for a log entry, as each element of the
+   * Pipeline in turn changes it with its errorLogText, with license keys
+   * masked.
+   *
+   * @param {string} text the text
+   * @param {*} error the error the text is about
+   * @param {FlowElement} [flowElement] the element that logs it
+   * @returns {string} the text to log
+   */
+  textToLog (text, error, flowElement) {
+    return LicenseKeys.mask(changedByElements(text, error, this, flowElement));
+  }
+
+  /**
    * Set an error on the flowData (usually triggered by
    * something going wrong in a flowElement's process function)
    *
@@ -184,14 +291,24 @@ class FlowData {
       errorKey = 'other';
     }
 
-    error = LicenseKeys.mask(error);
-
-    this.errors[errorKey] = error;
+    // Where a copy is recorded, each element changes its message and its stack
+    // as it does the text that is logged.
+    const change = (text) => changedByElements(text, error, this, flowElement);
+    let recorded = LicenseKeys.mask(error, undefined, change);
+    if (recorded === error && holdsFixedText(error, change)) {
+      recorded = LicenseKeys.changedCopy(error, change);
+    }
+    this.errors[errorKey] = recorded;
 
     let logMessage = 'Error occurred during processing';
 
     if (errorKey !== undefined) {
-      logMessage = logMessage + ' of ' + errorKey + ". '" + error + "'";
+      const text = LicenseKeys.mask(errorLogText(error, this, flowElement));
+      if (recorded !== error && recorded !== null &&
+        typeof recorded === 'object') {
+        loggedTexts.set(recorded, text);
+      }
+      logMessage = logMessage + ' of ' + errorKey + ". '" + text + "'";
     }
 
     this.pipeline.log('error', logMessage);

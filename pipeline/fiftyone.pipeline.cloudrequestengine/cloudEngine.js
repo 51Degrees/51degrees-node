@@ -250,8 +250,10 @@ class CloudEngine extends Engine {
         const reason = memberIgnoringCase(
           cloudData, engine.dataKey + 'nullreason');
         flowData.pipeline.log('error', engine.dataKey + ' not populated. ' +
-          (reason || util.format(errorMessages.elementNullNoReason,
-            productHint(flowData, engine.dataKey))));
+          (reason
+            ? flowData.textToLog(String(reason), undefined, engine)
+            : util.format(errorMessages.elementNullNoReason,
+              productHint(flowData, engine.dataKey))));
       } else {
         // A property with no value has a '<name>nullreason' beside it.
         Object.entries(elementData).forEach(function ([key, value]) {

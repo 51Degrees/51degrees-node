@@ -42,7 +42,7 @@ const {
   asciiBytes
 } = require('./signatureBase');
 const { resolveAlgorithm, verify } = require('./verify');
-const { format, loggable } = require('./format');
+const { asItIs, format, loggable } = require('./format');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
@@ -171,7 +171,7 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
-    // The kind of document and the address, as it was logged, of each fetch a
+    // The kind of document and the address, cut as in a log line, of each fetch a
     // warning has been written for, and when the first of them was, by the
     // monotonic clock. The agent cards a registry lists are held apart, so they
     // take no place from what a request names.
@@ -191,11 +191,12 @@ class Fetcher {
    * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address the fetch is on and the kind of
    * document asked for there, for a caller that gives the fetch up to pass to
-   * abandoned.
+   * abandoned. Where it holds a `textToLog` function, that gives the text to log
+   * for the address and for why it could not be read.
    * @returns {Promise<object>} The directory entry.
    */
   async fetch (url, agentType, deadline, attempt = {}) {
-    Object.assign(attempt, { url, agentType });
+    startOn(attempt, url, agentType);
     if (!isSafeUrl(url)) {
       return this.failed(attempt, 'the address may not be fetched', false);
     }
@@ -235,7 +236,7 @@ class Fetcher {
       return this.failed({ url: name, agentType: AGENT_TYPE_DIRECTORY },
         'the directory could not be read', false);
     }
-    this.logKeyTimes(name, directory);
+    this.logKeyTimes({ url: name }, directory);
     return succeeded(directory, this.monotonicClock(), null);
   }
 
@@ -267,7 +268,7 @@ class Fetcher {
     if (reason !== null) {
       return this.failed(attempt, reason);
     }
-    this.logKeyTimes(url, directory);
+    this.logKeyTimes(attempt, directory);
     return succeeded(directory, this.monotonicClock(), maxAge(response), card || null);
   }
 
@@ -290,7 +291,7 @@ class Fetcher {
         attempt, `the agent card could not be read because ${reason}`, tried);
     }
     if (card.jwks !== null) {
-      this.logKeyTimes(url, card.jwks);
+      this.logKeyTimes(attempt, card.jwks);
       return succeeded(card.jwks, this.monotonicClock(), null, card);
     }
     if (card.jwksUri === null || card.jwksUri === '') {
@@ -302,7 +303,7 @@ class Fetcher {
       return this.failed(
         attempt, 'the agent card names an address that may not be fetched', false);
     }
-    Object.assign(attempt, { url: card.jwksUri, agentType: AGENT_TYPE_JWKS_URI });
+    startOn(attempt, card.jwksUri, AGENT_TYPE_JWKS_URI);
     return this.fetchDirectory(attempt, deadline, card);
   }
 
@@ -489,16 +490,17 @@ class Fetcher {
    * warned of.
    *
    * @param {string} message The message template.
-   * @param {{url: string, agentType: string}} attempt The address that was
-   * asked for, and the kind of document it was asked for as.
+   * @param {{url: string, agentType: string,
+   * textToLog?: function(string): string}} attempt The address that was asked
+   * for, the kind of document it was asked for as, and what gives the text to
+   * log, where there is a request.
    * @param {string} reason Why it could not be read.
    * @param {boolean} tried Whether a fetch was tried.
    * @param {{keys: Set<string>, since: number}} [warned] What has been warned
    * of, and when the first of it was.
    */
   logUnread (message, attempt, reason, tried, warned = this.warned) {
-    const address = loggable(attempt.url);
-    const key = `${attempt.agentType} ${address}`;
+    const key = `${attempt.agentType} ${loggable(attempt.url)}`;
     const now = this.monotonicClock();
     if (now - warned.since >= WARNINGS_RESET_MS) {
       warned.keys.clear();
@@ -512,7 +514,8 @@ class Fetcher {
       }
       warned.keys.add(key);
     }
-    this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
+    this.log(warns ? 'warn' : 'debug', format(
+      message, addressToLog(attempt), loggable(textToLogOf(attempt)(reason))));
   }
 
   /**
@@ -535,14 +538,52 @@ class Fetcher {
    * Log a directory whose key times were in milliseconds, which the drafts
    * give in seconds.
    *
-   * @param {string} url The address the directory came from.
+   * @param {object} attempt The attempt, with the address the directory came
+   * from.
    * @param {object} directory The directory.
    */
-  logKeyTimes (url, directory) {
+  logKeyTimes (attempt, directory) {
     if (directory.timesInMilliseconds) {
-      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, loggable(url)));
+      this.log('debug', format(
+        C.MESSAGE_MILLISECOND_KEY_TIMES, addressToLog(attempt)));
     }
   }
+}
+
+/**
+ * What gives the text to log for a text of an attempt.
+ *
+ * @param {object} attempt The attempt.
+ * @returns {function(string): string} Gives the text, which is the same text
+ * where the attempt is for no request.
+ */
+function textToLogOf (attempt) {
+  return attempt.textToLog || asItIs;
+}
+
+/**
+ * Put an attempt on an address, and work out the address to log.
+ *
+ * @param {object} attempt The attempt.
+ * @param {string} url The address, which is fetched as it is.
+ * @param {string} agentType The kind of document asked for there.
+ */
+function startOn (attempt, url, agentType) {
+  Object.assign(attempt, {
+    url, agentType, address: textToLogOf(attempt)(url)
+  });
+}
+
+/**
+ * The address of an attempt as a log line carries it.
+ *
+ * @param {object} attempt The attempt.
+ * @returns {string} The address to log.
+ */
+function addressToLog (attempt) {
+  return loggable(attempt.address === undefined
+    ? textToLogOf(attempt)(attempt.url)
+    : attempt.address);
 }
 
 /**

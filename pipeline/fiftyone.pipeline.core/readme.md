@@ -86,6 +86,14 @@ A Flow Element can set a named Property in the Element Data of another. It lists
 
 Building a Pipeline fixes the `dataKey` and `sharedDataKeys` of every element in it, so assigning either afterwards throws an error in strict mode. An engine whose data another element writes may not hold a results cache, because the cache would give the written value to other requests. The Pipeline refuses to build where it does, and a cache cannot be added to that engine afterwards.
 
+## What is logged about an error
+
+A log entry about an error a Flow Element throws is text. Each Flow Element of the Pipeline, in the order they were added, can change it with an `errorLogText(text, flowData, error, failed)` method, which gives the text to log. `failed` is the element the error is recorded for. The text stays as it was where the method throws or gives anything but a string.
+
+A Flow Element that writes a log entry of its own about a request can call `flowData.textToLog(text, error, flowElement)`, which gives the text as each `errorLogText` method in turn changes it, with License Keys masked.
+
+An `Error`, a plain object, or an array with a License Key parameter, such as `license=`, is recorded in `flowData.errors` as a copy with the parameter's value masked. An `Error` or a plain object with a message or a stack that can't be set, such as a frozen error's, is recorded as a copy too where an `errorLogText` method changes that text. Each `errorLogText` method changes the message and the stack of a copy. An object of any other kind is recorded as it is.
+
 ## Tests
 
 To run tests you will need to install the `jest` library.

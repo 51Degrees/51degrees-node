@@ -46,5 +46,7 @@ module.exports = {
   cacheOnSharedData: 'The element under key "%s" has a results cache, and ' +
     'another element in the pipeline writes a value into its data. An ' +
     'element may not hold a results cache on data another element writes. ' +
-    'Remove the cache from this element, or the shared write from the other.'
+    'Remove the cache from this element, or the shared write from the other.',
+  // what is logged for an error that can't be written as text
+  errorWithoutText: 'An error that has no text.'
 };
