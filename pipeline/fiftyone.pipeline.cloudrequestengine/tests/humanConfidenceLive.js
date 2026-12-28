@@ -21,13 +21,12 @@
  * ********************************************************************* */
 
 // What the live Human Confidence tests share. They call the staging cloud
-// service, because the production cloud does not serve
-// HumanConfidenceSource yet. They share the names they read, the staging
-// API base, a visitor's request, a response to write to, and an HTTP
-// client for the example's Cloud Request Engine that keeps the cloud's
-// answer to each JSON call, for a test that has to see the answer as the
-// cloud sent it. The example names the two properties itself, so the
-// answer carries both whatever the key's own list of properties holds.
+// service. They share the names they read, the staging API base, a
+// visitor's request, a response to write to, and an HTTP client for the
+// example's Cloud Request Engine that keeps the cloud's answer to each JSON
+// call, for a test that has to see the answer as the cloud sent it. The
+// example names the two properties itself, so the answer carries both
+// whatever the key's own list of properties holds.
 //
 // Only CI sets the staging names, in the Cloud Human Confidence workflow,
 // so the integration-test script leaves out these tests, whose files end
@@ -60,8 +59,7 @@ const visitor = {
 function stagingApi () {
   const endpoint = (process.env[ENDPOINT_NAME] || '').trim();
   if (!endpoint) {
-    throw new Error('This test calls the staging cloud service, because ' +
-      'the production cloud does not serve HumanConfidenceSource yet, and ' +
+    throw new Error('This test calls the staging cloud service, and ' +
       `there is nothing to fall back on. ${ENDPOINT_NAME} is not set. Set ` +
       'it to the staging cloud\'s API base, ending /api/v4/.');
   }

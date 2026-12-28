@@ -26,8 +26,7 @@
 // gives no sealed result. A call with the Resource Key alone gets
 // HumanConfidence as a sealed result, whatever the source, so the cloud's
 // own answer has to hold one, and the example reads no level from it. The
-// production cloud does not serve HumanConfidenceSource yet, so the test
-// reads the service from CLOUD_STAGING_ENDPOINT and the key from
+// test reads the service from CLOUD_STAGING_ENDPOINT and the key from
 // RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when either is
 // not set, because a cloud test that passes without calling the cloud has
 // proved nothing. The key is never printed.
