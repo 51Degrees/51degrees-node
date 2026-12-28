@@ -38,6 +38,90 @@ const Constants = require('./constants.js');
 const callbackUrl = require('./callbackUrl.js');
 const uglifyJS = require('uglify-js');
 
+// The names of the template's sections, which are the parts of the script a
+// setting turns on or off.
+const sections = [...new Set(
+  [...template.matchAll(/{{[#^]\s*(\w+)\s*}}/g)].map((match) => match[1]))];
+
+// What the minified script has in place of each value that differs between
+// requests. All but the object name stand for a whole expression, so that
+// nothing is worked out from a value while minifying.
+const placeholders = {
+  _objName: 'fiftyoneDegreesObjectNamePlaceholder',
+  _jsonObject: 'fiftyoneDegreesJsonPlaceholder',
+  _parameters: 'fiftyoneDegreesParametersPlaceholder',
+  _sessionId: 'fiftyoneDegreesSessionIdPlaceholder',
+  _sequence: 'fiftyoneDegreesSequencePlaceholder',
+  _url: 'fiftyoneDegreesUrlPlaceholder'
+};
+const placeholderPattern =
+  new RegExp('(' + Object.values(placeholders).join('|') + ')');
+
+// The minified script of each set of sections, as a list of the text between
+// placeholders and the placeholders, or the error that stopped it being
+// minified. Each is minified once, by the first request that needs it.
+const minifiedScripts = new Map();
+
+/**
+ * The script minified, with a placeholder for each value that differs between
+ * requests.
+ *
+ * @param {object} settings the template's settings for a request
+ * @returns {{parts: string[], error: *}} the parts of the script, or the
+ * error where it could not be minified
+ */
+const minifiedScript = function (settings) {
+  const key = sections.map((name) => settings[name] ? '1' : '0').join('');
+  let script = minifiedScripts.get(key);
+  if (script === undefined) {
+    const view = {
+      _objName: placeholders._objName,
+      _jsonObject: placeholders._jsonObject,
+      _parameters: placeholders._parameters,
+      _sequence: placeholders._sequence,
+      // The template puts these two in quotes, which are closed around the
+      // placeholder so that it is an expression.
+      _sessionId: '" + ' + placeholders._sessionId + ' + "',
+      _url: "' + " + placeholders._url + " + '"
+    };
+    sections.forEach((name) => { view[name] = Boolean(settings[name]); });
+    const minified = uglifyJS.minify(mustache.render(template, view));
+    script = {
+      parts: minified.error
+        ? undefined
+        : minified.code.split(placeholderPattern),
+      error: minified.error
+    };
+    minifiedScripts.set(key, script);
+  }
+  return script;
+};
+
+/**
+ * The minified script with the values of a request in place.
+ *
+ * @param {string[]} parts the parts of the script
+ * @param {object} settings the template's settings for the request
+ * @returns {string} the script
+ */
+const fillIn = function (parts, settings) {
+  // The same characters uglify-js writes as escapes. They are only ever in
+  // the text of the JSON.
+  const json = settings._jsonObject.replace(/<(?=[/!])|[\u2028\u2029]/g,
+    (character) => '\\u' +
+      character.charCodeAt(0).toString(16).padStart(4, '0'));
+  const values = {
+    [placeholders._objName]: settings._objName,
+    [placeholders._jsonObject]: '(' + json + ')',
+    [placeholders._parameters]: '(' + settings._parameters + ')',
+    [placeholders._sequence]: '(' + settings._sequence + ')',
+    [placeholders._sessionId]: '"' + settings._sessionId + '"',
+    [placeholders._url]: "'" + settings._url + "'"
+  };
+  // Every other part is a placeholder, as split gives what it matched.
+  return parts.map((part, i) => i % 2 === 1 ? values[part] : part).join('');
+};
+
 // Evidence names the rendered script is not configured with. The script
 // appends both to its own request itself, so naming them here as well would
 // send each twice and, worse, put the session id into the record the script
@@ -247,7 +331,8 @@ class JavaScriptBuilderElement extends FlowElement {
    * stored results of client side processing in cookies. This can also
    * be set per request, using the "query.fod-js-enable-cookies" evidence key.
    * For more details on personal data policy, see https://51degrees.com/terms/client-services-privacy-policy/?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.core-javascriptbuilder.js&utm_term=constructor
-   * @param {boolean} options.minify Whether to minify the JavaScript
+   * @param {boolean} options.minify Whether to minify the JavaScript, which
+   * is true by default
    * @throws {Error} when objName is not a valid name, or when protocol is
    * given and is not http or https
    */
@@ -257,7 +342,7 @@ class JavaScriptBuilderElement extends FlowElement {
     host = '',
     endPoint = '',
     enableCookies = true,
-    minify = false
+    minify = true
   } = {}) {
     super(...arguments);
 
@@ -455,18 +540,20 @@ class JavaScriptBuilderElement extends FlowElement {
       }
     }
 
-    let output = mustache.render(template, settings);
-
     // uglify-js gives an error only when minifying failed, and the script
     // is then given as it is.
+    let output;
     if (settings._minify) {
-      const minified = uglifyJS.minify(output);
-      if (minified.error) {
+      const minified = minifiedScript(settings);
+      if (minified.parts === undefined) {
         this._log('warn', 'The JavaScript could not be minified, so it is ' +
           'given as it is. ' + minified.error);
       } else {
-        output = minified.code;
+        output = fillIn(minified.parts, settings);
       }
+    }
+    if (output === undefined) {
+      output = mustache.render(template, settings);
     }
 
     const data = this.pooledElementData(() => new ElementDataDictionary({
