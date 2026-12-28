@@ -21,9 +21,9 @@
  * ********************************************************************* */
 
 // Live tests against the cloud. They run once for each resource key that
-// is set, with the license of the same account where there is one, and
-// fail rather than skip when no resource key is set, and when a key gets
-// an answer without the 51Did a test needs. The key names are in
+// is set, with the license of the same account where there is one. They are
+// skipped when no resource key is set, and fail when a key gets an answer
+// without the 51Did a test needs. The key names are in
 // liveCloudKeys.js. The endpoint follows _51DEGREES_CLOUD_ENDPOINT as the
 // client does.
 
@@ -32,20 +32,13 @@ const {
   Usage, IdType
 } = require('../index');
 const keys = require('./liveCloudKeys');
+const needs = require('../../fiftyone.pipeline.engines/tests/needs');
 
 const runs = keys.runs();
 
-const noKey = keys.noKeyMessage(
-  keys.KEY_PAIRS.map((pair) => pair.resourceKey), 'FODid',
-  'FODiD.IdProbGlobal and FODiD.IdProbLic for each usage, which for the ' +
-  'marketing usages also needs the CloudV5FODiD product', true);
-
-// A run with no key fails, and so does a license whose resource key is
-// missing, because its licensed redeem would be left out.
-test('a resource key is set, and each license has its resource key', () => {
-  if (runs.length === 0) {
-    throw new Error(noKey);
-  }
+// A license whose resource key is missing fails, because its licensed redeem
+// would be left out.
+test('each license has its resource key', () => {
   expect(keys.unpairedLicences()).toEqual([]);
 });
 
@@ -335,6 +328,12 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     });
 };
 
+// With no resource key the tests are skipped, once, naming what they need.
+if (runs.length === 0) {
+  needs.describe(
+    needs.resourceKey(keys.KEY_PAIRS[0].resourceKey, 'FODid', 'CloudV5FODiD'),
+    'DidClient against the cloud', () => cloudTests({}));
+}
 for (const run of runs) {
   describe(`DidClient against the cloud with ${run.name}`,
     () => cloudTests(run));

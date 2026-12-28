@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const {
   liteDataFileName, enterpriseDataFileName,
@@ -53,13 +54,12 @@ describe('Examples', () => {
   });
 });
 
+const needsFile = needs.file(...dataFileDirectories.map(
+  (folder) => path.join(folder, enterpriseDataFileName)));
+
 describe('Examples', () => {
-  test('onpremise match metrics Enterprise data file', async () => {
+  needs.test(needsFile, 'onpremise match metrics Enterprise data file', async () => {
     const filePath = getDataFilePath(enterpriseDataFileName);
-    if (filePath === undefined) {
-      throw new Error(`No TAC data file '${enterpriseDataFileName}' found at 
-        '${dataFileDirectories}'!`);
-    }
     await example.run(filePath, process.stdout, exampleConstants.defaultEvidenceValues.slice(2, 3));
     expect(true);
   });
