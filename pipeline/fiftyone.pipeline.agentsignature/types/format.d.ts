@@ -1,4 +1,11 @@
 /**
+ * A text as it is, for a log line written with no request to hand.
+ *
+ * @param {string} text The text.
+ * @returns {string} The same text.
+ */
+export function asItIs(text: string): string;
+/**
  * A message with its numbered placeholders, {0}, {1} and so on, replaced by the
  * given values, as the other language packages format their log messages.
  *

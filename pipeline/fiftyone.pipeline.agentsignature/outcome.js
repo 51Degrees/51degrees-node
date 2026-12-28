@@ -78,6 +78,8 @@ function remainingBudget (context) {
  * accepted.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {function(string): string} [context.textToLog] Gives the text to log
+ * for a text.
  * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
  * the key id of each signature checked whose algorithm is not supported,
  * whichever signature the outcome is of.
@@ -250,7 +252,8 @@ async function evaluateCandidate (
   // 12. Fetch the key directory. A request waits for its fetches for one
   // budget in total, so each wait is bounded by the time left to the shared
   // deadline, not a fresh budget of its own.
-  const lookup = await context.cache.lookup(agent, remainingBudget(context));
+  const lookup = await context.cache.lookup(
+    agent, remainingBudget(context), context.textToLog);
   if (lookup.pending) {
     return fail(outcome, C.STATUS_TIMEOUT, C.REASON_DIRECTORY_PENDING);
   }

@@ -20,9 +20,11 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const http = require('http');
 const {
   FodId,
   DidClient,
+  HumanConfidenceClient,
   RedeemResult,
   RedeemStatus,
   HumanConfidence,
@@ -261,6 +263,16 @@ function windowFetch (handler) {
   fetch.calls = calls;
   return fetch;
 }
+
+// Sealed results that have much in common with the text beside them.
+const SIMILAR_TEXTS = [
+  ['one other letter in the middle',
+    'a'.repeat(100) + 'b' + 'a'.repeat(100), 'a'.repeat(800)],
+  ['one other letter second', 'ab' + 'a'.repeat(200), 'a'.repeat(800)],
+  ['one other letter last', 'a'.repeat(200) + 'b', 'a'.repeat(800)],
+  ['one that repeats, but not a whole number of times',
+    'ab'.repeat(100) + 'a', 'ab'.repeat(100)]
+];
 
 describe('DidClient construction', () => {
   const saved = process.env._51DEGREES_CLOUD_ENDPOINT;
@@ -1633,14 +1645,81 @@ describe('DidClient verifyDetailed', () => {
     }
   });
 
-  test('hides the license key beside a sealed result of any length', async () => {
-    const sealed = 'Ab1.'.repeat(100000);
+  test.each([
+    ['letters', 'Ab1.'.repeat(250)],
+    ['characters an expression escapes', '+'.repeat(1000)]
+  ])('hides the license key beside a sealed result ' +
+    'of %s', async (_, sealed) => {
     const { client } = verifyClient(400,
-      { errors: ['Refused ' + LICENCE + ' ' + sealed] }, { licenseKey: LICENCE });
+      { errors: [`Refused ${LICENCE} and ${sealed} end`] },
+      { licenseKey: LICENCE });
     const error = await client.redeem(fod, sealed)
       .then(() => undefined, (e) => e);
     expect(error).toBeInstanceOf(DidArgumentError);
-    expect(error.message).toBe('Refused (hidden) (hidden)');
+    expect(error.message).toBe('Refused (hidden) and (hidden) end');
+  });
+
+  test.each(SIMILAR_TEXTS)('hides both beside a similar text, with %s',
+    async (_, sealed, almost) => {
+      const { client } = verifyClient(400,
+        { errors: [`Refused ${LICENCE} and ${sealed} ${almost}`] },
+        { licenseKey: LICENCE });
+      const error = await client.redeem(fod, sealed)
+        .then(() => undefined, (e) => e);
+      expect(error.message).toBe(`Refused (hidden) and (hidden) ${almost}`);
+    });
+
+  test('hides a sealed result in a list of other strings', async () => {
+    const sealed = 'b'.repeat(1000);
+    const errors = Array.from({ length: 20 }, (unused, i) => `entry ${i}`);
+    const { client } = verifyClient(400,
+      { errors: [...errors, LICENCE, sealed] }, { licenseKey: LICENCE });
+
+    const error = await client.redeem(fod, sealed)
+      .then(() => undefined, (e) => e);
+
+    expect(error.message)
+      .toBe([...errors, '(hidden)', '(hidden)'].join(' '));
+  });
+
+  test('what is written in place of the license key stays as it is with a ' +
+    'sealed result of the word hidden', async () => {
+    const { client } = verifyClient(400, { errors: [`Refused ${LICENCE}.`] },
+      { licenseKey: LICENCE });
+    const error = await client.redeem(fod, 'hidden')
+      .then(() => undefined, (e) => e);
+    expect(error.message).toBe('Refused (hidden).');
+    expect(JSON.parse(error.body).errors).toEqual(['Refused (hidden).']);
+  });
+
+  // The license key's places are found first. A match of another value that
+  // overlaps one is left out.
+  test('gives the same text for every sealed result that overlaps the key',
+    async () => {
+      const before = 'Sorry, but this call was refused. The key is ';
+      const after = ' for this account, sorry';
+      const { client } = verifyClient(400,
+        { errors: [before + LICENCE + after] }, { licenseKey: LICENCE });
+      const shown = new Set();
+      for (const value of overlappingValues(before, LICENCE, after)) {
+        const error = await client.redeem(fod, value)
+          .then(() => undefined, (e) => e);
+        expect(error.message + error.body).not.toMatch(
+          new RegExp(LICENCE.slice(1, 5) + '|' + LICENCE.slice(-5, -1), 'i'));
+        shown.add(error.message).add(JSON.parse(error.body).errors[0]);
+      }
+      expect([...shown]).toEqual([before + '(hidden)' + after]);
+    });
+
+  test('hides the matches clear of the license key where the sealed result ' +
+    'overlaps itself', async () => {
+    for (const licenseKey of ['aBcDeFgH12a', 'zBcDeFgH12z']) {
+      const { client } = verifyClient(400,
+        { errors: [`x aaaa${licenseKey}aaa y`] }, { licenseKey });
+      const error = await client.redeem(fod, 'aa')
+        .then(() => undefined, (e) => e);
+      expect(error.message).toBe('x (hidden)(hidden)(hidden) y');
+    }
   });
 
   test('another status raises DidClientError with the licence key hidden', async () => {
@@ -2948,5 +3027,322 @@ describe('DidClient errors hold no licence key, sealed result or transaction', (
         message: '\'zzz\' is not a valid Base64-encoded 51Did.',
         body
       });
+  });
+});
+
+/**
+ * Values that share characters with a key, or with the words beside it in a
+ * text, as written, escaped, and percent-encoded.
+ *
+ * @param {string} before the words before the key
+ * @param {string} key the key
+ * @param {string} after the words after it
+ * @returns {string[]} the values
+ */
+function overlappingValues (before, key, after) {
+  const values = [];
+  for (let n = 1; n <= key.length; n++) {
+    values.push(before + key.slice(0, n), before + key.slice(0, n - 1) + '~',
+      key.slice(-n) + after, '~' + key.slice(key.length - n + 1) + after);
+  }
+  return values.flatMap((value) => [value, encodeURIComponent(value),
+    Array.from(value, (character) => '\\u' +
+      character.charCodeAt(0).toString(16).padStart(4, '0')).join('')]);
+}
+
+// A made-up key with the characters JSON and a URL escape, and the key written
+// with escapes.
+const ESCAPED_KEY = 'Sx+9/Kq=Tz7Wm4Rb';
+const ESCAPED_FORMS = [
+  ['with \\u002B', 'Sx\\u002B9/Kq=Tz7Wm4Rb'],
+  ['with a letter escaped', '\\u0053x+9/Kq=Tz7Wm4Rb'],
+  ['with \\/ and \\u002B', 'Sx\\u002B9\\/Kq=Tz7Wm4Rb'],
+  ['with %2f and \\u003d', 'Sx+9%2fKq\\u003dTz7Wm4Rb'],
+  ['with its percent sign escaped', 'Sx\\u00252B9/Kq=Tz7Wm4Rb'],
+  ['in JSON quoted in a string', 'Sx\\\\u002B9/Kq=Tz7Wm4Rb'],
+  ['with every character escaped', Array.from(ESCAPED_KEY, (character) =>
+    '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0')).join('')]
+];
+
+describe('DidClient given a license key', () => {
+  const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
+  const util = require('util');
+  const PART = /Tz7W|m4Rb/;
+  const clientWith = (fetch, licenseKey = ESCAPED_KEY) => new DidClient({
+    resourceKey: RESOURCE, licenseKey, endpoint: ENDPOINT, fetch
+  });
+  const calls = (client) => [
+    () => client.redeem(fod, 'sealed-result', 'transaction-1'),
+    () => client.verifyDetailed(fod)
+  ];
+  const failureOf = (call) => call().then(() => undefined, (e) => e);
+  const shown = (value) =>
+    util.inspect(value, { depth: null, showHidden: true }) + String(value);
+
+  test.each(ESCAPED_FORMS)('hides it in every error, %s', async (_, sent) => {
+    for (const status of [400, 401, 500]) {
+      for (const body of [`{"errors":["Not ${sent}."]}`,
+        `{"message":"Not ${sent}."}`, `Not ${sent}.`]) {
+        const client = clientWith(fakeFetch(() => response(status, body)));
+        for (const call of calls(client)) {
+          const error = await failureOf(call);
+          expect(error).toBeInstanceOf(DidClientError);
+          expect(error.message).toContain('Not (hidden).');
+          expect(error.body).toContain('Not (hidden).');
+          expect(shown(error)).not.toMatch(PART);
+        }
+      }
+    }
+  });
+
+  test.each(ESCAPED_FORMS)('hides it in every field of a result, %s',
+    async (_, sent) => {
+      const redeemed = await clientWith(fakeFetch(() => response(200,
+        `{"context":"${sent}", "status":"${sent}","factors":{"${sent}":"x"},` +
+        `"humanConfidence":"${sent}","humanConfidenceNullReason":"${sent}"}`)))
+        .redeem(fod, 'sealed-result', 'transaction-1');
+      expect(redeemed.raw).toBe('{"context":"(hidden)", "status":"(hidden)",' +
+        '"factors":{"(hidden)":"x"},"humanConfidence":"(hidden)",' +
+        '"humanConfidenceNullReason":"(hidden)"}');
+      expect(redeemed.contextRaw).toBe('(hidden)');
+      expect(redeemed.statusRaw).toBe('(hidden)');
+      expect(redeemed.factors).toEqual({ '(hidden)': 'mismatch' });
+      expect(shown(redeemed)).not.toMatch(PART);
+      const verified = await clientWith(fakeFetch(() => response(200,
+        `{"valid":true,"humanConfidenceNullReason":"Not ${sent}."}`)))
+        .verifyDetailed(fod);
+      expect(verified.humanConfidenceNullReason).toBe('Not (hidden).');
+    });
+
+  test('leaves the sealed result, the transaction, and the key out of the null ' +
+    'reason of a redeem result, and only the key out of the rest', async () => {
+    const reason = `No ${ESCAPED_KEY} sealed-result transaction-1.`;
+    const answer = { context: 'sealed-result', status: 'transaction-1' };
+    const body = JSON.stringify({ ...answer, humanConfidenceNullReason: reason });
+    const expected = JSON.stringify({
+      ...answer, humanConfidenceNullReason: 'No (hidden) (hidden) (hidden).'
+    });
+    const fetch = fakeFetch(() => response(200, body));
+    const redeemed = await clientWith(fetch)
+      .redeem(fod, 'sealed-result', 'transaction-1');
+    expect(redeemed.humanConfidenceNullReason)
+      .toBe('No (hidden) (hidden) (hidden).');
+    expect(redeemed.contextRaw).toBe('sealed-result');
+    expect(redeemed.statusRaw).toBe('transaction-1');
+    expect(redeemed.raw).toBe(expected);
+    const outside = await new HumanConfidenceClient({
+      licenseKey: ESCAPED_KEY, endpoint: ENDPOINT, fetch
+    }).redeem('sealed-result', 'transaction-1');
+    expect(outside.raw).toBe(expected);
+  });
+
+  test('hides a key of digits written as a number, and keeps the digits of ' +
+    'another number', async () => {
+    const digits = '90071992547409931234';
+    const other = '12345678901234567890123';
+    const failing = clientWith(fakeFetch(() => response(400,
+      `{"errors":[${digits},${other}]}`)), digits);
+    for (const call of calls(failing)) {
+      const error = await failureOf(call);
+      expect(error.message).toBe('(hidden) ' + other);
+      expect(shown(error)).not.toContain('9007');
+    }
+    const result = await clientWith(fakeFetch(() => response(200,
+      `{"context":"verified","code":${digits}}`)), digits)
+      .redeem(fod, 'sealed-result');
+    expect(result.raw).toBe('{"context":"verified","code":"(hidden)"}');
+  });
+
+  test('hides it in member names', async () => {
+    const names = (key) => '{"context":"verified",' + Array.from(
+      { length: 20 }, (_, i) => `"${key} ${i}":${i}`).join() + '}';
+    const result = await clientWith(fakeFetch(
+      () => response(200, names(ESCAPED_FORMS[1][1]))))
+      .redeem(fod, 'sealed-result');
+    expect(result.raw).toBe(names('(hidden)'));
+  });
+
+  test('keeps every byte of an answer with nothing to hide', async () => {
+    const body = '{ "context":"verified","a":"x\\u002By\\/z",\n"b":1.50e3,' +
+      '"n":12345678901234567890,"c":"transaction-1 %41+ é"}';
+    const result = await clientWith(fakeFetch(() => response(200, body)))
+      .redeem(fod, 'sealed-result', 'transaction-1');
+    expect(result.raw).toBe(body);
+  });
+
+  // Each way a transport can fail: before it gives a promise, after, and
+  // while the body is read.
+  const WAYS = [
+    ['at once', (error) => () => { throw error; }],
+    ['later', (error) => () => Promise.reject(error)],
+    ['while the body is read', (error) => async () =>
+      ({ status: 200, text: () => Promise.reject(error) })]
+  ];
+  const thrownBy = (fail, at = 0, sealed = 'sealed-result') => {
+    const client = clientWith(fail);
+    return failureOf([() => client.redeem(fod, sealed, 'transaction-1'),
+      () => client.verifyDetailed(fod)][at]);
+  };
+
+  test.each(WAYS.flatMap(([way, fail]) => [
+    ['TypeError', (message) => new TypeError(message)],
+    ['AbortError', (message) => Object.assign(new Error(message),
+      { name: 'AbortError' })]
+  ].map(([name, make]) => [name, way, fail, make])))(
+    'gives a %s thrown %s as the same object, with the key left out of its ' +
+    'message and its stack', async (name, way, fail, make) => {
+      for (const at of [0, 1]) {
+        const thrown = make(`fetch failed for ${ESCAPED_KEY}`);
+        expect(await thrownBy(fail(thrown), at)).toBe(thrown);
+        expect(thrown.name).toBe(name);
+        expect(thrown.message).toBe('fetch failed for (hidden)');
+        expect(thrown.stack).toContain(': fetch failed for (hidden)\n');
+        expect(thrown.stack).not.toMatch(PART);
+      }
+    });
+
+  test('leaves everything else an error has as it was', async () => {
+    const server = http.createServer((request, response) => {
+      request.resume().on('end', () => {
+        response.writeHead(502);
+        response.end('bad '.repeat(1000));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const agent = new http.Agent({ keepAlive: true });
+    try {
+      let thrown, before;
+      const error = await thrownBy((url, init) =>
+        new Promise((resolve, reject) => {
+          const request = http.request({
+            port: server.address().port, host: '127.0.0.1', method: 'POST', agent
+          }, (res) => {
+            thrown = Object.assign(new Error(`status 502 ${ESCAPED_KEY}`), {
+              config: { data: String(init.body), signal: init.signal },
+              request,
+              response: { status: 502, res },
+              sent: Buffer.from(String(init.body)),
+              cause: new Error(`for ${ESCAPED_KEY}`)
+            });
+            before = Object.getOwnPropertyDescriptors(thrown);
+            reject(thrown);
+          });
+          request.on('error', reject);
+          request.end(String(init.body));
+        }));
+      expect(error).toBe(thrown);
+      expect(error.message).toBe('status 502 (hidden)');
+      const after = Object.getOwnPropertyDescriptors(error);
+      expect(Object.keys(after)).toEqual(Object.keys(before));
+      for (const name of ['config', 'request', 'response', 'sent', 'cause']) {
+        expect(after[name].value).toBe(before[name].value);
+        expect(after[name].enumerable).toBe(true);
+      }
+      expect(error.config.data).toContain(encodeURIComponent(ESCAPED_KEY));
+      expect(error.cause.message).toBe(`for ${ESCAPED_KEY}`);
+      let body = '';
+      for await (const chunk of error.response.res) {
+        body += chunk;
+      }
+      expect(body).toBe('bad '.repeat(1000));
+    } finally {
+      agent.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  test('gives one error thrown by many calls the same text each time',
+    async () => {
+      const plain = new TypeError('fetch failed');
+      const named = new TypeError(
+        `fetch failed for ${ESCAPED_KEY} sealed-result`);
+      const { stack } = plain;
+      for (const sealed of ['sealed-result', 'sealed-result', 'hidden']) {
+        expect(await thrownBy(() => Promise.reject(plain), 0, sealed))
+          .toBe(plain);
+        expect([plain.message, plain.stack]).toEqual(['fetch failed', stack]);
+        await thrownBy(() => Promise.reject(named), 0, sealed);
+        expect(named.message).toBe('fetch failed for (hidden) (hidden)');
+      }
+    });
+
+  test.each(WAYS)('leaves the sealed result and the transaction out of what ' +
+    'the transport throws %s', async (_, fail) => {
+    const message = `no ${ESCAPED_KEY} sealed-result transaction-1`;
+    const thrown = Object.assign(new TypeError(message),
+      { cause: new Error('sealed-result'), status: 502 });
+    expect(await thrownBy(fail(thrown))).toBe(thrown);
+    expect(thrown.message).toBe('no (hidden) (hidden) (hidden)');
+    expect(thrown.stack)
+      .toContain('TypeError: no (hidden) (hidden) (hidden)\n');
+    expect(thrown.cause.message).toBe('sealed-result');
+    expect(thrown.status).toBe(502);
+    const frozen = Object.freeze(new TypeError(message));
+    expect(await thrownBy(fail(frozen))).toBe(frozen);
+    expect(frozen.message).toBe(message);
+    expect(await thrownBy(fail(message))).toBe('no (hidden) (hidden) (hidden)');
+  });
+
+  test('leaves the value of a License Key parameter out of what the ' +
+    'transport throws, whatever the sealed result is', async () => {
+    for (const sealed of ['e', 'license', '=', 'V', 'unrelated']) {
+      const thrown = new TypeError('no license=VISITORKEY9876, there');
+      expect(await thrownBy(() => Promise.reject(thrown), 0, sealed))
+        .toBe(thrown);
+      expect(thrown.message).toContain('(hidden), ');
+      expect(thrown.message + thrown.stack).not.toMatch(/ISI|KEY|987/);
+    }
+  });
+
+  test('leaves out the rest of a License Key parameter\'s value after a part ' +
+    'that is hidden already', async () => {
+    for (const marker of ['(hidden)', '[hidden]']) {
+      const thrown = new TypeError(`no license=${marker},VISITORKEY9876 there`);
+      expect(await thrownBy(() => Promise.reject(thrown), 0, 'unrelated'))
+        .toBe(thrown);
+      expect(thrown.message).toBe('no license=(hidden) there');
+    }
+  });
+
+  test('leaves out a sealed result of one letter', async () => {
+    const thrown = new TypeError('no route');
+    expect(await thrownBy(() => Promise.reject(thrown), 0, 'e')).toBe(thrown);
+    expect(thrown.message).toBe('no rout(hidden)');
+  });
+
+  test('finds the key first where the sealed result overlaps it', async () => {
+    const sealed = ESCAPED_KEY.slice(-3) + ' then';
+    const thrown = new TypeError(`no ${ESCAPED_KEY} then`);
+    await thrownBy(() => Promise.reject(thrown), 0, sealed);
+    expect(thrown.message).toBe('no (hidden) then');
+  });
+
+  test('gives a frozen error as the same object', async () => {
+    const message = `fetch failed ${ESCAPED_KEY}`;
+    const frozen = Object.freeze(new TypeError(message));
+    expect(await thrownBy(() => { throw frozen; })).toBe(frozen);
+    expect(frozen.message).toBe(message);
+    const refusing = Object.defineProperties(new TypeError('x'), {
+      message: { get () { throw new Error('no message'); } },
+      stack: { value: `at ${ESCAPED_KEY}`, writable: true }
+    });
+    expect(await thrownBy(() => { throw refusing; })).toBe(refusing);
+    expect(refusing.stack).toBe('at (hidden)');
+  });
+
+  test('gives what is not an error in the same way', async () => {
+    const thrown = (value) => thrownBy(() => Promise.reject(value));
+    const plain = { message: `no ${ESCAPED_KEY}`, status: 502 };
+    expect(await thrown(plain)).toBe(plain);
+    expect(plain).toEqual({ message: 'no (hidden)', status: 502 });
+    expect(await thrown(`no ${ESCAPED_KEY}`)).toBe('no (hidden)');
+    expect(await thrown(null)).toBe(null);
+    expect(await thrown(502)).toBe(502);
+  });
+
+  test('leaves the key out of util.inspect and JSON.stringify', () => {
+    const client = clientWith(fakeFetch(() => response(200, '{}')));
+    expect(util.inspect(client, { depth: null })).not.toMatch(PART);
+    expect(JSON.stringify(client)).not.toMatch(PART);
   });
 });

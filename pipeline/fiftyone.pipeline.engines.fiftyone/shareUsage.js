@@ -325,8 +325,9 @@ class ShareUsage extends Engine {
         }
       }
     } catch (err) {
-      this._log('error', 'Usage sharing could not record a request. ' +
-        (err && err.stack ? err.stack : err));
+      this._log('error', flowData.textToLog(
+        'Usage sharing could not record a request. ' +
+        (err && err.stack ? err.stack : err), err, this));
     }
   }
 
@@ -398,8 +399,9 @@ class ShareUsage extends Engine {
         if (isNaN(sequence) === false) {
           data.sequence = sequence;
         } else {
-          this._log('error',
-            `The value '${value}' could not be parsed to an integer.`);
+          const text =
+            `The value '${value}' could not be parsed to an integer.`;
+          this._log('error', flowData.textToLog(text, undefined, this));
         }
       } else {
         // Check if we can send this piece of evidence

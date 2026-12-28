@@ -37,7 +37,7 @@ const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const { HMAC_SHA256 } = require('./verify');
-const { format, loggable } = require('./format');
+const { asItIs, format, loggable } = require('./format');
 const C = require('./constants');
 
 /**
@@ -222,8 +222,8 @@ class AgentSignatureElement extends FlowElement {
     }
     this._cardsByKeyUrl = null;
 
-    // The key ids a shared secret warning has been written for, as logged, and
-    // when the first of them was, by the monotonic clock.
+    // The key ids a shared secret warning has been written for, each cut as in a
+    // log line, and when the first of them was, by the monotonic clock.
     this._sharedSecretKeys = new Set();
     this._sharedSecretSince = 0;
 
@@ -289,6 +289,9 @@ class AgentSignatureElement extends FlowElement {
    * @param {FlowData} flowData The flow data being processed.
    */
   async checkSignature (flowData) {
+    // Gives a text as the elements of the request's pipeline change it.
+    const textToLog = (text) => flowData.textToLog(text, undefined, this);
+
     // A real request made through Evidence.addFromRequest carries the method,
     // path and query on the request view, not where evidence get reads them
     // directly, so a value absent there is looked for on the view, under the
@@ -341,8 +344,9 @@ class AgentSignatureElement extends FlowElement {
       allowInlineDirectory: this.allowInlineDirectory,
       findCardInRegistries: (keyUrl, budget) =>
         this.findCardInRegistries(keyUrl, budget),
+      textToLog,
       reportUnsupportedAlgorithm: (algorithm, keyId) =>
-        this.reportSharedSecret(algorithm, keyId)
+        this.reportSharedSecret(algorithm, keyId, textToLog)
     });
     this.setProperties(flowData, propertiesOf(outcome));
 
@@ -460,26 +464,28 @@ class AgentSignatureElement extends FlowElement {
    *
    * @param {string} algorithm The algorithm the signature was made with.
    * @param {string} keyId The key id the signature named.
+   * @param {function(string): string} [textToLog] Gives the text of the key id
+   * to log, before it is cut. It is logged as it is without one.
    */
-  reportSharedSecret (algorithm, keyId) {
+  reportSharedSecret (algorithm, keyId, textToLog = asItIs) {
     if (algorithm !== HMAC_SHA256) {
       return;
     }
-    const logged = loggable(keyId);
+    const known = loggable(keyId);
     const now = this.monotonicClock();
     if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
       this._sharedSecretKeys.clear();
     }
     const warns = this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
-      !this._sharedSecretKeys.has(logged);
+      !this._sharedSecretKeys.has(known);
     if (warns) {
       if (this._sharedSecretKeys.size === 0) {
         this._sharedSecretSince = now;
       }
-      this._sharedSecretKeys.add(logged);
+      this._sharedSecretKeys.add(known);
     }
-    this._log(warns ? 'warn' : 'debug',
-      format(C.MESSAGE_SHARED_SECRET, algorithm, logged));
+    this._log(warns ? 'warn' : 'debug', format(
+      C.MESSAGE_SHARED_SECRET, algorithm, loggable(textToLog(keyId))));
   }
 
   /**

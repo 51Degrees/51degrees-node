@@ -639,7 +639,9 @@ redeemed.humanConfidence // on success, with a licence key valid for
                       //   Human Confidence: 'High', 'Medium', 'Low'
                       //   or 'Absent'
 redeemed.humanConfidenceRaw // the humanConfidence word as sent
-redeemed.humanConfidenceNullReason // why humanConfidence is not present
+redeemed.humanConfidenceNullReason // why humanConfidence is not present,
+                      //   without the sealed result, the transaction, or the
+                      //   License Key
 redeemed.context      // ContextResult: 'verified', 'mismatch', 'nocontext',
                       // 'misconfigured', 'invaliddate', 'notcheckable',
                       // 'expired', 'replayed', 'unreadable', 'unconfirmed'
@@ -655,7 +657,8 @@ redeemed.factors      // on a mismatch, on a misconfigured result where the
 redeemed.verifiedAt   // Date, on the redeemed and expired outcomes
 redeemed.secondsSinceVerified
 redeemed.statusCode   // 200, or 503 for 'unconfirmed', which may be retried
-redeemed.raw          // the body as received
+redeemed.raw          // the body as received, without the License Key, and
+                      //   with the null reason as above
 redeemed.toJSON()     // the cloud's own response shape, for relaying to a page
 ```
 
@@ -714,7 +717,11 @@ a host that does not offer the creator context raises `DidNotSupportedError`
 `statusCode` and `body`. A 200 whose body is not a JSON object, or holds
 neither `status` nor `context`, raises nothing. Its `status` and `context`
 are `unreadable` and its `signature` is `unknown`. A transport failure raises
-the error `fetch` raised.
+the error `fetch` raised, as the same object, with the License Key, the sealed
+result, and the transaction left out of its message and its stack, where those can
+be set. The value of any License Key parameter in them, such as `license=`, is
+left out too. The License Key, the sealed result, and the transaction are left out
+of the messages the client writes itself.
 
 ## Redeeming Human Confidence on your server
 
@@ -752,8 +759,9 @@ whose `humanConfidenceSource` isn't `Passive` or `Active`, is `unreadable`.
 a request, as a sealed result redeems once, and never follows a redirect. Any
 other status code, a redirect included, or a request that doesn't complete,
 raises a `DidClientError` whose message names the endpoint and holds none of
-the sealed result, the transaction or the License Key. The endpoint is the
-`endpoint` option, else `_51DEGREES_CLOUD_ENDPOINT`, else
+the sealed result, the transaction or the License Key. An error your `fetch`
+raises while the body is read is given as `DidClient` gives one. The endpoint
+is the `endpoint` option, else `_51DEGREES_CLOUD_ENDPOINT`, else
 `https://cloud.51degrees.com/api/v4/`.
 
 ## Verifying in a browser

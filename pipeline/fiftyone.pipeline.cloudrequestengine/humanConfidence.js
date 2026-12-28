@@ -101,6 +101,82 @@ const hidden = '[hidden]';
 const defaultLifetimeMs = 10 * 60 * 1000;
 const defaultLimit = 10000;
 
+// The names a sealed result, a transaction, and the transaction's older name
+// come under in Evidence.
+const secretNames = ['humanconfidence', 'transaction', 'challenge'];
+
+/**
+ * The Evidence a Flow Data holds, what an element in the Pipeline accepts
+ * first and what none accepts after it.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {object[]} the values by key
+ */
+function storesOf (evidence) {
+  // An older fiftyone.pipeline.core throws unaccepted evidence away.
+  return typeof evidence.getUnaccepted === 'function'
+    ? [evidence.getAll(), evidence.getUnaccepted()]
+    : [evidence.getAll()];
+}
+
+/**
+ * The name an evidence key sends, being the text after its first dot, or
+ * the whole key where there is no dot, in lower case.
+ *
+ * @param {string} key the evidence key
+ * @returns {string} the name
+ */
+function fieldName (key) {
+  const separatorIndex = key.indexOf('.');
+  return (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
+    .toLowerCase();
+}
+
+/**
+ * A value as text.
+ *
+ * @param {*} value the value
+ * @returns {string|undefined} the text, or undefined for no value or one that
+ * can't be made text
+ */
+function textOf (value) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  try {
+    return String(value);
+  } catch (failure) {
+    return undefined;
+  }
+}
+
+/**
+ * Every sealed result, transaction, and challenge Evidence holds that isn't
+ * blank, under any prefix and in any letter case.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {string[]} the values
+ */
+function secretsIn (evidence) {
+  return storesOf(evidence).flatMap((store) => Object.entries(store))
+    .filter(([key]) => secretNames.includes(fieldName(key)))
+    .map(([, value]) => textOf(value))
+    .filter((text) => text !== undefined && !blank.test(text));
+}
+
+/**
+ * Every sealed result, transaction, and challenge in the fields a call sends.
+ *
+ * @param {object} fields the values by field name
+ * @returns {string[]} the values
+ */
+function secretsAmong (fields) {
+  return Object.entries(fields)
+    .filter(([name]) => secretNames.includes(name.toLowerCase()))
+    .map(([, value]) => textOf(value))
+    .filter((text) => text !== undefined);
+}
+
 /**
  * The value of an Evidence key, looked for in any letter case, whether an
  * element in the Pipeline accepts the key or not.
@@ -110,11 +186,7 @@ const defaultLimit = 10000;
  * @returns {*} the value, or undefined
  */
 function evidenceValue (evidence, key) {
-  // An older fiftyone.pipeline.core throws unaccepted evidence away.
-  const unaccepted = typeof evidence.getUnaccepted === 'function'
-    ? evidence.getUnaccepted()
-    : {};
-  for (const store of [evidence.getAll(), unaccepted]) {
+  for (const store of storesOf(evidence)) {
     for (const name of Object.keys(store)) {
       if (name.toLowerCase() === key) {
         return store[name];
@@ -153,10 +225,7 @@ function sealedResult (evidence) {
  * @returns {string|undefined} the page, or undefined for none
  */
 function pageOf (evidence) {
-  const value = evidenceValue(evidence, pageEvidence);
-  return value === undefined || value === null || value === ''
-    ? undefined
-    : String(value);
+  return textOf(evidenceValue(evidence, pageEvidence)) || undefined;
 }
 
 /**
@@ -206,11 +275,21 @@ class Transactions {
    * @returns {boolean} true where a transaction is kept for the page
    */
   holds (page) {
-    if (page === undefined) {
-      return false;
-    }
+    return this.peek(page) !== undefined;
+  }
+
+  /**
+   * The transaction kept for a page, leaving it kept.
+   *
+   * @param {string|undefined} page the page
+   * @returns {string|undefined} the transaction, or undefined where none is
+   * kept for the page or it has expired
+   */
+  peek (page) {
     const entry = this.kept.get(page);
-    return entry !== undefined && entry.expires >= Date.now();
+    return entry === undefined || entry.expires < Date.now()
+      ? undefined
+      : entry.transaction;
   }
 
   /**
@@ -221,15 +300,9 @@ class Transactions {
    * kept for the page
    */
   take (page) {
-    if (page === undefined) {
-      return undefined;
-    }
-    const entry = this.kept.get(page);
-    if (entry === undefined) {
-      return undefined;
-    }
+    const transaction = this.peek(page);
     this.kept.delete(page);
-    return entry.expires < Date.now() ? undefined : entry.transaction;
+    return transaction;
   }
 
   /**
@@ -246,61 +319,6 @@ class Transactions {
       this.kept.delete(page);
     }
   }
-}
-
-/**
- * Replaces each secret in a text, as written and URL encoded, in upper or
- * lower case, so a log entry or an error message holds none of it.
- *
- * @param {string} text the text
- * @param {Array<string|undefined>} withheld the values to leave out
- * @returns {string} the text without them
- */
-function hide (text, withheld) {
-  const forms = [];
-  for (const secret of withheld) {
-    if (typeof secret === 'string' && secret !== '') {
-      forms.push(secret, encodeURIComponent(secret));
-    }
-  }
-  // Longer forms first, so a secret inside another is not left in part.
-  forms.sort((a, b) => b.length - a.length);
-  return replaceForms(String(text), forms, hidden);
-}
-
-/**
- * The text with each form replaced, in upper or lower case. The forms are
- * searched for and not made into an expression, because a sealed result can
- * be any length, and the error for an expression that is too long quotes
- * all of it.
- *
- * @param {string} text the text
- * @param {string[]} forms the forms to find, none of them empty, the ones to
- * find first before the others
- * @param {string} replacement what to write in place of each
- * @returns {string} the text without them
- */
-function replaceForms (text, forms, replacement) {
-  // Only A to Z change, so each character stays at the same place.
-  const lower = (value) =>
-    value.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-  let result = text;
-  for (const form of forms) {
-    const within = lower(result);
-    const sought = lower(form);
-    let kept = '';
-    let from = 0;
-    let at = within.indexOf(sought);
-    while (at !== -1) {
-      kept += result.slice(from, at) + replacement;
-      from = at + sought.length;
-      at = within.indexOf(sought, from);
-    }
-    if (from > 0) {
-      result = kept + result.slice(from);
-    }
-  }
-  return result;
 }
 
 /**
@@ -493,10 +511,12 @@ module.exports = {
   notRedeemedValue,
   notRedeemedReasons,
   hidden,
+  fieldName,
+  secretsIn,
+  secretsAmong,
   sealedResult,
   pageOf,
   Transactions,
-  hide,
   noteNotRedeemed,
   notRedeemedReason,
   errorsNameValue,

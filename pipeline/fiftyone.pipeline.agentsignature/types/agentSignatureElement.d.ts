@@ -137,8 +137,10 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      *
      * @param {string} algorithm The algorithm the signature was made with.
      * @param {string} keyId The key id the signature named.
+     * @param {function(string): string} [textToLog] Gives the text of the key id
+     * to log, before it is cut. It is logged as it is without one.
      */
-    reportSharedSecret(algorithm: string, keyId: string): void;
+    reportSharedSecret(algorithm: string, keyId: string, textToLog?: (arg0: string) => string): void;
     /**
      * Read every configured registry and the cards it lists, one after another,
      * sharing one time limit, into a map from the address a card's keys are at to

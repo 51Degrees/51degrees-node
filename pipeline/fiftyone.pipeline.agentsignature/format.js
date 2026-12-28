@@ -83,7 +83,18 @@ function format (template, ...values) {
   });
 }
 
+/**
+ * A text as it is, for a log line written with no request to hand.
+ *
+ * @param {string} text The text.
+ * @returns {string} The same text.
+ */
+function asItIs (text) {
+  return text;
+}
+
 module.exports = {
+  asItIs,
   format,
   loggable
 };
