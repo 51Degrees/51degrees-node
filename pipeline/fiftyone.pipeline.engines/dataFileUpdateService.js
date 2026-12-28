@@ -34,6 +34,8 @@ const { LicenseKeys } = require('fiftyone.pipeline.core');
 
 const minToMs = (min) => min * 60000;
 
+const DayMilliseconds = 86400000;
+
 // The longest delay setTimeout accepts. A longer one fires straight away.
 const MaximumTimerMilliseconds = 2147483647;
 
@@ -328,30 +330,80 @@ const whenReadable = function (file, whenDone) {
 };
 
 /**
+ * A published date, or undefined where the value given is not one. A date
+ * that is not set is at or before 1970.
+ *
+ * @param {*} value the value a data file gives
+ * @returns {Date | undefined} the date
+ */
+const validDate = function (value) {
+  return value instanceof Date && value.getTime() > 0 ? value : undefined;
+};
+
+/**
+ * The published date of the data an engine has loaded. An engine that has
+ * loaded none yet gives undefined for its date, and the date is then the
+ * one in the header of the file at the path.
+ *
+ * @param {DataFile} dataFile the data file
+ * @returns {Date | undefined} the date, or undefined where it isn't known
+ */
+const datePublished = function (dataFile) {
+  try {
+    const loaded = dataFile.getDatePublished();
+    if (loaded === undefined &&
+      typeof dataFile.getDatePublishedFromFile === 'function') {
+      return validDate(dataFile.getDatePublishedFromFile(dataFile.path));
+    }
+    return validDate(loaded);
+  } catch (e) {
+    // No published date is known.
+    return undefined;
+  }
+};
+
+/**
  * The value for the If-Modified-Since header of a request for new data. It
- * is the published date of the data file, or the last time the file at its
- * path changed where the data file has no published date. The date is an
- * HTTP date, as RFC 9110 section 5.6.7 sets.
+ * is the published date of the data, as an HTTP date, as RFC 9110 section
+ * 5.6.7 sets.
  *
  * @param {DataFile} dataFile the data file being updated
- * @returns {string | undefined} the header value, or undefined where there
- * is no date to send
+ * @returns {string | undefined} the header value, or undefined where the
+ * published date isn't known, when the header is not sent
  */
 const ifModifiedSince = function (dataFile) {
-  try {
-    const published = dataFile.getDatePublished();
-    if (published instanceof Date && published.getTime() > 0) {
-      return published.toUTCString();
-    }
-  } catch (e) {
-    // The data file has no published date.
+  const published = datePublished(dataFile);
+  return published && published.toUTCString();
+};
+
+/**
+ * Whether the file at the path of a data file was published on a later day
+ * than the data the engine has loaded. A published date has no time, so the
+ * dates are compared as days. It is also true where there is nothing to
+ * compare, because the engine has no way to read the date in a file, has
+ * loaded no data, or has loaded data with no published date.
+ *
+ * @param {DataFile} dataFile the data file
+ * @returns {boolean} true if the file is to be loaded
+ * @throws {Error} where the date in the file cannot be read
+ */
+const isFileNewer = function (dataFile) {
+  if (typeof dataFile.getDatePublishedFromFile !== 'function') {
+    return true;
   }
-  try {
-    return fs.statSync(dataFile.path).mtime.toUTCString();
-  } catch (e) {
-    // There is no file to take a date from.
+  const inFile = validDate(dataFile.getDatePublishedFromFile(dataFile.path));
+  if (!inFile) {
+    throw new Error("The file at '" + dataFile.path +
+      "' has no published date.");
   }
-  return undefined;
+  let loaded;
+  try {
+    loaded = validDate(dataFile.getDatePublished());
+  } catch (e) {
+    // The loaded data has no published date.
+  }
+  const day = (date) => Math.floor(date.getTime() / DayMilliseconds);
+  return !loaded || day(inFile) > day(loaded);
 };
 
 // The timer and the watcher below hold the update service and the data file
@@ -747,12 +799,18 @@ class DataFileUpdateService {
   }
 
   /**
-   * Method that updates a datafile when it is due an update
+   * Method that updates a datafile when it is due an update. New data is
+   * requested from the update URL, whatever the autoUpdate setting. Where
+   * there is no update URL, or it is the Distributor's and there is no
+   * License Key, an update an application asks for checks the file at the
+   * data file's path instead, and loads it where it was published later than
+   * the data in use.
    *
    * @param {DataFile} dataFile the datafile to update
    * @param {boolean} [automatic] true where the update is one the service
    * started itself, on start-up or when the polling interval has passed,
-   * and not one an application asked for. Only the log messages differ.
+   * and not one an application asked for. The log messages differ, and
+   * one the service started does not check the file at the path.
    * @returns {boolean | void} returns false if already updating
    * or request failed
    */
@@ -771,14 +829,73 @@ class DataFileUpdateService {
 
     this.log('info', 'Checking for update');
 
-    // A check with no update URL has nowhere to look, so there is nothing
-    // to do and the check is reported as not needed.
-    if (!dataFile.updateUrl) {
-      this.fail(dataFile, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
-      return false;
+    const updateUrl = dataFile.noKeyForUpdates
+      ? undefined
+      : dataFile.updateUrl;
+    if (updateUrl) {
+      return this.requestUpdate(dataFile, updateUrl);
     }
 
-    return this.requestUpdate(dataFile, dataFile.updateUrl);
+    if (dataFile.path && !dataFile.automaticUpdate) {
+      this.checkFileInPlace(dataFile);
+      return;
+    }
+
+    // With no update URL and no file to check there is nowhere to look, so
+    // there is nothing to do and the check is reported as not needed.
+    this.fail(dataFile, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+    return false;
+  }
+
+  /**
+   * Checks the file at the path of a data file, and refreshes the engine
+   * from it where it was published later than the data in use. The file is
+   * read up to RefreshTries times, RefreshRetryMilliseconds apart, as a
+   * refresh is, and only the last failure is logged.
+   *
+   * @param {DataFile} dataFile the data file being updated
+   */
+  checkFileInPlace (dataFile) {
+    const service = this;
+    let tries = 0;
+    const attempt = function () {
+      tries++;
+      let opened = false;
+      let newer;
+      try {
+        fs.closeSync(fs.openSync(dataFile.path, 'r'));
+        opened = true;
+        newer = isFileNewer(dataFile);
+      } catch (e) {
+        if (tries < RefreshTries) {
+          setTimeout(attempt, RefreshRetryMilliseconds);
+          return;
+        }
+        // A file that doesn't open is a refresh that failed. The date in
+        // one that does open has a message and a status of its own.
+        service.log('error', opened
+          ? checkErrorText('An error occurred when reading the header of a ' +
+            "new data file for engine '" + engineName(dataFile) + "' after " +
+            tries + ' tries.', e)
+          : refreshErrorText(dataFile, tries, e));
+        service.fail(dataFile, opened
+          ? AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR
+          : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+        return;
+      }
+      if (!newer) {
+        service.fail(dataFile, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+        return;
+      }
+      refreshFromFile(service, dataFile, function (refreshed) {
+        dataFile.updating = false;
+        service.complete(dataFile, refreshed
+          ? AutoUpdateStatus.AUTO_UPDATE_SUCCESS
+          : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+        service.checkNextUpdate(dataFile);
+      });
+    };
+    attempt();
   }
 
   /**

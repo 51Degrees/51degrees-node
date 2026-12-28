@@ -50,3 +50,17 @@ describe('swigDateToDate', () => {
     expect(date.getTime()).toBeLessThanOrEqual(0);
   });
 });
+
+describe('swigDateToPublished', () => {
+  test('is the day given, at midnight UTC', () => {
+    expect(swigHelpers.swigDateToPublished(swigDate(2028, 2, 29)))
+      .toEqual(new Date(Date.UTC(2028, 1, 29)));
+  });
+
+  test.each([
+    [0, 0, 0], [2026, 2, 30], [2026, 13, 1], [2026, 0, 1], [2026, 1, 0]
+  ])('refuses %i-%i-%i, which is not a day', (year, month, day) => {
+    expect(() => swigHelpers.swigDateToPublished(swigDate(year, month, day)))
+      .toThrow('The published date in the data file is not a date.');
+  });
+});

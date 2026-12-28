@@ -168,11 +168,6 @@ describe('the product the data update service asks for', () => {
       const dataFile = registeredDataFile(local, standIn.url);
       expect(dataFile.flowElement.engine).toBeUndefined();
       fs.copyFileSync(file, local);
-      // With no engine, the update service takes the date of the local
-      // file as the date of its data, so the copy is given the date the
-      // data was published.
-      const published = DataUpdateStandIn.readPublished(file);
-      fs.utimesSync(local, published, published);
 
       expect(dataFile.getUpdateProduct()).toBe(product);
       expect(await updateOnStart(dataFile))

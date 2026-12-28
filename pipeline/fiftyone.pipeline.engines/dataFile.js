@@ -65,7 +65,14 @@ class DataFile {
    * @param {boolean} options.download should the datafile be
    * downloaded or stored in memory
    * @param {Function} options.getDatePublished function for getting
-   * the published date of the datafile
+   * the published date of the data in use, or undefined where none has been
+   * loaded yet
+   * @param {function(string): Date} [options.getDatePublishedFromFile]
+   * reads the published date in the header of the datafile at a path without
+   * loading the file, and throws where it cannot
+   * @param {boolean} [options.noKeyForUpdates] whether the update url is one
+   * that needs a license key and there is none. Nothing is then requested
+   * from it, as if there was no update url
    * @param {Function} options.getNextUpdate function for getting the
    * next available update from the datafile
    * @param {boolean} options.verifyIfModifiedSince whether to check
@@ -99,6 +106,8 @@ class DataFile {
       decompress = true,
       download = true,
       getDatePublished,
+      getDatePublishedFromFile,
+      noKeyForUpdates = false,
       getNextUpdate,
       verifyIfModifiedSince = true,
       updateOnStart = false,
@@ -121,6 +130,8 @@ class DataFile {
     this.decompress = decompress;
     this.download = download;
     this.getDatePublished = getDatePublished;
+    this.getDatePublishedFromFile = getDatePublishedFromFile;
+    this.noKeyForUpdates = noKeyForUpdates;
     this.getNextUpdate = getNextUpdate;
     this.verifyIfModifiedSince = verifyIfModifiedSince;
     this.updateOnStart = updateOnStart;

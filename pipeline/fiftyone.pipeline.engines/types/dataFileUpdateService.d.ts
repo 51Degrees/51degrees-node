@@ -56,9 +56,10 @@ declare class DataFileUpdateService {
     log(level: string, message: any): void;
     /**
      * Reports how an update ended, to the listeners of 'updateComplete' and
-     * to the data file's own onUpdateComplete function, if it has one. An
-     * error thrown by any of them is logged, goes no further, and the
-     * callbacks after it are not called.
+     * to the data file's own onUpdateComplete function, if it has one, then
+     * reports each file watcher event that arrived while the data file was
+     * updating as in progress. An error thrown by any of them is logged, goes
+     * no further, and the callbacks after it are not called.
      *
      * @param {DataFile} dataFile the data file the update was for
      * @param {string} status one of the AutoUpdateStatus values
@@ -108,23 +109,40 @@ declare class DataFileUpdateService {
      */
     fail(dataFile: DataFile, status: string): void;
     /**
-     * Method that updates a datafile when it is due an update
+     * Method that updates a datafile when it is due an update. New data is
+     * requested from the update URL, whatever the autoUpdate setting. Where
+     * there is no update URL, or it is the Distributor's and there is no
+     * License Key, an update an application asks for checks the file at the
+     * data file's path instead, and loads it where it was published later than
+     * the data in use.
      *
      * @param {DataFile} dataFile the datafile to update
      * @param {boolean} [automatic] true where the update is one the service
      * started itself, on start-up or when the polling interval has passed,
-     * and not one an application asked for. Only the log messages differ.
+     * and not one an application asked for. The log messages differ, and
+     * one the service started does not check the file at the path.
      * @returns {boolean | void} returns false if already updating
      * or request failed
      */
     updateDataFile(dataFile: DataFile, automatic?: boolean): boolean | void;
     /**
+     * Checks the file at the path of a data file, and refreshes the engine
+     * from it where it was published later than the data in use. The file is
+     * read up to RefreshTries times, RefreshRetryMilliseconds apart, as a
+     * refresh is, and only the last failure is logged.
+     *
+     * @param {DataFile} dataFile the data file being updated
+     */
+    checkFileInPlace(dataFile: DataFile): void;
+    /**
      * Asks the data update service for new data and applies what it sends.
      * License keys that hold several products get a list of the products in
      * place of the data. The request is then sent again, once, with the
-     * product of the loaded data file added. A response that sends the
-     * request on to another address is followed, and the address that
-     * answers is then the URL of the request.
+     * product of the loaded data file added. A request whose URL names a
+     * product already, as it does when one is configured for the data file,
+     * is sent once, and a list of products in answer to it is an error.
+     * A response that sends the request on to another address is followed,
+     * and the address that answers is then the URL of the request.
      *
      * @param {DataFile} dataFile the data file being updated
      * @param {string} updateUrl the URL to ask
