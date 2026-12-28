@@ -461,9 +461,9 @@ const watchersToClose = new FinalizationRegistry(
   (watchers) => watchers.forEach((watcher) => watcher.close()));
 
 // What each update service keeps for its data files, by data file: the
-// watchers it started, so that they can be closed before then, the last
-// timer it set, and whether it has stopped, so that it schedules and watches
-// nothing more.
+// watchers it started, so that they can be closed before then, and the path
+// they watch, the last timer it set, and whether it has stopped, so that it
+// schedules and watches nothing more.
 const stateOf = new WeakMap();
 
 /**
@@ -471,8 +471,8 @@ const stateOf = new WeakMap();
  *
  * @param {DataFileUpdateService} service the update service
  * @param {DataFile} dataFile the data file
- * @returns {{stopped: boolean, watchers: Array, timer: object}} what it
- * keeps
+ * @returns {{stopped: boolean, watchers: Array, watchedPath: string,
+ * timer: object}} what it keeps
  */
 const stateFor = function (service, dataFile) {
   if (!stateOf.has(service)) {
@@ -599,7 +599,13 @@ const watchedPaths = function (file) {
 const watchDataFile = function (serviceRef, dataFileRef) {
   const watched = dataFileRef.deref();
   const service = serviceRef.deref();
-  if (!watched || (service && stateFor(service, watched).stopped)) {
+  if (!watched) {
+    return;
+  }
+  const state = service && stateFor(service, watched);
+  // A data file registered again is watched already.
+  if (state && (state.stopped ||
+    (state.watchers.length > 0 && state.watchedPath === watched.path))) {
     return;
   }
   const watchers = [];
@@ -641,7 +647,8 @@ const watchDataFile = function (serviceRef, dataFileRef) {
   });
   if (service) {
     service.log('info', 'Creating file system watcher');
-    stateFor(service, watched).watchers.push(...watchers);
+    state.watchers.push(...watchers);
+    state.watchedPath = watched.path;
   }
   watchersToClose.register(watched, watchers);
 };

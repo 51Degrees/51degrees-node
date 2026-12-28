@@ -169,7 +169,8 @@ declare class DataFileUpdateService {
      * build failed there is no Pipeline to keep up to date, so the timers and
      * the watchers this service started for it are stopped. A check still
      * running ends by itself, and no other follows it. A data file that
-     * another Pipeline already had goes on being checked for that one.
+     * another Pipeline has too, from before this build or since, goes on being
+     * checked for that one.
      *
      * @param {Pipeline} pipeline the Pipeline
      * @param {boolean} succeeded true where the caller is given the Pipeline

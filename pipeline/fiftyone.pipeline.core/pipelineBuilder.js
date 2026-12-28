@@ -91,6 +91,16 @@ function startUpEnded (pipeline, succeeded) {
 }
 
 /**
+ * Handles the failures of what a build that has failed no longer waits for,
+ * because one that nothing handles ends the process.
+ *
+ * @param {Array<Promise>} tasks the start-up promises
+ */
+function ignoreFailures (tasks) {
+  tasks.forEach((task) => Promise.resolve(task).catch(() => {}));
+}
+
+/**
  * Builds a Pipeline and waits for its Flow Elements to start.
  *
  * @param {PipelineBuilder} builder the builder
@@ -105,8 +115,7 @@ async function whenStarted (builder, build) {
   try {
     pipeline = build();
   } catch (e) {
-    // The build has failed already, so what had started is not waited for.
-    tasks.forEach((task) => task.catch(() => {}));
+    ignoreFailures(tasks);
     if (tasks.pipeline) {
       startUpEnded(tasks.pipeline, false);
     }
@@ -124,6 +133,9 @@ async function whenStarted (builder, build) {
     }
     succeeded = true;
   } finally {
+    if (!succeeded) {
+      ignoreFailures(tasks);
+    }
     startUpEnded(pipeline, succeeded);
   }
   return pipeline;
