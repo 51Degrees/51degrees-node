@@ -71,6 +71,64 @@ function moveUsageSharingLast (flowElements) {
   return result;
 }
 
+// The list a builder is collecting the start-up promises of its Pipeline's
+// Flow Elements in, while it builds one it waits for.
+const startUpTasksOf = new WeakMap();
+
+/**
+ * Ends the wait for a Pipeline to start. What starts later reports its own
+ * failure, and a failed build leaves no data file being kept up to date.
+ *
+ * @param {Pipeline} pipeline the Pipeline
+ * @param {boolean} succeeded true where the caller is given the Pipeline
+ */
+function startUpEnded (pipeline, succeeded) {
+  pipeline.startUpTasks = undefined;
+  const service = pipeline.dataFileUpdateService;
+  if (service && typeof service.buildEnded === 'function') {
+    service.buildEnded(pipeline, succeeded);
+  }
+}
+
+/**
+ * Builds a Pipeline and waits for its Flow Elements to start.
+ *
+ * @param {PipelineBuilder} builder the builder
+ * @param {function(): Pipeline} build builds the Pipeline
+ * @returns {Promise<Pipeline>} the Pipeline, rejected where a Flow Element
+ * failed to start
+ */
+async function whenStarted (builder, build) {
+  const tasks = [];
+  let pipeline;
+  startUpTasksOf.set(builder, tasks);
+  try {
+    pipeline = build();
+  } catch (e) {
+    // The build has failed already, so what had started is not waited for.
+    tasks.forEach((task) => task.catch(() => {}));
+    if (tasks.pipeline) {
+      startUpEnded(tasks.pipeline, false);
+    }
+    throw e;
+  } finally {
+    startUpTasksOf.delete(builder);
+  }
+  let succeeded = false;
+  try {
+    // A Flow Element may start something more while the others start.
+    for (let from = 0; from < tasks.length;) {
+      const waiting = tasks.slice(from);
+      from = tasks.length;
+      await Promise.all(waiting);
+    }
+    succeeded = true;
+  } finally {
+    startUpEnded(pipeline, succeeded);
+  }
+  return pipeline;
+}
+
 /**
  * A PipelineBuilder generates a Pipeline object
  * Before construction of the Pipeline, FlowElements are added to it
@@ -218,7 +276,33 @@ class PipelineBuilder {
     return new Pipeline(
       flowElements,
       this.getSuppressProcessExceptions(config),
-      this.dataFileUpdateService);
+      this.dataFileUpdateService,
+      startUpTasksOf.get(this));
+  }
+
+  /**
+   * Create a pipeline from a JSON configuration, as buildFromConfiguration
+   * does, and wait for it to start, as buildAsync does.
+   *
+   * @param {object} config a JSON configuration object
+   * @returns {Promise<Pipeline>} the constructed pipeline, once started
+   * @throws {Error} what buildFromConfiguration and buildAsync throw
+   */
+  async buildFromConfigurationAsync (config) {
+    return whenStarted(this, () => this.buildFromConfiguration(config));
+  }
+
+  /**
+   * Create a pipeline from a JSON configuration file, as
+   * buildFromConfigurationFile does, and wait for it to start, as buildAsync
+   * does.
+   *
+   * @param {string} configPath path to a JSON configuration file
+   * @returns {Promise<Pipeline>} the constructed pipeline, once started
+   * @throws {Error} what buildFromConfigurationFile and buildAsync throw
+   */
+  async buildFromConfigurationFileAsync (configPath) {
+    return whenStarted(this, () => this.buildFromConfigurationFile(configPath));
   }
 
   /**
@@ -396,7 +480,9 @@ class PipelineBuilder {
   }
 
   /**
-   * Build the pipeline from the flowElements that have been added
+   * Build the pipeline from the flowElements that have been added. It is
+   * returned before its Flow Elements have finished starting, so a failure
+   * to start is only logged. Use buildAsync to get it as an error.
    *
    * @returns {Pipeline} The constructed Pipeline
    */
@@ -405,7 +491,24 @@ class PipelineBuilder {
     return new Pipeline(
       this.flowElements,
       this.suppressProcessExceptions,
-      this.dataFileUpdateService);
+      this.dataFileUpdateService,
+      startUpTasksOf.get(this));
+  }
+
+  /**
+   * Build the pipeline as build does, and wait for its Flow Elements to
+   * start. The build fails where the cloud service refuses the Cloud Request
+   * Engine's discovery, for example for a Resource Key it does not know, and
+   * where the update of a data file on start-up fails. A cloud service that
+   * cannot be reached does not fail it, because the first request tries
+   * again.
+   *
+   * @returns {Promise<Pipeline>} the constructed Pipeline, once started
+   * @throws {Error} the error of the first Flow Element that failed to start,
+   * which is not logged, and any error build throws
+   */
+  async buildAsync () {
+    return whenStarted(this, () => this.build());
   }
 }
 

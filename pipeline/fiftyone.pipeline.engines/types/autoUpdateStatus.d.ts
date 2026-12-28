@@ -1,6 +1,7 @@
 export let AUTO_UPDATE_SUCCESS: string;
 export let AUTO_UPDATE_HTTPS_ERR: string;
 export let AUTO_UPDATE_NOT_NEEDED: string;
+export let AUTO_UPDATE_NO_CONFIGURATION: string;
 export let AUTO_UPDATE_IN_PROGRESS: string;
 export let AUTO_UPDATE_MASTER_FILE_CANT_RENAME: string;
 export let AUTO_UPDATE_ERR_429_TOO_MANY_ATTEMPTS: string;

@@ -7,10 +7,12 @@ export let Lru: typeof import("./lru");
 export let LruCache: typeof import("./lruCache");
 export let MissingPropertyService: typeof import("./missingPropertyService");
 export let DataFileUpdateService: typeof import("./dataFileUpdateService");
+export let DataUpdateError: typeof import("./dataUpdateError");
 export let AutoUpdateStatus: {
     AUTO_UPDATE_SUCCESS: string;
     AUTO_UPDATE_HTTPS_ERR: string;
     AUTO_UPDATE_NOT_NEEDED: string;
+    AUTO_UPDATE_NO_CONFIGURATION: string;
     AUTO_UPDATE_IN_PROGRESS: string;
     AUTO_UPDATE_MASTER_FILE_CANT_RENAME: string;
     AUTO_UPDATE_ERR_429_TOO_MANY_ATTEMPTS: string;

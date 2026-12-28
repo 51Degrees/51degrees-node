@@ -31,6 +31,7 @@ module.exports = {
   LruCache: require('./lruCache'),
   MissingPropertyService: require('./missingPropertyService'),
   DataFileUpdateService: require('./dataFileUpdateService'),
+  DataUpdateError: require('./dataUpdateError'),
   AutoUpdateStatus: require('./autoUpdateStatus'),
   Tracker: require('./tracker')
 
