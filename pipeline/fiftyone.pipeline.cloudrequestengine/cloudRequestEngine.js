@@ -1093,6 +1093,28 @@ function carriesOwnValue (engine, flowData) {
 }
 
 /**
+ * Whether a cache key can be written for a request. Evidence your code adds
+ * can hold a value JSON has no form for, such as a BigInt.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {object} flowData the request
+ * @returns {boolean} false if there is a cache and no key can be written
+ */
+function canWriteCacheKey (engine, flowData) {
+  if (!engine.cache || !Object.values(engine.sendableEvidence(
+    flowData.evidence, flowData.pipeline.evidenceKeyFilter))
+    .some((value) => typeof value === 'bigint' || typeof value === 'object')) {
+    return true;
+  }
+  try {
+    engine.cacheKey(flowData);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether an evidence key names a value whose name, after its prefix,
  * starts 51D_, in any case, including the name 51D_ alone. The page sends
  * the browser's answers under such names, which no list of evidence keys
@@ -1544,15 +1566,16 @@ class CloudRequestEngine extends Engine {
   /**
    * Processes through the cache, except for a request that carries a
    * sealed Human Confidence result or another value of its own (see
-   * carriesOwnValue), which is neither served from the cache nor stored in
-   * it, so it always goes to the cloud service.
+   * carriesOwnValue), or one no cache key can be written for, which is
+   * neither served from the cache nor stored in it, so it always goes to the
+   * cloud service.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise} resolved once the FlowData is processed
    */
   processWithCache (flowData) {
     if (humanConfidence.sealedResult(flowData.evidence) !== undefined ||
-      carriesOwnValue(this, flowData)) {
+      carriesOwnValue(this, flowData) || !canWriteCacheKey(this, flowData)) {
       return Promise.resolve(this.processInternal(flowData));
     }
     return super.process(flowData);

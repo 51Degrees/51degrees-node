@@ -123,6 +123,23 @@ test.each([
   expect(sent[0][field]).not.toBe(sent[1][field]);
 });
 
+const loop = {};
+loop.self = loop;
+
+test.each([
+  ['a BigInt', 'header.kept', 1n],
+  ['an object that holds itself', 'header.kept', loop],
+  ['a BigInt', 'query.kept', 1n]
+])('a request with %s under %s is answered each time', async (name, key, value) => {
+  const request = { evidence: { [key]: value } };
+  expect(await sentFor([request, request, {}, {}])).toHaveLength(3);
+});
+
+test('a request with a number or a list is answered from the cache', async () => {
+  const request = { evidence: { 'header.kept': 1, 'own.kept': ['a', 'b'] } };
+  expect(await sentFor([request, request])).toHaveLength(1);
+});
+
 test('the evidence keys can be added to', async () => {
   const later = { headers: { later: '1' } };
   expect(await sentFor([{}, later])).toHaveLength(1);
