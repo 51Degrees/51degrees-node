@@ -10,7 +10,8 @@ declare const IpIntelligenceCloud_base: typeof import("fiftyone.pipeline.cloudre
  * the on-premise engine returns them, each keeping 'rawweighting', which is
  * deprecated in favour of 'rawWeight'. A WKT value, which the service sends
  * as an object whose one member 'value' is the WKT text, is read into that
- * text, which is what the on-premise engine gives.
+ * text, which is what the on-premise engine gives. The Element Data's
+ * getWeighted gives any property as weighted values.
  **/
 declare class IpIntelligenceCloud extends IpIntelligenceCloud_base {
     /**

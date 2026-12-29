@@ -36,6 +36,8 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
+const DataUpdateStandIn = require(path.join(__dirname, '..', '..', '..',
+  'pipeline', 'fiftyone.pipeline.engines', 'tests', 'dataUpdateStandIn'));
 let server;
 
 const DataFile = path.resolve(__dirname, '../../../cxx/data/device-detection/51Degrees-LiteV4.1.hash');
@@ -434,78 +436,68 @@ describe('deviceDetectionOnPremise', () => {
   // }, 20000);
 
   test('Temporary files clean up - OnUpdate', done => {
-    // A copy of the free Lite data file, which the update replaces with the
-    // same file served gzipped by the server below.
+    // A copy of the free Lite data file, which the update replaces with
+    // one published a day later, served gzipped by the server below.
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'temp-clean-up-'));
-    const DataFileOutput = path.join(folder, '51Degrees-LiteV4.1.hash.gz');
     const DataFileCopy = path.join(folder, '51Degrees-LiteV4.1.hash');
     fs.copyFileSync(DataFile, DataFileCopy);
-    const tempDir = './tests/tmp';
+    const laterFile = path.join(folder, 'later.hash');
+    fs.copyFileSync(DataFile, laterFile);
+    DataUpdateStandIn.writePublished(laterFile, new Date(
+      DataUpdateStandIn.readPublished(DataFile).getTime() +
+      24 * 60 * 60 * 1000));
+    // A folder of its own, so it never holds another run's files.
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'temp-files-'));
 
-    fs.mkdir(tempDir, { recursive: true }, (err) => {
-      if (err) return console.error(err);
+    server = http.createServer((req, res) => {
+      if (req.url === '/temp') {
+        res.writeHead(200, {
+          'Content-Type': 'application/octet-stream'
+        });
+        fs.createReadStream(laterFile).pipe(zlib.createGzip()).pipe(res);
+      }
+    });
 
-      server = http.createServer((req, res) => {
-        if (req.url === '/temp') {
-          const LiteDataFileStream = fs.createReadStream(DataFileCopy);
-          const writeStream = fs.createWriteStream(DataFileOutput);
-          const gzip = zlib.createGzip();
-
-          LiteDataFileStream.pipe(gzip).pipe(writeStream);
-          writeStream.on('finish', () => {
-            const DataFileOutputStream = fs.createReadStream(DataFileOutput);
-            DataFileOutputStream.on('end', () => {
-              res.writeHead(200, {
-                'Content-Type': 'application/octet-stream'
-              });
-              const data = fs.readFileSync(DataFileOutput);
-              res.write(data);
-              res.end();
-            });
-          });
-
-          // Ensure that we updated file and handled requests
-          setTimeout(() => {
-            fs.readdir('./tests/tmp', (err, files) => {
-              if (err) {
-                console.error('Error reading the directory:', err);
-                done();
-                return;
-              }
-              // Filter files that contain '_done' in their names
-              const doneFiles = files.filter(file => file.includes('_done'));
-              expect(doneFiles.length).toBe(0);
-              server.close();
-              fs.rmSync(folder, { recursive: true, force: true });
-              done();
-            });
-          }, 5000);
+    // The Pipeline is built once the server is listening, so the update
+    // made on start is not refused. The server takes a port the system
+    // gives on the IPv4 loopback, which the update address names, so no
+    // other service on a fixed port can take the request.
+    server.listen(0, '127.0.0.1', () => {
+      const pipeline = new FiftyOneDegreesDeviceDetectionOnPremise.DeviceDetectionOnPremisePipelineBuilder({
+        dataFile: DataFileCopy,
+        updateOnStart: true,
+        autoUpdate: false,
+        dataUpdateUrl: `http://127.0.0.1:${server.address().port}/temp`,
+        dataUpdateVerifyMd5: false,
+        dataUpdateUseUrlFormatter: false,
+        createTempDataCopy: true,
+        // The test is not about the file system watcher, and it removes
+        // its folder at the end, which a watcher reports as an error.
+        fileSystemWatcher: false,
+        tempDataDir: tempDir
+      }).build();
+      pipeline.on('error', console.error);
+      pipeline.on('info', console.info);
+      // The update has ended, and removed its files, when it's reported.
+      pipeline.dataFileUpdateService.once('updateComplete', (status) => {
+        const files = fs.readdirSync(tempDir);
+        server.close();
+        fs.rmSync(folder, { recursive: true, force: true });
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch (e) {
+          // Windows keeps the data file that the engine still has open.
+        }
+        try {
+          expect(status).toBe('Success');
+          expect(files.filter((file) => file.includes('_done'))).toEqual([]);
+          done();
+        } catch (e) {
+          done(e);
         }
       });
-
-      // The Pipeline is built once the server is listening, so the update
-      // made on start is not refused. The server takes a port the system
-      // gives on the IPv4 loopback, which the update address names, so no
-      // other service on a fixed port can take the request.
-      server.listen(0, '127.0.0.1', () => {
-        const pipeline = new FiftyOneDegreesDeviceDetectionOnPremise.DeviceDetectionOnPremisePipelineBuilder({
-          dataFile: DataFileCopy,
-          updateOnStart: true,
-          autoUpdate: false,
-          dataUpdateUrl: `http://127.0.0.1:${server.address().port}/temp`,
-          dataUpdateVerifyMd5: false,
-          dataUpdateUseUrlFormatter: false,
-          createTempDataCopy: true,
-          // The test is not about the file system watcher, and it removes
-          // its folder at the end, which a watcher reports as an error.
-          fileSystemWatcher: false,
-          tempDataDir: tempDir
-        }).build();
-        pipeline.on('error', console.error);
-        pipeline.on('info', console.info);
-      });
     });
-  }, 20000);
+  }, 120000);
 
   // Engine should be initialized with a valid data file even if updateOnStart is set to true
   // and the server responds with a 304 status code (AUTO_UPDATE_NOT_NEEDED)

@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const engines = require('fiftyone.pipeline.engines');
 
 const Tracker = engines.Tracker;
@@ -54,7 +55,9 @@ class ShareUsageTracker extends Tracker {
    * @returns {boolean} whether put in cache
    **/
   match (key, value) {
-    const difference = Date.now() - value;
+    // Elapsed time, so setting the system time doesn't change when a repeat
+    // is shared.
+    const difference = performance.now() - value;
 
     if (difference >= this.interval) {
       this.put(key, value);
@@ -82,7 +85,7 @@ class ShareUsageTracker extends Tracker {
    * to place in cache
    **/
   put (cacheKey) {
-    this.cache.write(cacheKey, Date.now());
+    this.cache.write(cacheKey, performance.now());
   }
 }
 

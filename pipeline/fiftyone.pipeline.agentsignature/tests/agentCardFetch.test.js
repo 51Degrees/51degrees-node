@@ -50,6 +50,7 @@ const fetchCimd = (routes) => {
   const fetcher = new Fetcher({
     client: clientFor(routes),
     clock: () => 1000,
+    monotonicClock: () => 1000,
     maxResponseBytes: 262144
   });
   return fetcher.fetch(CARD_URL, 'cimd', 9999);

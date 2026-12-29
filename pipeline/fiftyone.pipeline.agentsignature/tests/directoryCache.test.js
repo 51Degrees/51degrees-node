@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const { DirectoryCache } = require('../directoryCache');
 const { Fetcher, succeeded, failed } = require('../fetcher');
 
@@ -178,14 +179,16 @@ describe('A fetch by a client that does not settle within the time limit', () =>
         : new Promise((resolve, reject) => unanswered.push(reject))
     };
     const clock = () => state.now;
+    const monotonicClock = () => state.now;
     const fetcher = new Fetcher({
       client,
       clock,
-      monotonicClock: clock,
+      monotonicClock,
       maxResponseBytes: 262144,
       log: (level, message) => lines.push([level, message])
     });
     const cache = newCache(fetcher, clock, {
+      monotonicClock,
       times: {
         lifetime: 1000, negativeLifetime: 100, waitBudget: 5000, fetchTimeout: 40
       }
@@ -240,6 +243,32 @@ describe('A fetch by a client whose answer is not a response', () => {
   });
 });
 
+describe('The time limit of a fetch, where the cache is given no clock for it', () => {
+  test('is by a clock the system clock does not move', async () => {
+    const steady = jest.spyOn(performance, 'now').mockReturnValue(5000);
+    try {
+      const deadlines = [];
+      const cache = new DirectoryCache({
+        fetcher: {
+          fetch: async (url, agentType, deadline) => {
+            deadlines.push(deadline);
+            return succeeded({ keys: [] }, 1000, null);
+          }
+        },
+        clock: () => 1735689600000,
+        size: 10,
+        times: {
+          lifetime: 1000, negativeLifetime: 100, waitBudget: 1000, fetchTimeout: 200
+        }
+      });
+      await cache.lookup(AGENT);
+      expect(deadlines).toEqual([5200]);
+    } finally {
+      steady.mockRestore();
+    }
+  });
+});
+
 describe('Ageing and refreshing', () => {
   test('a stale success answers at once and starts a refresh', async () => {
     let now = 1000;
@@ -279,6 +308,52 @@ describe('Ageing and refreshing', () => {
     now += 100; // Past the negative lifetime.
     await cache.lookup(AGENT);
     expect(fetcher.fetchCalls).toBe(2);
+  });
+
+  test('keys already held answer where a refresh is answered at the time limit', async () => {
+    let steady = 5000;
+    let taken = 0;
+    const lines = [];
+    const fetcher = new Fetcher({
+      client: {
+        // Holds the thread, so no timer runs before the answer.
+        get: async ({ url }) => {
+          steady += taken;
+          return {
+            status: 200,
+            url,
+            headers: [['Content-Type',
+              'application/http-message-signatures-directory+json']],
+            body: '{"keys":[{"kty":"OKP","crv":"Ed25519",' +
+              '"x":"JrQLj5P_89iXES9-vFgrIy29clF9CC_oPPsw3c5D0bs"}]}'
+          };
+        }
+      },
+      clock: () => 1000,
+      monotonicClock: () => steady,
+      maxResponseBytes: 262144,
+      log: (level, message) => lines.push([level, message])
+    });
+    const cache = newCache(fetcher, () => 1000, {
+      monotonicClock: () => steady,
+      times: {
+        lifetime: 10000, negativeLifetime: 100, waitBudget: 20, fetchTimeout: 5000
+      }
+    });
+    const first = (await cache.lookup(AGENT)).resolved;
+    expect(first.isSuccess).toBe(true);
+
+    steady += 12000; // Stale, but within two lifetimes of the success.
+    taken = 5000;
+    expect((await cache.lookup(AGENT)).resolved).toBe(first);
+    await delay(5);
+    expect((await cache.lookup(AGENT)).resolved).toBe(first);
+    expect(cache.running).toBe(0);
+    expect(lines).toEqual([['warn', expect.stringContaining(
+      `'${AGENT.keyUrl}' could not be read because the fetch timed out`)]]);
+
+    steady += 3000; // Two lifetimes from the success.
+    expect((await cache.lookup(AGENT)).resolved.isSuccess).toBe(false);
   });
 
   test('keys already held answer whilst a refresh keeps failing', async () => {

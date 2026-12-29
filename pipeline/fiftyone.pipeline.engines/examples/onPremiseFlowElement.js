@@ -99,32 +99,23 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
   //! [refresh]
   // A function called when the datafile is updated / refreshed. In this
   // case it simply loads the JSON from the file into the engine's memory.
+  // The data is in place when it returns. If the file can't be read it
+  // throws, and the engine keeps the data it has.
   refresh () {
-    const engine = this;
+    const data = JSON.parse(fs.readFileSync(this.dataFile.path, 'utf8'));
 
-    fs.readFile(this.dataFile.path, 'utf8', function (err, data) {
-      if (err) {
-        return console.error(err);
-      }
+    // Parse the datafile to make it more easily readable
+    this.data = data.map(function (e) {
+      const start = e[1].split('/');
+      const end = e[2].split('/');
 
-      data = JSON.parse(data);
-
-      // Load the datafile into memory and parse it to make it
-      // more easily readable
-      data = data.map(function (e) {
-        const start = e[1].split('/');
-        const end = e[2].split('/');
-
-        return {
-          starsign: e[0],
-          startMonth: parseInt(start[1]),
-          startDate: parseInt(start[0]),
-          endMonth: parseInt(end[1]),
-          endDate: parseInt(end[0])
-        };
-      });
-
-      engine.data = data;
+      return {
+        starsign: e[0],
+        startMonth: parseInt(start[1]),
+        startDate: parseInt(start[0]),
+        endMonth: parseInt(end[1]),
+        endDate: parseInt(end[0])
+      };
     });
   }
   //! [refresh]
@@ -135,7 +126,7 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
 
     // Collect data to save back into the flowData under this engine. The
     // star sign is in the data from the start, null until it is known, so
-    // the page can read it when no date of birth was given.
+    // the page can ask for a date of birth.
 
     const result = { starSign: null };
 
@@ -147,7 +138,7 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
       const month = parseInt(dateOfBirth[1]);
       const day = parseInt(dateOfBirth[2]);
 
-      result.starSign = this.data.filter(function (date) {
+      const found = this.data.find(function (date) {
         // Find starsigns in the correct month
 
         if (date.startMonth === month) {
@@ -167,7 +158,8 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
         } else {
           return false;
         }
-      })[0].starsign;
+      });
+      result.starSign = found ? found.starsign : null;
     }
 
     // Save the data into an extension of the elementData class
@@ -235,7 +227,17 @@ const server = http.createServer((req, res) => {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html');
       res.end(output);
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
+  } else {
+    res.statusCode = 404;
+    res.end();
   }
 });
 

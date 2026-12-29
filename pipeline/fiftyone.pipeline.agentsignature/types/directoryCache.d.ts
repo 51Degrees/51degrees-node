@@ -14,10 +14,11 @@ export class DirectoryCache {
      * @param {object} options The cache's dependencies.
      * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
      * `logUnread` and `readInline`.
-     * @param {Function} [options.clock] Reads the time in milliseconds.
+     * @param {Function} [options.clock] Reads the time in milliseconds since the
+     * Unix epoch.
      * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-     * that setting the system clock does not move, which gives the age of what
-     * is held.
+     * that setting the system clock does not move, which limits each fetch
+     * and gives the age of what is held.
      * @param {number} options.size The most directories held.
      * @param {object} options.times The cache periods, all in milliseconds:
      * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -45,10 +46,12 @@ export class DirectoryCache {
      * @param {object} agent A Signature-Agent entry.
      * @param {number} [budget] The time left to the request's shared wait budget,
      * in milliseconds; without one the configured budget stands.
+     * @param {function(string): string} [textToLog] Gives the text to log for a
+     * text, for a fetch this request starts.
      * @returns {Promise<{resolved: object}|{pending: true}>} The directory
      * entry, or that the fetch had not finished when the wait budget ran out.
      */
-    lookup(agent: object, budget?: number): Promise<{
+    lookup(agent: object, budget?: number, textToLog?: (arg0: string) => string): Promise<{
         resolved: object;
     } | {
         pending: true;
@@ -71,9 +74,11 @@ export class DirectoryCache {
      *
      * @param {string} url The address.
      * @param {string} agentType The member type.
+     * @param {function(string): string} [textToLog] Gives the text to log for a
+     * text.
      * @returns {Promise<object>} The directory entry.
      */
-    load(url: string, agentType: string): Promise<object>;
+    load(url: string, agentType: string, textToLog?: (arg0: string) => string): Promise<object>;
 }
 /**
  * A fetch of one directory that any number of requests can wait on for a
@@ -129,13 +134,14 @@ declare class Slot {
     /**
      * Holds the loader used to start a fetch for this address.
      *
-     * @param {Function} load Starts a fetch, resolving with a directory entry.
+     * @param {Function} load Starts a fetch, resolving with a directory entry,
+     * given what the request it is for logs its text with.
      */
     constructor(load: Function);
     load: Function;
     current: Pending;
     lastSuccess: any;
-    resolve(clock: any, times: any, budget: any): Promise<{
+    resolve(clock: any, times: any, budget: any, textToLog: any): Promise<{
         pending: boolean;
         resolved?: undefined;
     } | {
@@ -163,15 +169,17 @@ declare class Slot {
     /**
      * The current fetch, starting the first one where there is none.
      *
+     * @param {function(string): string} [textToLog] Given to a fetch it starts.
      * @returns {Pending} The current fetch.
      */
-    currentOrStart(): Pending;
+    currentOrStart(textToLog?: (arg0: string) => string): Pending;
     /**
      * Start a fresh fetch in place of `observed`, unless another request already
      * has.
      *
      * @param {Pending} observed The fetch seen to be stale.
+     * @param {function(string): string} [textToLog] Given to a fetch it starts.
      */
-    startRefresh(observed: Pending): void;
+    startRefresh(observed: Pending, textToLog?: (arg0: string) => string): void;
 }
 export {};

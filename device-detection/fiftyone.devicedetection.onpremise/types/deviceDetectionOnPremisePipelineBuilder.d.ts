@@ -33,7 +33,8 @@ declare class DeviceDetectionOnPremisePipelineBuilder extends DeviceDetectionOnP
      * @param {boolean} [options.shareUsage] whether to include the share
      * usage element
      * @param {boolean} [options.fileSystemWatcher] whether to monitor the datafile
-     * path for changes
+     * path for changes. A changed file is loaded where it was published on a
+     * later day, in UTC, than the data in use
      * @param {boolean} [options.updateOnStart] whether to download / update a
      * dataFile to the path specified in options.dataFile on start
      * @param {number} [options.cacheSize] size of the default cache
@@ -75,7 +76,9 @@ declare class DeviceDetectionOnPremisePipelineBuilder extends DeviceDetectionOnP
      * create a copy of the data file in a temporary location
      * rather than using the file provided directly. If not
      * loading all data into memory, this is required for
-     * automatic data updates to occur.
+     * automatic data updates to occur. It is also needed where a
+     * file is copied over the one in use, as the engine would
+     * otherwise be reading from it.
      * @param {string} [options.tempDataDir] The directory to use for the
      * temporary data copy if 'createTempDataCopy' is set to true.
      * @param {DataFileUpdateService} [options.dataFileUpdateService] Set
@@ -87,6 +90,8 @@ declare class DeviceDetectionOnPremisePipelineBuilder extends DeviceDetectionOnP
      * emitted via the pipeline 'error' event instead, and process() resolves
      * normally. Recommended true for web apps so a device-detection failure
      * degrades gracefully instead of failing the request.
+     * @throws {Error} when a cache size is given, as the on-premise engine has no
+     * cache
      */
     constructor({ dataFileUpdateService, licenceKeys, dataFile, dataUpdateVerifyMd5, dataUpdateUseUrlFormatter, dataUpdateProduct, autoUpdate, dataUpdateUrl, pollingInterval, updateTimeMaximumRandomisation, shareUsage, fileSystemWatcher, updateOnStart, cacheSize, restrictedProperties, indexedProperties, performanceProfile, concurrency, updateMatchedUserAgent, maxMatchedUserAgentLength, drift, difference, allowUnmatched, createTempDataCopy, tempDataDir }: {
         licenceKeys?: string;

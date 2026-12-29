@@ -23,10 +23,8 @@
 // The string values of the status and reason the element reports, which match
 // the .NET reference so a request reads the same in every language.
 module.exports = {
-  // The element data key, and the device data it shares.
+  // The element data key.
   ELEMENT_DATA_KEY: 'agent-signature',
-  DEVICE_DATA_KEY: 'device',
-  DEVICE_IS_CRAWLER: 'IsCrawler',
 
   // The property names, which match the other language packages.
   PROPERTY_STATUS: 'agentsignature',
@@ -51,6 +49,7 @@ module.exports = {
 
   // Why the status is what it is.
   REASON_NO_SIGNATURE: 'NoSignature',
+  REASON_FORWARDED_NOT_TRUSTED: 'ForwardedNotTrusted',
   REASON_MALFORMED: 'Malformed',
   REASON_TAG_MISMATCH: 'TagMismatch',
   REASON_MISSING_PARAMETER: 'MissingParameter',
@@ -96,6 +95,14 @@ module.exports = {
   // forgotten.
   MAXIMUM_LOGGED_ADDRESSES: 1000,
 
+  // How long a registry and each agent card it lists are kept for, in minutes,
+  // each from the end of its own fetch.
+  REGISTRY_LIFETIME_MINUTES: 60,
+
+  // How long the client has to end the fetch of a registry or a card after its
+  // time limit, in milliseconds, before it counts as still running.
+  FETCH_END_MS: 1000,
+
   // How long what was warned of is remembered, in minutes from the first of it.
   WARNINGS_RESET_MINUTES: 60,
 
@@ -116,6 +123,7 @@ module.exports = {
   NO_VALUE_DETAIL_NO_AGENT: 'The signature named no agent, so there was nowhere to fetch a key from',
   NO_VALUE_DETAIL_UNBOUND: 'The signature covered nothing that ties it to this request, so it was not checked.',
   NO_VALUE_DETAIL_INLINE_DIRECTORY: 'The agent sent its key with the request rather than publishing it, which this element does not accept.',
+  NO_VALUE_DETAIL_PASSED_ON: 'The signature was not in the request headers, so this element did not check it.',
   NO_VALUE_PURPOSE_NOT_READ: 'The signature was not verified so the directory was not read',
   NO_VALUE_PURPOSE_NOT_STATED: 'The agent does not say what its keys are for',
   NO_VALUE_NO_CARD: 'No agent card available',
@@ -130,14 +138,15 @@ module.exports = {
   MESSAGE_MILLISECOND_KEY_TIMES: "The key directory at '{0}' carried key times in milliseconds where the standard uses seconds, so the times were divided by 1,000.",
   MESSAGE_SHARED_SECRET: "A request was signed with the shared secret algorithm '{0}' using key id '{1}'. The Web Bot Auth protocol forbids shared secrets, so the signature was not verified. This points at a misconfigured agent and is worth an operator's attention.",
   MESSAGE_REGISTRY_CARDS_UNREAD: "{0} of the {1} agent cards in the registry at '{2}' could not be read.",
+  MESSAGE_REGISTRY_READ_ENDED: "The read of the registry at '{0}' ended early because {1}.",
+  MESSAGE_CARD_IGNORED: "The agent card at '{0}' is ignored, because the agent card at '{1}' names the same keys and was read first.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
-  MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
-  MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
-  MESSAGE_SET_VALUE_NOT_READ: "The agent signature element set IsCrawler in Device Detection's data, but reading the property does not give the value set. Every fiftyone.pipeline and fiftyone.devicedetection package has to come from the same release. The signature status is unaffected.",
 
   // The errors a setting that cannot be used is refused with.
   ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
   ERROR_SIZE: "The agent signature setting '{0}' is '{1}'. A size must be a number that is at least 1.",
+  ERROR_SCHEME: "The agent signature setting '{0}' is '{1}'. A scheme must be http or https, in lower case.",
+  ERROR_CORE_VERSION: 'The agent signature element needs the fiftyone.pipeline.core package of the same release, or a fixed scheme without trusted forwarded evidence.',
 
   // The longest any period may be set to, being 365 days, and the longest a
   // Node timer can run for, both in milliseconds.

@@ -311,6 +311,8 @@ class SfDictionary {
      * @type {Array<{ key: string, value: SfMember }>}
      */
     this.members = [];
+    // Where each key is in members.
+    this._places = new Map();
   }
 
   /**
@@ -324,18 +326,18 @@ class SfDictionary {
 
   /**
    * Add a member. RFC 8941 says a repeated key keeps the last value, so an
-   * existing member with the same key is replaced.
+   * existing member with the same key is replaced, in the place of the first.
    *
    * @param {string} key The member key.
    * @param {SfMember} member The member value.
    */
   add (key, member) {
-    for (let i = 0; i < this.members.length; i++) {
-      if (this.members[i].key === key) {
-        this.members[i] = { key, value: member };
-        return;
-      }
+    const place = this._places.get(key);
+    if (place !== undefined) {
+      this.members[place] = { key, value: member };
+      return;
     }
+    this._places.set(key, this.members.length);
     this.members.push({ key, value: member });
   }
 
@@ -347,12 +349,10 @@ class SfDictionary {
    * key was present and the member found.
    */
   tryGetValue (key) {
-    for (const entry of this.members) {
-      if (entry.key === key) {
-        return { found: true, value: entry.value };
-      }
-    }
-    return { found: false, value: null };
+    const place = this._places.get(key);
+    return place === undefined
+      ? { found: false, value: null }
+      : { found: true, value: this.members[place].value };
   }
 }
 

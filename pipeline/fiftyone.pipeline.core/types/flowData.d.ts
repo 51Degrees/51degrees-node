@@ -26,7 +26,6 @@ declare class FlowData {
     processed: boolean;
     disposed: boolean;
     elementDataHead: any;
-    _writing: any;
     /**
      * Get back an object that lists all evidence that will be
      * used by any flowElements in the flowData's parent pipeline
@@ -38,6 +37,17 @@ declare class FlowData {
      * Stop a flowData from processing any further flowElements
      */
     stop(): void;
+    /**
+     * A text about this Flow Data for a log entry, as each element of the
+     * Pipeline in turn changes it with its errorLogText, with license keys
+     * masked.
+     *
+     * @param {string} text the text
+     * @param {*} error the error the text is about
+     * @param {FlowElement} [flowElement] the element that logs it
+     * @returns {string} the text to log
+     */
+    textToLog(text: string, error: any, flowElement?: FlowElement): string;
     /**
      * Set an error on the flowData (usually triggered by
      * something going wrong in a flowElement's process function)
@@ -83,25 +93,6 @@ declare class FlowData {
      * @throws {Error} once the flow data has finished processing
      */
     setElementData(data: ElementData): FlowData;
-    /**
-     * Sets a named property of another element's Element Data, for the flow
-     * element now processing, where that element provides the data or shares it
-     * by naming its data key in sharedDataKeys. A later read of the property
-     * gives this value in place of the one the data would otherwise give, so
-     * the agent signature element can set device.IsCrawler. See
-     * features/thread-safety.md.
-     *
-     * @param {string} dataKey the data key of the element whose data holds the
-     * property
-     * @param {string} name the property name
-     * @param {*} value the value to give the property
-     * @returns {boolean} true once the value is set, or false where no element
-     * added data under the key, so nothing is set
-     * @throws {Error} where the element now processing neither provides nor
-     * shares the data, or once the flow elements that write the data have
-     * finished
-     */
-    setValue(dataKey: string, name: string, value: any): boolean;
     /**
      * The ElementData under a FlowElement's data key, or undefined if there
      * is none. Data added later under the same key replaces the earlier, and

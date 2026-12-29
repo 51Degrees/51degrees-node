@@ -123,6 +123,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
    * @param {FlowData} flowData The FlowData object
    * @returns {Promise<void>|void} resolves once the Element Data is set,
    * where the response has not yet arrived
+   * @throws {Error} when the response can't be read
    */
   processInternal (flowData) {
     const engine = this;

@@ -53,17 +53,13 @@ class FlowElement {
    * @param {EvidenceKeyFilter} [options.keptEvidenceKeyFilter] the evidence
    * the element reads without it changing its results, which the flow data
    * keeps but which is not accepted evidence
-   * @param {string[]} [options.sharedDataKeys] the data keys of other
-   * elements' data this element shares, so it may set named properties in
-   * that data while it processes, through FlowData.setValue
    */
   constructor ({
     processInternal,
     dataKey,
     properties = {},
     evidenceKeyFilter,
-    keptEvidenceKeyFilter,
-    sharedDataKeys = []
+    keptEvidenceKeyFilter
   } = {}) {
     this.dataKey = dataKey;
 
@@ -72,13 +68,6 @@ class FlowElement {
     }
 
     this.properties = properties;
-
-    // The data keys of other elements' data this element shares, so it may
-    // set named properties in that data while it processes, through
-    // FlowData.setValue. The default shares nothing. A Flow Element whose
-    // specification says it writes named Properties of another's Element
-    // Data lists those data keys here, and writes only those Properties.
-    this.sharedDataKeys = sharedDataKeys;
 
     // The evidence the element accepts, being the evidence that can change
     // its results. Caching, the ETag and the Vary header are built from it.
@@ -205,6 +194,32 @@ class FlowElement {
    */
   getProperties () {
     return this.properties;
+  }
+
+  /**
+   * The text of a log entry about an error of any element of the Pipeline. An
+   * element can change the text here.
+   *
+   * @param {string} text the text of the error
+   * @param {FlowData} flowData the FlowData the error is recorded on
+   * @param {*} error the error
+   * @param {FlowElement} [failed] the element the error is recorded for
+   * @returns {string} the text to log
+   */
+  errorLogText (text, flowData, error, failed) {
+    return text;
+  }
+
+  /**
+   * Why this element has no Element Data in a Flow Data, for the error a
+   * read of it gives. An element that knows the reason says it here.
+   *
+   * @param {FlowData} flowData the FlowData that was read
+   * @returns {string | undefined} a sentence with the reason, or undefined
+   * where the element has none to give
+   */
+  missingDataReason (flowData) {
+    return undefined;
   }
 
   /**

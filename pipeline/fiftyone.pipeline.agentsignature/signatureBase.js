@@ -20,10 +20,11 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { tryParseDictionary } = require('./structuredFieldParser');
+const { dictionaryReader } = require('./dictionaryReader');
 const { serializeItem, serializeMember } = require('./structuredFieldSerializer');
 const { tryGetParameter, getStringOnlyParameter } = require('./structuredField');
 const { MAX_SIGNATURE_BASE_BYTES } = require('./constants');
+const { trimWhitespace, lowerCase } = require('./text');
 
 // The start of the last line of a signature base, which the signature
 // parameters follow, and the bytes a line holds beside its identifier and
@@ -76,37 +77,6 @@ function hasParameter (params, name) {
 }
 
 /**
- * A header value without the white space around it, which RFC 9110 section
- * 5.6.3 defines as spaces and tabs. Any other character is part of the value.
- *
- * @param {string} value The header value.
- * @returns {string} The value with no space or tab at either end.
- */
-function trimWhitespace (value) {
-  const isWhitespace = (character) => character === ' ' || character === '\t';
-  let start = 0;
-  let end = value.length;
-  while (start < end && isWhitespace(value[start])) {
-    start++;
-  }
-  while (end > start && isWhitespace(value[end - 1])) {
-    end--;
-  }
-  return value.slice(start, end);
-}
-
-/**
- * Text with the letters A to Z in lower case and every other character as it
- * is, so a character outside ASCII does not become one inside it.
- *
- * @param {string} text The text.
- * @returns {string} The text in lower case.
- */
-function lowerCase (text) {
-  return text.replace(/[A-Z]+/g, (letters) => letters.toLowerCase());
-}
-
-/**
  * Whether text holds only ASCII characters.
  *
  * @param {string} text The text.
@@ -123,14 +93,16 @@ function isAscii (text) {
 
 /**
  * The authority a signature binds: the host without case or a default port.
- * The port is stripped only where it is the scheme's own default, and the port
- * separator is searched for after the last `]` so an IPv6 host keeps its
- * colons.
+ * The port is stripped only where it is empty or the scheme's own default, and
+ * the port separator is searched for after the last `]` so an IPv6 host keeps
+ * its colons. Where the scheme is not known, neither is its default port, so a
+ * host with the default port of either scheme gives no authority.
  *
  * @param {string} host The host, optionally with a port.
- * @param {string} scheme The URL scheme, used to find the default port.
+ * @param {string|null} scheme The scheme, 'http' or 'https', or null where it
+ * is not known.
  * @returns {string|null} The authority, or null where the host is absent or
- * has no name before the port.
+ * has no name before the port, or where its port needs a scheme to settle it.
  */
 function buildAuthority (host, scheme) {
   if (typeof host !== 'string') {
@@ -142,46 +114,56 @@ function buildAuthority (host, scheme) {
   if (lowered === '' || lowered.startsWith(':')) {
     return null;
   }
-  const schemeText = typeof scheme === 'string' ? scheme : '';
-  const defaultPort = lowerCase(trimWhitespace(schemeText)) === 'http' ? ':80' : ':443';
   const afterBracket = lowered.lastIndexOf(']');
   const colon = lowered.indexOf(':', afterBracket + 1);
-  if (colon !== -1 && lowered.slice(colon) === defaultPort) {
-    return lowered.slice(0, colon);
+  if (colon === -1) {
+    return lowered;
   }
-  return lowered;
+  const port = lowered.slice(colon + 1);
+  if (port === '80' || port === '443') {
+    if (typeof scheme !== 'string') {
+      return null;
+    }
+    return port === (scheme === 'http' ? '80' : '443')
+      ? lowered.slice(0, colon)
+      : lowered;
+  }
+  return port === '' ? lowered.slice(0, colon) : lowered;
 }
 
 /**
  * Build a resolver that reads a covered component's value from the request
  * evidence `get` reads, under `source`. A header read as a dictionary is
- * parsed once, however many of its members are covered.
+ * parsed once, however many of its members are covered, and the authority and
+ * each header are worked out once.
  *
  * @param {(key: string) => (string|undefined)} get Reads an evidence value.
  * @param {object} source One of {@link HEADER_SOURCE} or {@link QUERY_SOURCE}.
+ * @param {string|null} scheme The request's scheme, or null where it is not
+ * known.
+ * @param {Function} [readDictionary] The request's dictionary reader.
  * @returns {(component: import('./structuredField').SfItem) => (string|null)}
  * A function that resolves a component to its value, or null where the value
  * is not available, so the whole base cannot be built.
  */
-function componentResolver (get, source) {
-  const dictionaries = new Map();
-  const dictionaryOf = (name, raw) => {
-    let parsed = dictionaries.get(name);
-    if (parsed === undefined) {
-      parsed = tryParseDictionary(raw);
-      dictionaries.set(name, parsed);
+function componentResolver (
+  get, source, scheme, readDictionary = dictionaryReader()) {
+  // Each covered header is trimmed once, and the authority is worked out once.
+  const trimmed = new Map();
+  let authority;
+  const requestAuthority = () => {
+    if (authority === undefined) {
+      authority = buildAuthority(get(source.host), scheme);
     }
-    return parsed;
+    return authority;
   };
 
   const derived = (name, params) => {
     switch (name) {
       case '@authority':
-        return buildAuthority(get(source.host), get(source.protocol));
-      case '@scheme': {
-        const scheme = get(source.protocol);
-        return typeof scheme === 'string' ? lowerCase(trimWhitespace(scheme)) : null;
-      }
+        return requestAuthority();
+      case '@scheme':
+        return scheme;
       case '@method': {
         const method = get(source.method);
         return typeof method === 'string' && method !== '' ? method : null;
@@ -210,15 +192,14 @@ function componentResolver (get, source) {
       case '@target-uri': {
         // Every part has to be there, because an address missing its path or
         // its query is a different address.
-        const scheme = get(source.protocol);
-        const authority = buildAuthority(get(source.host), scheme);
+        const authority = requestAuthority();
         const path = get(source.path);
         const query = get(source.query);
         if (typeof scheme !== 'string' || authority === null ||
             typeof path !== 'string' || typeof query !== 'string') {
           return null;
         }
-        const uri = lowerCase(trimWhitespace(scheme)) + '://' + authority +
+        const uri = scheme + '://' + authority +
           (path === '' ? '/' : path);
         return query === '' ? uri : uri + '?' + query;
       }
@@ -242,7 +223,7 @@ function componentResolver (get, source) {
       if (keyLabel === null) {
         return null;
       }
-      const parsed = dictionaryOf(name, raw);
+      const parsed = readDictionary(raw);
       if (!parsed.found) {
         return null;
       }
@@ -252,7 +233,12 @@ function componentResolver (get, source) {
       }
       return serializeMember(member.value);
     }
-    return trimWhitespace(String(raw));
+    let value = trimmed.get(name);
+    if (value === undefined) {
+      value = trimWhitespace(String(raw));
+      trimmed.set(name, value);
+    }
+    return value;
   };
 
   return (component) => {
@@ -342,6 +328,10 @@ function buildSignatureBase (candidate, resolve) {
       return { text: null, tooLarge: true };
     }
     lines.push(identifier + ': ' + value);
+  }
+  // With no component, the '@signature-params' line is the whole base.
+  if (length > MAX_SIGNATURE_BASE_BYTES) {
+    return { text: null, tooLarge: true };
   }
   lines.push(lastLine);
   return { text: lines.join('\n'), tooLarge: false };

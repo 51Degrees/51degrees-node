@@ -279,6 +279,13 @@ const server = http.createServer((req, res) => {
           ExampleUtils.getEnterpriseValue(ipEngine, flowData.ip, 'timezoneoffset')
       })
     );
+  }).catch(function (error) {
+    // Processing failed, or the answer couldn't be built.
+    console.error(error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
   });
 });
 

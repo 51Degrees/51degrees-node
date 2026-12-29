@@ -43,7 +43,12 @@ accepts and which properties the keys in use give, and it is ready to
 process once both have answered. If the cloud service cannot be reached
 then, the engine logs a warning and asks again when it first processes.
 Until discovery has answered, the engine accepts no Evidence and keeps what
-is added, so nothing is lost.
+is added, so nothing you add is lost. A request's method and scheme are only
+added once an element accepts them.
+
+The engine sends `server.request-scheme` and the `Forwarded`, `X-Origin-Proto`,
+and `X-Forwarded-Proto` headers only where the Cloud service lists them. They
+say how the request reached your server.
 
 A host that starts often, or has to start with no network, can save what
 discovery fetched and give it to the next engine, which then makes no
@@ -137,9 +142,40 @@ a cookie or any other Evidence. A failed call is recorded once
 as the `CloudRequestEngine`'s error, and reading either Property never
 throws for it.
 
-A request that carries a sealed result is never served from or stored in
-the engine's cache. No log entry or error message holds the sealed result,
-the transaction or any part of the License Key. The JavaScript Builder
+A request with a value named `humanconfidence`, `transaction`, or `challenge`,
+under any prefix, is not cached. It is neither served from the engine's cache nor
+stored in it. The same goes for a request with the page id of a transaction the
+engine keeps. The sealed result, the transaction, and the whole License Key are
+left out of each log entry and error message the engine writes. A
+`transaction` or `challenge` the request came with is left out too. A null reason
+leaves out the same values, whether the call sent them or not. Where the request
+has a sealed result, a `transaction`, or a `challenge`, the value of any License
+Key parameter in a null reason, such as `license=`, is left out too.
+
+All of these values are also left out of the log entry about any other element's
+error. Where the Pipeline has more than one `CloudRequestEngine`, the License Key
+of each, and the transaction each keeps for the request's page, are left out of
+that entry, and of every error and warning an engine writes about its call.
+
+They are also left out of the message and the stack, where those can be set, of an
+error that a request client of your own throws before it returns its promise. That
+error is changed in place, and stays the same object. Where your client's promise
+rejects, you get an error the engine writes.
+
+The value of any License Key parameter, such as `license=`, is left out of all of
+these log entries and errors too, whether or not it is the engine's License Key.
+
+The Flow Data records a copy of an `Error`, a plain object, or an array with the
+value of a License Key parameter in it, and of an `Error` or a plain object with
+one of these values in a message or a stack that can't be set. They are left out
+of the copy's message and stack. Otherwise the Flow Data records the error itself.
+
+In a Pipeline with a `DerivedCloudEngine` and no `CloudRequestEngine`, each
+sealed result, `transaction`, and `challenge` in the Evidence is left out of the
+log entry about any element's error, and of the message and stack of such a copy.
+So is the value of any License Key parameter.
+
+The JavaScript Builder
 leaves `query.humanconfidence` and `query.humanconfidencepage` out of its
 script.
 
@@ -182,7 +218,42 @@ source stays `Passive`. The
 [Human Confidence web example](examples/human-confidence-web/server.js)
 shows the whole flow. Its server reads a passive level through the same
 Pipeline, and only with a License Key, as a call with the Resource Key
-alone gets a sealed result.
+alone gets a sealed result. The server decides what it would do for the
+level and logs it, and the page gets neither. It would serve the page for
+`High`, send `Medium` to a challenge, and send `Low` to a page about
+licensing the data. After the browser tests, an empty sealed result, a
+missing page id, and any answer that is not a level count as `Medium`. The
+passive step has no action where there is no level. The server gives the cloud
+the IP address of the connection, and supplies the JA4 and HTTP/2
+settings itself where it measures them.
+
+Two more examples gate a retailer's product pages and price API without
+this package, calling the cloud over HTTPS from Node.js alone. They are
+the server code on the Human Confidence cloud guide.
+
+- The [Human Confidence gate](examples/human-confidence-gate/server.js)
+  sends an unchecked session a holding page, which loads the client script
+  with a random transaction kept in the session. Its server redeems the
+  sealed result at `hc/redeem` with the License Key, and keeps the level
+  for 30 minutes. A cloud that can't be reached in 2 seconds gives Medium.
+  With `_51DEGREES_GA4_MEASUREMENT_ID` and `_51DEGREES_GA4_API_SECRET` set,
+  the holding page sends its GA4 client ID and session ID with the sealed
+  value, and the server sends the level to GA4 as `derived_humanconfidence`
+  on the page's `fod` event, through the Measurement Protocol.
+- The [Human Confidence JA4 gate](examples/human-confidence-ja4-gate/server.js)
+  is for a host whose TLS terminator reports the visitor's JA4 and HTTP/2
+  settings. It has no holding page, and sends those with the visitor's
+  headers and IP address to the cloud's `json` call.
+
+## When the request fails
+
+The error is in `flowData.errors` under `cloud`. A cloud engine such as `device`
+then has no Element Data, and reading it throws an error that says the cloud
+request failed. `flowData.tryGet('device')` gives `undefined`.
+
+If it was discovery that failed, the same error is under each cloud engine's own
+key too, such as `flowData.errors.device`. That copy is deprecated, so read
+`flowData.errors.cloud`.
 
 ## Installation
 

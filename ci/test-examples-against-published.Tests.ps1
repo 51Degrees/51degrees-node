@@ -66,9 +66,18 @@ Describe 'ci/test-examples-against-published.ps1' {
         }
         $global:Passed = 3
         $global:Latest = $script:Latest
+        $global:NpmError = 'npm error code E404'
 
         function global:npm {
-            if ($args[0] -eq 'view') { return $global:Latest }
+            if ($args[0] -eq 'view') {
+                if ($args[1] -ne 'fiftyone.pipeline.new') {
+                    $global:LASTEXITCODE = 0
+                    return $global:Latest
+                }
+                Write-Error $global:NpmError -ErrorAction Continue
+                $global:LASTEXITCODE = 1
+                return
+            }
             New-Item -ItemType Directory -Force -Path 'node_modules/fiftyone.pipeline.core' | Out-Null
             Set-Content 'node_modules/fiftyone.pipeline.core/index.js' ''
             @{ packages = @{
@@ -101,7 +110,7 @@ Describe 'ci/test-examples-against-published.ps1' {
     AfterEach {
         Remove-Item -Recurse -Force $script:Work
         Remove-Item Function:\npm, Function:\node
-        Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem
+        Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem, NpmError
         Remove-Variable -Scope Global -Name TacLinks -ErrorAction SilentlyContinue
     }
 
@@ -110,6 +119,28 @@ Describe 'ci/test-examples-against-published.ps1' {
         { Invoke-Script $script:Work } | Should -Not -Throw
         Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.core/examples/example.js" |
             Should -BeTrue
+    }
+
+    It 'leaves out a package that has never been released' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core'
+        { Invoke-Script $script:Work -FromTags } | Should -Not -Throw
+        Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.core/examples" | Should -BeTrue
+        Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.new" | Should -BeFalse
+        Get-Content -Raw "$script:Work/out/run/package.json" | Should -Not -Match 'fiftyone.pipeline.new'
+    }
+
+    It 'fails when npm does not have a package that has a release tag' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core', 'fiftyone.pipeline.new'
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*no latest version of fiftyone.pipeline.new*'
+    }
+
+    It 'fails when npm gives another error for a new package' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core'
+        $global:NpmError = 'npm error code ETIMEDOUT'
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*ETIMEDOUT*'
     }
 
     It 'names the data file that is missing' {
@@ -135,6 +166,25 @@ Describe 'ci/test-examples-against-published.ps1' {
     }
 
     BeforeAll {
+        # Adds a package npm does not have, in a repository with a release
+        # tag for each name given.
+        function Add-NewPackage ([string[]]$Tagged) {
+            $repo = "$script:Work/repo"
+            $new = 'pipeline/fiftyone.pipeline.new'
+            New-Item -ItemType Directory -Path "$repo/$new/examples" | Out-Null
+            Set-Content "$repo/$new/examples/example.js" ''
+            ConvertTo-Json -Depth 5 @(
+                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+                @{ Name = 'fiftyone.pipeline.new'; Path = $new; Publish = $true }
+            ) | Set-Content "$repo/ci/packages.json"
+            git init --quiet $repo
+            git -C $repo add --all
+            git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m release
+            foreach ($name in $Tagged) {
+                git -C $repo tag "$name/$script:Latest"
+            }
+        }
+
         # Puts device detection example tests in the checkout, in a folder the
         # script copies whole, each holding the text given.
         function Add-DeviceDetectionTests ([string[]]$Contents) {

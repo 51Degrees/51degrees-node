@@ -201,7 +201,7 @@ const setPipeline = (options) => {
   // 'suppressProcessExceptions' is set to true in 51d.json
   // (PipelineOptions.BuildParameters) so that if the underlying cloud service fails
   // during request processing the device-detection pipeline degrades gracefully
-  // instead of returning a 500. Use false while developing to surface mistakes loudly.
+  // and the page is still built. Use false while developing to surface mistakes loudly.
   pipeline = new core.PipelineBuilder({
     // Enable custom javascript builder
     addJavaScriptBuilder: true,
@@ -264,6 +264,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/json', JSON.stringify(flowData.jsonbundler.json));
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else if (req.url.split('?')[0] === coreJsPath) {
     // Serve the client-side script built by the JavaScriptBuilder as a separate
@@ -280,6 +287,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/x-javascript', flowData.javascriptbuilder.javascript);
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else {
     flowData.process().then(function () {
@@ -334,6 +348,13 @@ const server = http.createServer(async (req, res) => {
           deviceId: DataExtension.getValueHelper(device, 'deviceid')
         })
       );
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   }
 });

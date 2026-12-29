@@ -22,6 +22,7 @@
 
 const crypto = require('crypto');
 const Constants = require('./constants');
+const varyHeaders = require('./varyHeaders');
 
 /**
  * @typedef {import('./flowData')} FlowData
@@ -86,25 +87,27 @@ const clientSideETag = function (flowData) {
 };
 
 /**
- * The HTTP headers the pipeline's elements read evidence from, for the Vary
- * header. Only an element that lists its evidence keys names any.
+ * Sets the Vary header, keeping what the response has in it already, such as
+ * the Origin a CORS handler put there.
  *
+ * @param {import('http').ServerResponse} response the response
  * @param {FlowData} flowData the flow data
- * @returns {string} the header names, comma separated
  */
-const clientSideVary = function (flowData) {
-  const names = [];
-  for (const element of Object.values(flowData.pipeline.flowElements)) {
-    const list = element.evidenceKeyFilter && element.evidenceKeyFilter.list;
-    for (const key of Array.isArray(list) ? list : []) {
-      const lower = String(key).toLowerCase();
-      if (lower.startsWith('header.') && lower.length > 'header.'.length &&
-        names.includes(lower.substring('header.'.length)) === false) {
-        names.push(lower.substring('header.'.length));
-      }
-    }
+const setVary = function (response, flowData) {
+  const names = varyHeaders(flowData.pipeline);
+  if (names.length === 0) {
+    return;
   }
-  return names.sort().join(', ');
+  const earlier = typeof response.getHeader === 'function'
+    ? String(response.getHeader('Vary') || '')
+    : '';
+  const has = earlier.split(',').map((name) => name.trim().toLowerCase());
+  const missing = names.filter((name) => !has.includes(name));
+  if (has.includes('*') || missing.length === 0) {
+    return;
+  }
+  response.setHeader('Vary',
+    (earlier === '' ? [] : [earlier]).concat(missing).join(', '));
 };
 
 /**
@@ -162,10 +165,7 @@ const writeNotModified = function (
     return;
   }
   response.setHeader('Cache-Control', 'private, max-age=' + maxAgeSeconds);
-  const vary = clientSideVary(flowData);
-  if (vary) {
-    response.setHeader('Vary', vary);
-  }
+  setVary(response, flowData);
   response.setHeader('ETag', etag);
   response.statusCode = 304;
   response.end();
@@ -268,10 +268,7 @@ class Helpers {
     response.setHeader('Cache-Control', failed
       ? CACHE_CONTROL_AFTER_ERRORS
       : 'private, max-age=' + maxAgeSeconds);
-    const vary = clientSideVary(flowData);
-    if (vary) {
-      response.setHeader('Vary', vary);
-    }
+    setVary(response, flowData);
     if (failed === false) {
       response.setHeader('ETag', etag);
     }

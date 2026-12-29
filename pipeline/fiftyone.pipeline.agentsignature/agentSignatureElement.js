@@ -34,10 +34,13 @@ const { Fetcher } = require('./fetcher');
 const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
+const { RegistryCards } = require('./registries');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const { SCHEME_KEYS, GATEWAY_KEYS, requestScheme } = require('./scheme');
 const { HMAC_SHA256 } = require('./verify');
-const { format, loggable } = require('./format');
+const { asItIs, configuredAddress, format, loggable } = require('./format');
+const { trimWhitespace } = require('./text');
 const C = require('./constants');
 
 /**
@@ -122,24 +125,37 @@ function propertiesOf (outcome) {
 const ABSENT_PROPERTIES = Object.freeze(propertiesOf(absentOutcome()));
 Object.values(ABSENT_PROPERTIES).forEach(Object.freeze);
 
+// The answer for a request with a signature another server passed on, where
+// forwarded evidence is not trusted. It is made once, as the one above is.
+const PASSED_ON_PROPERTIES = Object.freeze(propertiesOf({
+  ...absentOutcome(),
+  status: C.STATUS_UNVERIFIED,
+  reason: C.REASON_FORWARDED_NOT_TRUSTED,
+  missingMessage: C.NO_VALUE_DETAIL_PASSED_ON
+}));
+Object.values(PASSED_ON_PROPERTIES).forEach(Object.freeze);
+
 /**
  * Reads the three HTTP headers an automated agent sends when it signs its
  * request under the IETF Web Bot Auth protocol, checks the signature against
  * the public key the agent publishes, and reports what the signature proves.
- * Where the request carries a signature tagged web-bot-auth, it sets
- * `device.IsCrawler` true through the data it shares with the device element,
- * whatever the signature's outcome. It writes no device data, and adds no
- * error, where the pipeline has no device element.
+ * It gives its own properties, and changes no other element's data.
  */
 class AgentSignatureElement extends FlowElement {
+  /**
+   * Makes the element. readme.md describes each option.
+   *
+   * @param {object} [options] the options
+   * @throws {Error} when the options need a fiftyone.pipeline.core package newer
+   * than the one installed
+   */
   constructor (options = {}) {
     super(...arguments);
     this.dataKey = C.ELEMENT_DATA_KEY;
-    this.sharedDataKeys = [C.DEVICE_DATA_KEY];
 
     this.clock = options.clock || (() => Date.now());
-    // What was warned of is remembered by a clock that setting the system clock
-    // does not move.
+    // A clock that setting the system clock does not move limits each fetch and
+    // each request's waits, and says how long what was warned of is remembered.
     this.monotonicClock = options.monotonicClock || (() => performance.now());
     // A configuration read from text may give a number or a flag as a string,
     // so each is read for its type. A period or a size that cannot be used is
@@ -153,6 +169,8 @@ class AgentSignatureElement extends FlowElement {
       boolOr(options.allowLegacySignatureAgent, true);
     this.allowInlineDirectory = boolOr(options.allowInlineDirectory, false);
     this.trustForwardedEvidence = boolOr(options.trustForwardedEvidence, false);
+    /** @type {string|null} */
+    this.fixedScheme = fixedSchemeOf(options);
     // These two are timed by a Node timer, which fires at once where it is set
     // for longer than it can run, so each is held to that.
     this.waitBudget = Math.min(C.MAXIMUM_TIMER_MS,
@@ -162,8 +180,7 @@ class AgentSignatureElement extends FlowElement {
 
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
-    // an element built from a configuration works. The fetcher is kept so any
-    // configured registry can use it directly.
+    // an element built from a configuration works.
     const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
@@ -204,8 +221,7 @@ class AgentSignatureElement extends FlowElement {
 
     // A registry of agent cards may be configured, each read only from an
     // address that may be fetched, so an address that is not is dropped with a
-    // warning. The cards are loaded once, in the background, the first time one
-    // is wanted, because a card never changes whether a signature is valid.
+    // warning.
     const configured = Array.isArray(options.registries)
       ? options.registries
       : (typeof options.registries === 'string'
@@ -220,10 +236,22 @@ class AgentSignatureElement extends FlowElement {
         this.ignoredRegistries.push(registry);
       }
     }
-    this._cardsByKeyUrl = null;
+    // A list can take long to read, so with the built-in client a process that
+    // has nothing else to do waits for no more than the fetch in hand.
+    this.registryCards = new RegistryCards({
+      registries: this.registries,
+      fetcher: new Fetcher({
+        ...fetching,
+        client: options.httpClient || createHttpsClient({ background: true }),
+        log: (level, message) => this._log(level, message)
+      }),
+      monotonicClock: this.monotonicClock,
+      fetchTimeout: this.fetchTimeout,
+      log: (level, message) => this._log(level, message)
+    });
 
-    // The key ids a shared secret warning has been written for, as logged, and
-    // when the first of them was, by the monotonic clock.
+    // The key ids a shared secret warning has been written for, each cut as in a
+    // log line, and when the first of them was, by the monotonic clock.
     this._sharedSecretKeys = new Set();
     this._sharedSecretSince = 0;
 
@@ -234,10 +262,33 @@ class AgentSignatureElement extends FlowElement {
     // query prefix, and a visitor could otherwise put a captured signature in
     // the address bar and have it checked in place of the request that arrived.
     const keys = sourceKeys(HEADER_SOURCE, HEADER_KEYS);
-    if (this.trustForwardedEvidence) {
-      keys.push(...sourceKeys(QUERY_SOURCE, QUERY_KEYS));
+    // The query keys are accepted and not published with the keys above, as a
+    // front server sends the header and never has to learn the query form.
+    const unlisted = this.trustForwardedEvidence
+      ? sourceKeys(QUERY_SOURCE, QUERY_KEYS)
+      : [];
+    // Where forwarded evidence is not trusted, two of them only say whether a
+    // signature was passed on.
+    const passedOn = this.trustForwardedEvidence
+      ? []
+      : [QUERY_KEYS.signature, QUERY_KEYS.input];
+    // What settles the scheme describes how the request reached this server, so
+    // it is not published either. Vary names the gateway's headers where they
+    // count. With a fixed scheme none is read.
+    const isSchemeRead = this.fixedScheme === null;
+    if (isSchemeRead) {
+      unlisted.push(...SCHEME_KEYS);
     }
-    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys);
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys, {
+      unlisted: [...unlisted, ...passedOn],
+      unlistedVary: isSchemeRead && this.trustForwardedEvidence ? GATEWAY_KEYS : []
+    });
+    // A core from another release can ignore the unlisted keys, and what they
+    // hold would then not be read. A signature that was passed on is then
+    // reported as none, which needs no refusal.
+    if (unlisted.some((key) => !this.evidenceKeyFilter.filterEvidenceKey(key))) {
+      throw new Error(C.ERROR_CORE_VERSION);
+    }
 
     this.properties = {
       [C.PROPERTY_STATUS]: { type: 'string', description: 'Whether the request carried a verifiable Web Bot Auth signature.' },
@@ -263,7 +314,11 @@ class AgentSignatureElement extends FlowElement {
     if (!hasSignatureHeader(evidence, HEADER_KEYS) &&
         !(this.trustForwardedEvidence &&
           hasSignatureHeader(evidence, QUERY_KEYS))) {
-      this.setProperties(flowData, ABSENT_PROPERTIES);
+      // Where forwarded evidence is trusted, one that was passed on has been
+      // found above and is checked below.
+      this.setProperties(flowData, wasPassedOn(evidence)
+        ? PASSED_ON_PROPERTIES
+        : ABSENT_PROPERTIES);
       return undefined;
     }
     return this.checkSignature(flowData);
@@ -289,11 +344,11 @@ class AgentSignatureElement extends FlowElement {
    * @param {FlowData} flowData The flow data being processed.
    */
   async checkSignature (flowData) {
-    // A real request made through Evidence.addFromRequest carries the method,
-    // path and query on the request view, not where evidence get reads them
-    // directly, so a value absent there is looked for on the view, under the
-    // same key. Without this a signature covering the request line could never
-    // be rebuilt from a real request.
+    // Gives a text as the elements of the request's pipeline change it.
+    const textToLog = (text) => flowData.textToLog(text, undefined, this);
+
+    // A value that isn't in the evidence is looked for on the request view,
+    // under the same key.
     const requestView = flowData.evidence.get(HTTP_REQUEST_VIEW);
     const read = (key) => {
       const value = flowData.evidence.get(key);
@@ -329,71 +384,34 @@ class AgentSignatureElement extends FlowElement {
       agentHeader: readString(keys.agent),
       getEvidence: read,
       source,
+      scheme: requestScheme(read, this, useQuery),
       cache: this.cache,
       clock: this.clock,
       // One wait budget for the whole request, counted from here, shared
       // across the directory, the card and every signature it carries.
-      waitDeadline: this.clock() + this.waitBudget,
+      monotonicClock: this.monotonicClock,
+      waitDeadline: this.monotonicClock() + this.waitBudget,
       clockSkew: this.clockSkew,
       maxLifetime: this.maxLifetime,
       allowLegacySignatureAgent: this.allowLegacySignatureAgent,
       allowInlineDirectory: this.allowInlineDirectory,
+      startRegistryReads: () => this.registryCards.startDue(),
       findCardInRegistries: (keyUrl, budget) =>
         this.findCardInRegistries(keyUrl, budget),
+      textToLog,
       reportUnsupportedAlgorithm: (algorithm, keyId) =>
-        this.reportSharedSecret(algorithm, keyId)
+        this.reportSharedSecret(algorithm, keyId, textToLog)
     });
     this.setProperties(flowData, propertiesOf(outcome));
-
-    if (outcome.webBotAuth) {
-      this.setIsCrawler(flowData);
-    }
   }
 
   /**
-   * Set IsCrawler to true in the device data. Where the pipeline has no device
-   * element there is nothing to set. A member of a parallel group may not
-   * write another element's data, which the pipeline was warned of when it was
-   * built, so the request goes on without it.
-   *
-   * @param {FlowData} flowData The flow data being processed.
-   */
-  setIsCrawler (flowData) {
-    let shared = false;
-    try {
-      // The value is wrapped as device detection wraps its own, so a reader
-      // that expects device.iscrawler to carry a value reads true from it.
-      shared = flowData.setValue(
-        C.DEVICE_DATA_KEY,
-        C.DEVICE_IS_CRAWLER,
-        new AspectPropertyValue(null, true));
-    } catch (error) {
-      shared = false;
-    }
-    if (shared && !this._setValueChecked) {
-      // The core package keeps the value set and the engines package reads it
-      // back, so the first one set is read once to see that both do.
-      this._setValueChecked = true;
-      if (!readsIsCrawler(flowData)) {
-        this._log('warn', C.MESSAGE_SET_VALUE_NOT_READ);
-      }
-    }
-  }
-
-  /**
-   * Called when the element joins a pipeline. Warns where the element is
-   * placed so that it cannot set IsCrawler, and starts the reachability check,
+   * Called when the element joins a pipeline. Starts the reachability check,
    * once, now that the element has a log to write to.
    *
    * @param {Pipeline} pipeline The pipeline the element joins.
    */
   onRegistered (pipeline) {
-    const misplaced = placementWarning(pipeline, this);
-    if (misplaced !== null) {
-      // Written once the pipeline is built, so a listener added to it then
-      // reads the warning.
-      queueMicrotask(() => quietly(() => pipeline.log('warn', misplaced)));
-    }
     if (this._registered) {
       return;
     }
@@ -405,7 +423,8 @@ class AgentSignatureElement extends FlowElement {
       const ignored = this.ignoredRegistries;
       queueMicrotask(() => {
         for (const registry of ignored) {
-          this._log('warn', format(C.MESSAGE_REGISTRY_IGNORED, registry));
+          this._log('warn', format(
+            C.MESSAGE_REGISTRY_IGNORED, loggable(configuredAddress(registry))));
         }
       });
     }
@@ -413,10 +432,10 @@ class AgentSignatureElement extends FlowElement {
 
   /**
    * A card describing the agent whose keys are at `keyUrl`, from a configured
-   * registry, or null where there is none. The registries are read once, in
-   * the background; a request that arrives before that finishes waits at most
-   * the wait budget and then gets no card, because a card never changes whether
-   * a signature is valid.
+   * registry, or null where there is none. The registries are read in the
+   * background, and a request that arrives before its card was read waits at
+   * most the wait budget and then gets no card, because a card never changes
+   * whether a signature is valid.
    *
    * @param {string} keyUrl The address the agent's keys are at.
    * @param {number} [budget] The time left to the request's shared wait budget,
@@ -424,15 +443,10 @@ class AgentSignatureElement extends FlowElement {
    * @returns {Promise<object|null>} The card, or null where there is none.
    */
   async findCardInRegistries (keyUrl, budget) {
-    if (this.registries.length === 0 || !keyUrl) {
-      return null;
-    }
-    if (this._cardsByKeyUrl === null) {
-      this._cardsByKeyUrl = this.loadCards();
-    }
-    const wait = budget === undefined ? this.waitBudget : budget;
-    const cards = await waitForCards(this._cardsByKeyUrl, wait);
-    return cards === null ? null : (cards.get(keyUrl) || null);
+    return keyUrl
+      ? this.registryCards.find(
+        keyUrl, budget === undefined ? this.waitBudget : budget)
+      : null;
   }
 
   /**
@@ -459,131 +473,28 @@ class AgentSignatureElement extends FlowElement {
    *
    * @param {string} algorithm The algorithm the signature was made with.
    * @param {string} keyId The key id the signature named.
+   * @param {function(string): string} [textToLog] Gives the text of the key id
+   * to log, before it is cut. It is logged as it is without one.
    */
-  reportSharedSecret (algorithm, keyId) {
+  reportSharedSecret (algorithm, keyId, textToLog = asItIs) {
     if (algorithm !== HMAC_SHA256) {
       return;
     }
-    const logged = loggable(keyId);
+    const known = loggable(keyId);
     const now = this.monotonicClock();
     if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
       this._sharedSecretKeys.clear();
     }
     const warns = this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
-      !this._sharedSecretKeys.has(logged);
+      !this._sharedSecretKeys.has(known);
     if (warns) {
       if (this._sharedSecretKeys.size === 0) {
         this._sharedSecretSince = now;
       }
-      this._sharedSecretKeys.add(logged);
+      this._sharedSecretKeys.add(known);
     }
-    this._log(warns ? 'warn' : 'debug',
-      format(C.MESSAGE_SHARED_SECRET, algorithm, logged));
-  }
-
-  /**
-   * Read every configured registry and the cards it lists, one after another,
-   * sharing one time limit, into a map from the address a card's keys are at to
-   * the card. A registry or card that cannot be read is logged and skipped,
-   * because a card only adds description to a result that is already decided.
-   * The time limit holds for a client that never answers as well. The read of
-   * a registry ends with a warning that says how many of its cards could not be
-   * read, if any, and each registry the time limit left unread has a warning.
-   *
-   * @returns {Promise<Map<string, object>>} The cards, by key address.
-   */
-  async loadCards () {
-    const cards = new Map();
-    const deadline = this.clock() + this.fetchTimeout;
-    const reading = {
-      left: [...this.registries],
-      registry: null,
-      count: null,
-      attempt: null,
-      stopped: false
-    };
-    await settlesWithin(
-      this.readRegistries(cards, deadline, reading), this.fetchTimeout);
-    reading.stopped = true;
-    if (reading.attempt !== null) {
-      this.fetcher.cardFailed(reading.attempt, 'the fetch timed out');
-    }
-    if (reading.count !== null) {
-      this.logUnreadCards(reading.count);
-    }
-    if (reading.registry !== null) {
-      this.fetcher.registryFailed(reading.registry, 'the fetch timed out');
-    }
-    for (const url of reading.left) {
-      this.fetcher.registryFailed(
-        { url }, 'the fetch timeout ran out before it was read');
-    }
-    return cards;
-  }
-
-  /**
-   * Log how many of the cards a registry lists could not be read, if any, once
-   * its read has ended.
-   *
-   * @param {{url: string, listed: number, unread: number}} count The registry's
-   * address, how many cards it lists, and how many of them are unread.
-   */
-  logUnreadCards ({ url, listed, unread }) {
-    if (unread > 0) {
-      this._log('warn', format(
-        C.MESSAGE_REGISTRY_CARDS_UNREAD, unread, listed, loggable(url)));
-    }
-  }
-
-  /**
-   * Read the registries and their cards into `cards` until the deadline.
-   *
-   * @param {Map<string, object>} cards The cards read, by key address.
-   * @param {number} deadline The time the reading is abandoned at.
-   * @param {object} reading Holds the registries left to read, and is given the
-   * registry being fetched, or the count of the one whose cards are being read
-   * and the card being fetched. The caller sets `stopped` to end the reading,
-   * and logs what it was on.
-   * @returns {Promise<void>} Settles once the reading has ended.
-   */
-  async readRegistries (cards, deadline, reading) {
-    const ended = () => this.clock() >= deadline;
-    while (reading.left.length > 0 && !ended()) {
-      const url = reading.left.shift();
-      reading.registry = {};
-      const cardUrls = await this.fetcher.fetchRegistry(
-        url, deadline, reading.registry);
-      if (reading.stopped) {
-        // The registry was logged as unread when the time was up.
-        return;
-      }
-      reading.registry = null;
-      const count = { url, listed: cardUrls.length, unread: cardUrls.length };
-      reading.count = count;
-      for (const cardUrl of cardUrls) {
-        if (ended()) {
-          // The cards left are counted as unread.
-          break;
-        }
-        reading.attempt = {};
-        const card = await this.fetcher.fetchCard(
-          cardUrl, deadline, reading.attempt);
-        if (reading.stopped) {
-          // The card was logged as unread when the time was up, so one that
-          // answers after that is left out.
-          return;
-        }
-        reading.attempt = null;
-        if (card !== null) {
-          count.unread--;
-          if (card.jwksUri) {
-            cards.set(card.jwksUri, card);
-          }
-        }
-      }
-      reading.count = null;
-      this.logUnreadCards(count);
-    }
+    this._log(warns ? 'warn' : 'debug', format(
+      C.MESSAGE_SHARED_SECRET, algorithm, loggable(textToLog(keyId))));
   }
 
   /**
@@ -600,7 +511,7 @@ class AgentSignatureElement extends FlowElement {
       return;
     }
     this.reachabilityCheckDone = (async () => {
-      const deadline = this.clock() + this.fetchTimeout;
+      const deadline = this.monotonicClock() + this.fetchTimeout;
       const attempt = {};
       const entry = await fetchWithLimit(
         this.reachabilityFetcher.fetch(
@@ -639,8 +550,35 @@ function quietly (write) {
  * @returns {boolean} Whether either is there.
  */
 function hasSignatureHeader (evidence, keys) {
-  return typeof evidence.get(keys.signature) === 'string' ||
-    typeof evidence.get(keys.input) === 'string';
+  return isThere(evidence.get(keys.signature)) ||
+    isThere(evidence.get(keys.input));
+}
+
+/**
+ * Whether a value was sent. One that is empty, or only spaces and tabs, was
+ * not, as RFC 9651 section 3.2 has it.
+ *
+ * @param {*} value The evidence value.
+ * @returns {boolean} Whether it is text that is not blank.
+ */
+function isThere (value) {
+  return typeof value === 'string' && trimWhitespace(value) !== '';
+}
+
+/**
+ * Whether another server passed a signature on in the query evidence. This
+ * looks for the tag's text only. Neither value is parsed, and anyone can send
+ * both, so it says nothing about the sender.
+ *
+ * @param {object} evidence The request's evidence.
+ * @returns {boolean} Whether both parameters are there and the input has the
+ * text.
+ */
+function wasPassedOn (evidence) {
+  // An ordinary request does not have the input, so it is looked at first.
+  const input = evidence.get(QUERY_KEYS.input);
+  return isThere(input) && isThere(evidence.get(QUERY_KEYS.signature)) &&
+    input.includes(C.TAG_WEB_BOT_AUTH);
 }
 
 /**
@@ -726,6 +664,25 @@ function sizeOf (options, name, fallback) {
 }
 
 /**
+ * The scheme every request to the site is taken to have, or null where the
+ * option is not set.
+ *
+ * @param {object} options The element's options.
+ * @returns {string|null} 'http', 'https', or null.
+ * @throws {RangeError} where the option is anything else
+ */
+function fixedSchemeOf (options) {
+  const value = options.fixedScheme;
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (value !== 'http' && value !== 'https') {
+    throw new RangeError(format(C.ERROR_SCHEME, 'fixedScheme', value));
+  }
+  return value;
+}
+
+/**
  * A boolean read from the option, reading the strings 'true' and 'false' a
  * configuration from text may give, or the fallback where the value is neither
  * a boolean nor one of those strings.
@@ -748,94 +705,6 @@ function boolOr (value, fallback) {
     }
   }
   return fallback;
-}
-
-/**
- * The warning for an element placed so that it cannot set IsCrawler, or null
- * where it can or where the pipeline has no device element. The chain holds
- * the elements in the order they run, with each parallel group as a list at
- * its place.
- *
- * @param {Pipeline} pipeline The pipeline the element joins.
- * @param {FlowElement} element The agent signature element.
- * @returns {string|null} The warning, or null.
- */
-function placementWarning (pipeline, element) {
-  const isDevice = (candidate) =>
-    String(candidate.dataKey).toLowerCase() === C.DEVICE_DATA_KEY;
-  const steps = pipeline.flowElementsChain.map((slot) => [slot].flat());
-  const own = steps.findIndex((step) => step.includes(element));
-  if (steps.slice(own + 1).some((step) => step.some(isDevice))) {
-    return C.MESSAGE_DEVICE_AFTER;
-  }
-  return Array.isArray(pipeline.flowElementsChain[own]) &&
-    steps.some((step) => step.some(isDevice))
-    ? C.MESSAGE_IN_PARALLEL_GROUP
-    : null;
-}
-
-/**
- * Whether reading IsCrawler from the device data gives the value just set.
- *
- * @param {FlowData} flowData The flow data being processed.
- * @returns {boolean} Whether the value is read back as true.
- */
-function readsIsCrawler (flowData) {
-  try {
-    const value = flowData.get(C.DEVICE_DATA_KEY).get(C.DEVICE_IS_CRAWLER);
-    return value.hasValue && value.value === true;
-  } catch (error) {
-    return false;
-  }
-}
-
-/**
- * Wait for the reading of the registries to end or fail, for no longer than the
- * limit.
- *
- * @param {Promise<void>} promise The reading of the registries.
- * @param {number} limitMs The longest to wait, in milliseconds.
- * @returns {Promise<void>} Settles once the wait is over.
- */
-function settlesWithin (promise, limitMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, limitMs);
-    const finish = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    promise.then(finish, finish);
-  });
-}
-
-/**
- * The cards the promise resolves to, or null where the wait budget runs out
- * first. The load is not canceled, so a later request reads the cards it goes
- * on to produce. The load never rejects, but a rejection is treated as no
- * cards all the same.
- *
- * @param {Promise<Map>} promise The load of the cards.
- * @param {number} budgetMs The longest to wait, in milliseconds.
- * @returns {Promise<Map|null>} The cards, or null where the wait ran out.
- */
-function waitForCards (promise, budgetMs) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, budgetMs);
-    const finish = (value) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        resolve(value);
-      }
-    };
-    promise.then((cards) => finish(cards), () => finish(null));
-  });
 }
 
 // Exported as the class itself, so a configuration can name the element by its

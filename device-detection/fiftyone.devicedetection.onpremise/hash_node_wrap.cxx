@@ -706,8 +706,11 @@ SWIG_TypeQueryModule(swig_module_info *start,
  * the packed data object and SWIGV8_AppendOutput are left out, as the
  * wrappers never call them. V8ErrorHandler::error leaves its unused code
  * parameter unnamed, and getCPtr converts the pointer to a double
- * explicitly.
+ * explicitly. Each thread also has its own class templates.
  * ----------------------------------------------------------------------------- */
+
+#include <map>
+#include <mutex>
 
 /* ---------------------------------------------------------------------------
  * These typedefs and defines are used to deal with v8 API changes
@@ -898,14 +901,42 @@ public:
   v8::Persistent<v8::Object> handle;
 };
 
+/* The template of a class, one for each thread that loads the module. A
+ * template belongs to the isolate it was made in, and a worker thread has an
+ * isolate of its own. With one template for the process, a worker's load would
+ * replace the main thread's. Nothing is reset as a thread ends, because its
+ * isolate has gone by then. */
+class SWIGV8_ClassTemplate {
+public:
+  void Reset(v8::Isolate *isolate, v8::Local<v8::FunctionTemplate> value) {
+    ofThisThread()[this].Reset(isolate, value);
+  }
+
+  bool IsEmpty() const {
+    return ofThisThread()[this].IsEmpty();
+  }
+
+  operator const v8::Persistent<v8::FunctionTemplate> &() const {
+    return ofThisThread()[this];
+  }
+
+private:
+  typedef std::map<const SWIGV8_ClassTemplate *, v8::Persistent<v8::FunctionTemplate> > Templates;
+
+  static Templates &ofThisThread() {
+    static thread_local Templates templates;
+    return templates;
+  }
+};
+
 class SWIGV8_ClientData {
 public:
-  v8::Persistent<v8::FunctionTemplate> class_templ;
+  SWIGV8_ClassTemplate class_templ;
 
   void (*dtor) (const v8::WeakCallbackInfo<SWIGV8_Proxy> &data);
 };
 
-SWIGRUNTIME v8::Persistent<v8::FunctionTemplate> SWIGV8_SWIGTYPE_Proxy_class_templ;
+SWIGRUNTIME SWIGV8_ClassTemplate SWIGV8_SWIGTYPE_Proxy_class_templ;
 
 SWIGRUNTIME int SWIG_V8_ConvertInstancePtr(SWIGV8_OBJECT objRef, void **ptr, swig_type_info *info, int flags) {
   SWIGV8_HANDLESCOPE();
@@ -1146,6 +1177,9 @@ SWIGRUNTIME void SWIGV8_AddStaticVariable(SWIGV8_OBJECT obj, const char* symbol,
   SWIGV8_MAYBE_CHECK(obj->SetNativeDataProperty(context, SWIGV8_SYMBOL_NEW(symbol), getter, setter));
 }
 
+
+
+#include <uv.h>
 
 
 /* -------- TYPES TABLE (BEGIN) -------- */
@@ -1726,6 +1760,127 @@ SWIGINTERN void std_vector_Sl_uint32_t_Sg__set(std::vector< uint32_t > *self,int
                 else
                     throw std::out_of_range("vector index out of range");
             }
+
+/*
+ * One refresh. It is created and deleted on the JavaScript thread. The pool's
+ * thread uses only the engine and the error.
+ */
+struct RefreshDataWork {
+  uv_work_t request;
+  EngineBase *engine;
+  bool failed;
+  std::string error;
+  v8::Isolate *isolate;
+  v8::Global<v8::Context> context;
+  /* Keeps the engine from being collected while it refreshes. */
+  v8::Global<v8::Object> engineObject;
+  v8::Global<v8::Promise::Resolver> resolver;
+  /* Set if the environment, such as a worker thread, is ending. */
+  void (*whenEnded)(void *);
+  void *whenEndedArgument;
+  node::AsyncCleanupHookHandle cleanupHook;
+};
+
+/* Waits for the refresh where the environment ends before it does. */
+static void RefreshDataEnvironmentEnding(
+    void *argument, void (*whenEnded)(void *), void *whenEndedArgument) {
+  RefreshDataWork *work = static_cast<RefreshDataWork *>(argument);
+  work->whenEnded = whenEnded;
+  work->whenEndedArgument = whenEndedArgument;
+}
+
+/* Runs on a thread of the pool, where nothing of V8 can be used. */
+static void RefreshDataExecute(uv_work_t *request) {
+  RefreshDataWork *work = static_cast<RefreshDataWork *>(request->data);
+  try {
+    work->engine->refreshData();
+  } catch (const std::exception &e) {
+    work->failed = true;
+    work->error = e.what();
+  } catch (...) {
+    work->failed = true;
+    work->error = "Unknown exception";
+  }
+}
+
+/* Runs on the JavaScript thread once the refresh has ended. */
+static void RefreshDataComplete(uv_work_t *request, int status) {
+  std::unique_ptr<RefreshDataWork> work(
+    static_cast<RefreshDataWork *>(request->data));
+  if (work->whenEnded != nullptr) {
+    /* No JavaScript can run, so nothing is told how the refresh ended. */
+    void (*whenEnded)(void *) = work->whenEnded;
+    void *whenEndedArgument = work->whenEndedArgument;
+    work.reset();
+    whenEnded(whenEndedArgument);
+    return;
+  }
+
+  /* Deleting the handle doesn't remove the hook. */
+  node::RemoveEnvironmentCleanupHook(std::move(work->cleanupHook));
+
+  v8::Isolate *isolate = work->isolate;
+  v8::HandleScope handleScope(isolate);
+  v8::Local<v8::Context> context = work->context.Get(isolate);
+  v8::Context::Scope contextScope(context);
+  /* The promise's callbacks run as this scope ends. */
+  node::CallbackScope callbackScope(
+    isolate, work->engineObject.Get(isolate), node::async_context{0, 0});
+  v8::Local<v8::Promise::Resolver> resolver = work->resolver.Get(isolate);
+  if (status != 0 && work->failed == false) {
+    work->failed = true;
+    work->error = uv_strerror(status);
+  }
+  if (work->failed) {
+    v8::Local<v8::String> message;
+    if (v8::String::NewFromUtf8(isolate, work->error.c_str(),
+      v8::NewStringType::kNormal).ToLocal(&message) == false) {
+      message = v8::String::Empty(isolate);
+    }
+    resolver->Reject(context, v8::Exception::Error(message)).FromMaybe(false);
+  } else {
+    resolver->Resolve(context, v8::Undefined(isolate)).FromMaybe(false);
+  }
+}
+
+
+static SwigV8ReturnValue RefreshDataAsync(const SwigV8Arguments &args) {
+  SWIGV8_HANDLESCOPE();
+
+  v8::Isolate *isolate = args.GetIsolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  std::unique_ptr<RefreshDataWork> work;
+  void *engine = nullptr;
+
+  if (args.Length() != 1) SWIG_exception_fail(SWIG_ERROR, "Illegal number of arguments for refreshDataAsync.");
+  if (!SWIG_IsOK(SWIG_ConvertPtr(args[0], &engine, SWIGTYPE_p_EngineBase, 0)) || engine == nullptr) {
+    SWIG_exception_fail(SWIG_TypeError, "in method 'refreshDataAsync', argument 1 of type 'EngineBase *'");
+  }
+  if (v8::Promise::Resolver::New(context).ToLocal(&resolver) == false) goto fail;
+
+  work.reset(new RefreshDataWork());
+  work->request.data = work.get();
+  work->engine = static_cast<EngineBase *>(engine);
+  work->isolate = isolate;
+  work->context.Reset(isolate, context);
+  work->engineObject.Reset(isolate, args[0].As<v8::Object>());
+  work->resolver.Reset(isolate, resolver);
+  if (uv_queue_work(node::GetCurrentEventLoop(isolate), &work->request,
+    RefreshDataExecute, RefreshDataComplete) != 0) {
+    SWIG_exception_fail(SWIG_RuntimeError, "The refresh could not be started.");
+  }
+  work->cleanupHook = node::AddEnvironmentCleanupHook(
+    isolate, RefreshDataEnvironmentEnding, work.get());
+  /* RefreshDataComplete deletes it. */
+  work.release();
+  SWIGV8_RETURN(resolver->GetPromise());
+
+  goto fail;
+fail:
+  SWIGV8_RETURN(SWIGV8_UNDEFINED());
+}
+
 
 #define SWIGV8_INIT DeviceDetectionHashEngineModule_initialize
 
@@ -18810,46 +18965,13 @@ static swig_cast_info *swig_cast_initial[] = {
 
 
 
-SWIGRUNTIME void
-SWIG_V8_SetModule(v8::Local<v8::Context> context, swig_module_info *module_info) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::External> mod = SWIGV8_EXTERNAL_NEW(module_info);
-  assert(!mod.IsEmpty());
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  global_obj->SetPrivate(context, privateKey, mod);
-}
-
-SWIGRUNTIME swig_module_info *
-SWIG_V8_GetModule(v8::Local<v8::Context> context) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  v8::Local<v8::Value> moduleinfo;
-  if (!global_obj->GetPrivate(context, privateKey).ToLocal(&moduleinfo))
-    return 0;
-
-  if (moduleinfo.IsEmpty() || moduleinfo->IsNull() || moduleinfo->IsUndefined())
-  {
-    // It's not yet loaded
-    return 0;
-  }
-
-  v8::Local<v8::External> moduleinfo_extern = v8::Local<v8::External>::Cast(moduleinfo);
-
-  if (moduleinfo_extern.IsEmpty() || moduleinfo_extern->IsNull() || moduleinfo_extern->IsUndefined())
-  {
-    // Something's not right
-    return 0;
-  }
-
-  void *ptr = SWIGV8_EXTERNAL_VALUE(moduleinfo_extern);
-  assert(ptr);
-  swig_module_info *retptr = static_cast<swig_module_info *>(ptr);
-  assert(retptr);
-  return retptr;
-}
-
-#define SWIG_GetModule(clientdata)                SWIG_V8_GetModule(clientdata)
-#define SWIG_SetModule(clientdata, pointer)       SWIG_V8_SetModule(clientdata, pointer)
+/* Each module keeps its types to itself. SWIG would otherwise share them with
+ * any other SWIG module in the process, such as another engine's or another
+ * version of this one, and use that module's base class code on this module's
+ * objects. The two can be built from different versions of the C++ library,
+ * whose classes differ in size and layout. */
+#define SWIG_GetModule(clientdata)                (static_cast<void>(clientdata), static_cast<swig_module_info *>(0))
+#define SWIG_SetModule(clientdata, pointer)       (static_cast<void>(clientdata), static_cast<void>(pointer))
 #define SWIG_INIT_CLIENT_DATA_TYPE                v8::Local<v8::Context>
 
 
@@ -19246,6 +19368,10 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
 #if !defined(NODE_MODULE_VERSION) || NODE_MODULE_VERSION < 64
   v8::Local<v8::Context> context = SWIGV8_CURRENT_CONTEXT();
 #endif
+
+  /* The table of types is the process's, and the first load fills it in. */
+  static std::mutex loading;
+  std::lock_guard<std::mutex> lock(loading);
 
   SWIG_InitializeModule(context);
 
@@ -20022,6 +20148,7 @@ v8::Local<v8::Object> _exports_Transform_obj = _exports_Transform_class_0->GetFu
   SWIGV8_AddStaticVariable(_exports_EngineDeviceDetectionSwig_obj, "defaultElementDataKey", _wrap_EngineDeviceDetectionSwig_defaultElementDataKey_get, _wrap_EngineDeviceDetectionSwig_defaultElementDataKey_set, context);
 SWIGV8_AddStaticFunction(_exports_EngineHashSwig_obj, "getPublishedTimeFromFile", _wrap_EngineHashSwig_getPublishedTimeFromFile, context);
 SWIGV8_AddStaticFunction(_exports_EngineHashSwig_obj, "getProductFromFile", _wrap_EngineHashSwig_getProductFromFile, context);
+SWIGV8_AddStaticFunction(exports_obj, "refreshDataAsync", RefreshDataAsync, context);
 
 
   /* register classes */
@@ -20070,6 +20197,14 @@ SWIGV8_MAYBE_CHECK(exports_obj->Set(context, SWIGV8_SYMBOL_NEW("Transform"), _ex
 #if (NODE_MODULE_VERSION < 64)
 NODE_MODULE(DeviceDetectionHashEngineModule, DeviceDetectionHashEngineModule_initialize)
 #else
-NODE_MODULE_CONTEXT_AWARE(DeviceDetectionHashEngineModule, DeviceDetectionHashEngineModule_initialize)
+/* Node finds this function by its name, so a thread can load the module after
+ * every thread that used it has ended. NODE_MODULE_INIT would register it as
+ * well, with a cast to another function type that newer Clang warns about. */
+extern "C" NODE_MODULE_EXPORT void NODE_MODULE_INITIALIZER(
+    v8::Local<v8::Object> exports,
+    v8::Local<v8::Value> module,
+    v8::Local<v8::Context> context) {
+  DeviceDetectionHashEngineModule_initialize(exports, module, context, 0);
+}
 #endif
 #endif

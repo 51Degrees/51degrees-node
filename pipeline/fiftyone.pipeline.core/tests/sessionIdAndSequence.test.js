@@ -60,7 +60,9 @@ const invalidSessionIds = [
 async function render (sequenceElement, evidence) {
   let pipeline;
   if (sequenceElement) {
-    pipeline = new core.PipelineBuilder().build();
+    pipeline = new core.PipelineBuilder({
+      javascriptBuilderSettings: { minify: false }
+    }).build();
   } else {
     // A stand-in for the Sequence Element whose data holds the values given,
     // as they were given, so the builder's own checks on the Sequence
@@ -95,7 +97,7 @@ async function render (sequenceElement, evidence) {
     pipeline = new core.PipelineBuilder({ addJavaScriptBuilder: false })
       .add(standIn)
       .add(jsonStandIn)
-      .add(new core.JavascriptBuilder({}))
+      .add(new core.JavascriptBuilder({ minify: false }))
       .build();
   }
   const flowData = pipeline.createFlowData();

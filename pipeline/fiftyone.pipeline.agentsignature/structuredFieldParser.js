@@ -254,6 +254,8 @@ function tryParseItemAt (state) {
 function tryParseParameters (state) {
   const input = state.input;
   const list = [];
+  // Where each name is in the list.
+  const places = new Map();
   while (state.position < input.length && input[state.position] === ';') {
     state.position++;
     skipSpaces(state);
@@ -275,16 +277,11 @@ function tryParseParameters (state) {
     // the last one written wins. Adding both would leave this element
     // reading a different tag, expiry or agent from every other verifier,
     // because callers take the first match.
-    let existing = -1;
-    for (let i = 0; i < list.length; i++) {
-      if (list[i].name === name.value) {
-        existing = i;
-        break;
-      }
-    }
-    if (existing >= 0) {
+    const existing = places.get(name.value);
+    if (existing !== undefined) {
       list[existing] = new SfParameter(name.value, value);
     } else {
+      places.set(name.value, list.length);
       list.push(new SfParameter(name.value, value));
     }
   }

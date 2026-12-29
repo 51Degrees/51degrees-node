@@ -43,10 +43,13 @@ module.exports = {
     'sealed Human Confidence result in the evidence query.humanconfidence. ' +
     'Add a CloudRequestEngine before the DerivedCloudEngine to get the ' +
     'value from the cloud service.',
+  // Why a cloud engine has no Element Data where the cloud request failed. It
+  // is the reason the missing property service gives for the same thing.
+  noDataRequestFailed: 'This is because an upstream cloud request failed, ' +
+    'so no data was available to populate the property.',
   // warning message to be shown for conflicted evidences
   evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
-  // Given in place of the parser's own error where the engine has a license
-  // key, because that error quotes the start of the answer.
+  // The error for an answer that is not JSON.
   answerNotJson: 'The cloud service gave an answer that is not JSON.',
   // Refused when the engine is built, each saying why the cloud service
   // would refuse every request.
@@ -106,5 +109,7 @@ module.exports = {
   productHintLicenseKey: 'With a license key alone, the ' +
     'answer holds only the properties requestedProperties names that the ' +
     "license key includes, so check that requestedProperties names the '%s' " +
-    'properties wanted and that the license key includes them.'
+    'properties wanted and that the license key includes them.',
+  // what is logged for an error that can't be written as text
+  errorWithoutText: 'An error that has no text.'
 };

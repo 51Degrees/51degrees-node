@@ -66,7 +66,8 @@ const PIPELINE_VERSION =
  */
 const SHARE_USAGE_MAX_EVIDENCE_CODE_POINTS = 10000;
 
-const SHARE_USAGE_VERSION = '1.1';
+// The number of entries a message is started at.
+const PACKAGE_SIZE_DEFAULT = 50;
 
 /**
  * The default maximum number of entries waiting to be sent, unless ten times
@@ -121,7 +122,7 @@ class ShareUsage extends Engine {
    * @param {number} options.requestedPackageSize The usage element
    * will group data into single requests before sending it.
    * This setting controls the minimum number of entries before
-   * data is sent.
+   * data is sent. The default is 50, or maximumQueueSize if that is smaller.
    * If you are sharing large amounts of data, increasing this value
    * is recommended in order to reduce the overhead of sending HTTP
    * messages.
@@ -133,7 +134,7 @@ class ShareUsage extends Engine {
    * @param {boolean} [options.shareAllQueryStringParameters] Deprecated, and
    * has no effect. A query string or HTTP form parameter is shared when its
    * name starts with '51D_' or a Flow Element of the Pipeline accepts it,
-   * whatever the settings.
+   * whatever the settings, apart from the evidence that is never shared.
    * @param {Array<string>|string|null} [options.queryWhitelist] Deprecated,
    * and has no effect, as shareAllQueryStringParameters says.
    * @param {Array<string>|string} options.headerBlacklist By default, all
@@ -146,8 +147,9 @@ class ShareUsage extends Engine {
    * sharing data. The default is https://devices-v4.51degrees.com/new.ashx.
    * @param {boolean} options.shareAll If true, all evidence is shared apart
    * from the email address, the salt used for hashed email identifiers, the
-   * request's query string and path, and every cookie whose name does not
-   * start with '51D_'. False by default.
+   * request's query string and path, a sealed Human Confidence result and
+   * its page id, and every cookie whose name does not start with '51D_'.
+   * False by default.
    * @param {boolean} options.trackSession If true, the cookie named by
    * cookie is used to tell user sessions apart, so evidence already shared
    * is shared again when it comes from a new session. False by default. It
@@ -170,11 +172,13 @@ class ShareUsage extends Engine {
    * be, in seconds. 300 by default.
    * @param {number} options.recoveryMultiplier What the pause is multiplied
    * by each time the send tried when a pause ends fails. 2 by default.
+   * @throws {RangeError} when maximumQueueSize is smaller than
+   * requestedPackageSize, or a setting of the back off is out of range
    */
   constructor (
     {
       interval = 1200000,
-      requestedPackageSize = 10,
+      requestedPackageSize,
       cookie,
       shareAllQueryStringParameters = true,
       queryWhitelist,
@@ -226,6 +230,13 @@ class ShareUsage extends Engine {
 
     this.tracker = new ShareUsageTracker({ interval });
 
+    // A queue smaller than the default was enough for a message when the
+    // default was 10, so it is still allowed and a full queue is sent.
+    if (requestedPackageSize === undefined) {
+      requestedPackageSize = maximumQueueSize === undefined
+        ? PACKAGE_SIZE_DEFAULT
+        : Math.max(1, Math.min(PACKAGE_SIZE_DEFAULT, maximumQueueSize));
+    }
     this.requestedPackageSize = requestedPackageSize;
 
     this.sharePercentage = sharePercentage;
@@ -312,7 +323,10 @@ class ShareUsage extends Engine {
         const cacheKey = {};
         for (const key of Object.keys(found)) {
           if (this.shares(this.trackerEvidenceKeyFilter, key, flowData)) {
-            cacheKey[key] = found[key];
+            const passedOn = core.passedOnValue(key, found[key]);
+            if (passedOn !== undefined) {
+              cacheKey[key] = passedOn;
+            }
           }
         }
 
@@ -324,8 +338,9 @@ class ShareUsage extends Engine {
         }
       }
     } catch (err) {
-      this._log('error', 'Usage sharing could not record a request. ' +
-        (err && err.stack ? err.stack : err));
+      this._log('error', flowData.textToLog(
+        'Usage sharing could not record a request. ' +
+        (err && err.stack ? err.stack : err), err, this));
     }
   }
 
@@ -392,18 +407,25 @@ class ShareUsage extends Engine {
         data.sessionId = value;
       } else if (lowerKey === 'query.sequence') {
         // The Sequence is dealt with separately.
-        const sequence = parseInt(value);
+        // Text that only starts with digits is not a number.
+        const sequence = /^\s*[+-]?\d+\s*$/.test(value)
+          ? Number(value)
+          : NaN;
 
-        if (isNaN(sequence) === false) {
+        if (Number.isSafeInteger(sequence)) {
           data.sequence = sequence;
         } else {
-          this._log('error',
-            `The value '${value}' could not be parsed to an integer.`);
+          const text =
+            `The value '${value}' could not be parsed to an integer.`;
+          this._log('error', flowData.textToLog(text, undefined, this));
         }
       } else {
         // Check if we can send this piece of evidence
         if (this.shares(this.dataEvidenceKeyFilter, key, flowData)) {
-          data.tryAddToData(key, value);
+          const passedOn = core.passedOnValue(key, value);
+          if (passedOn !== undefined) {
+            data.tryAddToData(key, passedOn);
+          }
         }
       }
     });
@@ -414,7 +436,8 @@ class ShareUsage extends Engine {
    * Whether a key is shared. A query string or form parameter the filter
    * leaves out is still shared when a Flow Element of the Pipeline accepts
    * it, being Evidence the Pipeline uses, as the element's specification
-   * lists it where the element gives that list.
+   * lists it where the element gives that list. Evidence that is never shared
+   * stays left out.
    *
    * @param {ShareUsageEvidenceKeyFilter} filter the filter to ask first
    * @param {string} key the evidence key
@@ -517,36 +540,38 @@ class ShareUsage extends Engine {
     // The process identifier, in every record, which ties a record that
     // leaves out the invariant data to the record that carries it
     xml += `<ProcessId>${this.processId}</ProcessId>`;
-
-    // --- write invariant data, to the first record and again to the first
-    // once an hour has passed since they were last written
-    const now = ShareUsage.now();
-    if (this.invariantWrittenAt === null ||
-      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
-      xml += this.getConstantXml();
-      this.invariantWrittenAt = now;
-    }
-
-    // --- write variable data
     // The SessionID used to track a series of requests
     xml += '<SessionId>' + new ReplacedString(data.sessionId).result +
       '</SessionId>';
     // The sequence number of the request in a series of requests.
     xml += '<Sequence>' + new ReplacedString(data.sequence).result +
       '</Sequence>';
+    // The UTC date and time this entry was written, to the second
+    const date = new Date().toISOString().substring(0, 19);
+    xml += `<DateSent>${date}</DateSent>`;
+
+    // The invariant data, in the first record and again in the first once an
+    // hour has passed since it was last written. The client IP goes between
+    // two parts of it.
+    let invariant = '';
+    const now = ShareUsage.now();
+    if (this.invariantWrittenAt === null ||
+      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
+      invariant = this.getConstantXml();
+      this.invariantWrittenAt = now;
+    }
+    const server = invariant.indexOf('<ServerIP>');
+    const split = server < 0 ? invariant.length : server;
+    xml += invariant.substring(0, split);
     // The client IP of the request, empty where there is none
     xml += '<ClientIP>' + new ReplacedString(data.clientIP).result +
       '</ClientIP>';
-
-    // The UTC date/time this entry was written
-    const date = new Date().toISOString();
-
-    xml += `<DateSent>${date}</DateSent>`;
+    xml += invariant.substring(split);
 
     // Write all other evidence data that has been included.
     Object.keys(data.evidenceData).forEach(categoryKey => {
       const categoryValue = data.evidenceData[categoryKey];
-      Object.keys(categoryValue).forEach(entryKey => {
+      fieldsInOrder(data, categoryKey).forEach(entryKey => {
         const entryValue = categoryValue[entryKey];
         const replacedString = new ReplacedString(entryValue);
         // Write start element
@@ -630,7 +655,7 @@ class ShareUsage extends Engine {
    */
   sendNext () {
     const shareData = this.shareData.splice(0, 2 * this.requestedPackageSize);
-    const data = `<Devices version="${SHARE_USAGE_VERSION}">${shareData.join('')}</Devices>`;
+    const data = `<Devices>${shareData.join('')}</Devices>`;
     this.post(data, accepted => {
       let pause = 0;
       if (accepted) {
@@ -674,10 +699,10 @@ class ShareUsage extends Engine {
 
     const options = {
       hostname: this.endpoint.hostname,
-      path: this.endpoint.pathname,
+      path: this.endpoint.pathname + this.endpoint.search,
       port: this.endpoint.port,
       method: 'POST',
-      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml; charset=utf-8' },
+      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml' },
       timeout: this.requestTimeout
     };
 
@@ -864,6 +889,8 @@ const ESCAPED_CHARS = {
 class ShareUsageData {
   constructor () {
     this.evidenceData = {};
+    // The fields of each category, in the order they were added.
+    this.fieldOrder = new Map();
     this.sessionId = '';
     this.clientIP = '';
     this.sequence = '';
@@ -887,13 +914,37 @@ class ShareUsageData {
     }
 
     // Add the evidence to the dictionary.
-    let categoryDict = this.evidenceData[category];
+    let categoryDict = this.fieldOrder.has(category)
+      ? this.evidenceData[category]
+      : undefined;
     if (!categoryDict) {
       categoryDict = {};
       this.evidenceData[category] = categoryDict;
+      this.fieldOrder.set(category, new Set());
     }
     categoryDict[field] = value.toString();
+    this.fieldOrder.get(category).add(field);
   }
+}
+
+/**
+ * The fields of a category in the order they were added. An object lists the
+ * names that are whole numbers before the others.
+ *
+ * @param {ShareUsageData} data the data that has the category
+ * @param {string} category the category
+ * @returns {Array<string>} the fields
+ */
+function fieldsInOrder (data, category) {
+  const fields = Object.keys(data.evidenceData[category]);
+  const added = data.fieldOrder && data.fieldOrder.get(category);
+  if (!added || !/^\d+$/.test(fields[0])) {
+    return fields;
+  }
+  // A field put in the data some other way goes last.
+  const present = new Set(fields);
+  return [...new Set([...added, ...fields])]
+    .filter((field) => present.has(field));
 }
 
 // Reads another element's lazy properties only with getAsync, so a Cloud

@@ -75,36 +75,6 @@ declare class ElementData {
      */
     reset(): void;
     _lazy: any;
-    _overrides: any;
-    /**
-     * Sets a named property of the data, for a flow element that shares it, so
-     * that a later read of the property gives this value in place of the one
-     * the data would otherwise give. A flow element that provides the data, or
-     * shares it by naming it in sharedDataKeys, sets a value this way through
-     * FlowData.setValue while it processes. The names are compared ignoring
-     * case, as property names are. Classes that cannot hold a value set this
-     * way override this and return false.
-     *
-     * @param {string} name the property name
-     * @param {*} value the value to give the property
-     * @returns {boolean} true once the value is set
-     * @throws {Error} once the flow elements that write the data have finished
-     */
-    setValue(name: string, value: any): boolean;
-    /**
-     * The value a sharing flow element has set for the key through setValue, if
-     * there is one, with the names compared ignoring case. Classes that override
-     * get, such as AspectData, call this first so a shared value is read in place
-     * of their own. Where no value has been set this returns a shared result and
-     * allocates nothing, so a read of data with no overrides is unchanged.
-     *
-     * @param {string} key the property key
-     * @returns {{found: boolean, value: *}} whether a value is set, and the value
-     */
-    overrideEntry(key: string): {
-        found: boolean;
-        value: any;
-    };
     /**
      * Internal get method for elementData to retrieve an element from it
      * called via the elementData's get method

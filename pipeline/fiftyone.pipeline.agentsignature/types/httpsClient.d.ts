@@ -16,12 +16,15 @@
  * an error, or a list of address and family pairs.
  * @param {Function} [options.connect] Opens a TCP connection, as net.connect
  * does.
+ * @param {boolean} [options.background] Whether a fetch leaves the process free
+ * to end before it does, for one that nothing may be waiting for.
  * @returns {{get: Function}} The client.
  */
 export function createHttpsClient(options?: {
     request?: Function;
     resolve?: Function;
     connect?: Function;
+    background?: boolean;
 }): {
     get: Function;
 };

@@ -64,7 +64,8 @@ class IpIntelligenceOnPremisePipelineBuilder extends PipelineBuilder {
    * @param {boolean} [options.shareUsage] whether to include the share
    * usage element
    * @param {boolean} [options.fileSystemWatcher] whether to monitor the datafile
-   * path for changes
+   * path for changes. A changed file is loaded where it was published on a
+   * later day, in UTC, than the data in use
    * @param {boolean} [options.updateOnStart] whether to download / update a
    * dataFile to the path specified in options.dataFile on start
    * @param {number} [options.cacheSize] size of the default cache
@@ -82,12 +83,16 @@ class IpIntelligenceOnPremisePipelineBuilder extends PipelineBuilder {
    * create a copy of the data file in a temporary location
    * rather than using the file provided directly. If not
    * loading all data into memory, this is required for
-   * automatic data updates to occur.
+   * automatic data updates to occur. It is also needed where a
+   * file is copied over the one in use, as the engine would
+   * otherwise be reading from it.
    * @param {string} [options.tempDataDir] The directory to use for the
    * temporary data copy if 'createTempDataCopy' is set to true.
    * @param {DataFileUpdateService} [options.dataFileUpdateService] Set
    * DataFileUpdateService so the datafiles can receive
    * automatic updates
+   * @throws {Error} when a cache size is given, as the on-premise engine has no
+   * cache
    */
   constructor (
     {

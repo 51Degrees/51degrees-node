@@ -1,6 +1,7 @@
 export let humanConfidencePageNeedsResourceKey: string;
 export let derivedKeyTaken: string;
 export let missingPropertyNoCloudRequestEngine: string;
+export let noDataRequestFailed: string;
 export let evidenceConflict: string;
 export let answerNotJson: string;
 export let noCredential: string;
@@ -14,3 +15,4 @@ export let elementNullNoReason: string;
 export let cloudEngineCache: string;
 export let productHintResourceKey: string;
 export let productHintLicenseKey: string;
+export let errorWithoutText: string;

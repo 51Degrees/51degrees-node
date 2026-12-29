@@ -42,7 +42,10 @@ const {
   asciiBytes
 } = require('./signatureBase');
 const { resolveAlgorithm, verify } = require('./verify');
-const { format, loggable } = require('./format');
+const {
+  asItIs, configuredAddress, configuredReason, format, loggable
+} = require('./format');
+const TimedOut = require('./timedOut');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
@@ -158,7 +161,7 @@ class Fetcher {
    * @param {Function} [options.clock] Reads the time in milliseconds since the
    * Unix epoch.
    * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-   * that setting the system clock does not move.
+   * that setting the system clock does not move, which limits each fetch.
    * @param {number} options.maxResponseBytes The most of a body that is read.
    * @param {string} [options.userAgent] The User-Agent header value.
    * @param {Function} [options.log] Writes a message at a log level.
@@ -171,10 +174,11 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
-    // The kind of document and the address, as it was logged, of each fetch a
-    // warning has been written for, and when the first of them was, by the
-    // monotonic clock. The agent cards a registry lists are held apart, so they
-    // take no place from what a request names.
+    // The kind of document and the address, cut to the longest a log line gives
+    // but with its query, of each fetch a warning has been written for, and
+    // when the first of them was, by the monotonic clock. The agent cards a
+    // registry lists are held apart, so they take no place from what a request
+    // names.
     this.warned = { keys: new Set(), since: 0 };
     this.warnedCards = { keys: new Set(), since: 0 };
   }
@@ -188,14 +192,15 @@ class Fetcher {
    * @param {string} url The address to fetch.
    * @param {string} agentType The member type.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address the fetch is on and the kind of
    * document asked for there, for a caller that gives the fetch up to pass to
-   * abandoned.
+   * abandoned. Where it holds a `textToLog` function, that gives the text to log
+   * for the address and for why it could not be read.
    * @returns {Promise<object>} The directory entry.
    */
   async fetch (url, agentType, deadline, attempt = {}) {
-    Object.assign(attempt, { url, agentType });
+    startOn(attempt, url, agentType);
     if (!isSafeUrl(url)) {
       return this.failed(attempt, 'the address may not be fetched', false);
     }
@@ -235,7 +240,7 @@ class Fetcher {
       return this.failed({ url: name, agentType: AGENT_TYPE_DIRECTORY },
         'the directory could not be read', false);
     }
-    this.logKeyTimes(name, directory);
+    this.logKeyTimes({ url: name }, directory);
     return succeeded(directory, this.monotonicClock(), null);
   }
 
@@ -267,7 +272,7 @@ class Fetcher {
     if (reason !== null) {
       return this.failed(attempt, reason);
     }
-    this.logKeyTimes(url, directory);
+    this.logKeyTimes(attempt, directory);
     return succeeded(directory, this.monotonicClock(), maxAge(response), card || null);
   }
 
@@ -278,7 +283,8 @@ class Fetcher {
    *
    * @param {{url: string, agentType: string}} attempt The agent card's address,
    * and the member type.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @returns {Promise<object>} The directory entry, carrying the card.
    */
   async fetchCardAndKeys (attempt, deadline) {
@@ -289,7 +295,7 @@ class Fetcher {
         attempt, `the agent card could not be read because ${reason}`, tried);
     }
     if (card.jwks !== null) {
-      this.logKeyTimes(url, card.jwks);
+      this.logKeyTimes(attempt, card.jwks);
       return succeeded(card.jwks, this.monotonicClock(), null, card);
     }
     if (card.jwksUri === null || card.jwksUri === '') {
@@ -301,7 +307,7 @@ class Fetcher {
       return this.failed(
         attempt, 'the agent card names an address that may not be fetched', false);
     }
-    Object.assign(attempt, { url: card.jwksUri, agentType: AGENT_TYPE_JWKS_URI });
+    startOn(attempt, card.jwksUri, AGENT_TYPE_JWKS_URI);
     return this.fetchDirectory(attempt, deadline, card);
   }
 
@@ -310,7 +316,8 @@ class Fetcher {
    * the reason has been logged.
    *
    * @param {string} url The agent card's address.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address, for a caller that gives the
    * fetch up to pass to cardFailed.
    * @returns {Promise<object|null>} The card, or null where it cannot be read.
@@ -336,8 +343,9 @@ class Fetcher {
   cardFailed (attempt, reason, tried = true) {
     if (!attempt.stopped) {
       attempt.stopped = true;
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, attempt, reason, tried,
-        this.warnedCards);
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED,
+        { ...attempt, address: configuredAddress(attempt.url) },
+        reason, tried, this.warnedCards);
     }
     return null;
   }
@@ -347,7 +355,8 @@ class Fetcher {
    * and is within the response limit.
    *
    * @param {string} url The agent card's address.
-   * @param {number} deadline The time the fetch is abandoned at.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
    * @returns {Promise<{card: (object|null), reason: (string|null),
    * tried: boolean}>} The card, or null and the reason it could not be read, and
    * whether a fetch of it was tried.
@@ -357,7 +366,11 @@ class Fetcher {
     try {
       response = await this.send(url, JSON_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return { card: null, reason: reasonText(reason), tried: wasTried(reason) };
+      return {
+        card: null,
+        reason: configuredText(reason, url),
+        tried: wasTried(reason)
+      };
     }
     const refused = refusal(response, url);
     if (refused !== null) {
@@ -384,7 +397,7 @@ class Fetcher {
    *
    * @param {string} url The registry's address.
    * @param {number} deadline The time the fetch is abandoned at, in
-   * milliseconds since the Unix epoch.
+   * milliseconds of the monotonic clock.
    * @param {object} [attempt] Given the address, for a caller that gives the
    * fetch up to pass to registryFailed.
    * @returns {Promise<string[]>} The card addresses, or none.
@@ -398,7 +411,7 @@ class Fetcher {
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.registryFailed(attempt, reasonText(reason));
+      return this.registryFailed(attempt, configuredText(reason, url));
     }
     try {
       const refused = refusal(response, url);
@@ -417,22 +430,24 @@ class Fetcher {
   }
 
   async send (url, accept, deadline) {
-    const timeout = deadline - this.clock();
+    const timeout = deadline - this.monotonicClock();
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
     }
-    const end = this.monotonicClock() + timeout;
     const response = await this.client.get({
       url,
       accept,
       userAgent: this.userAgent,
-      timeout,
+      // A whole number of milliseconds, because AbortSignal.timeout takes no
+      // other. It's rounded up, so it's never 0, and an answer after the
+      // deadline is refused below.
+      timeout: Math.ceil(timeout),
       maxResponseBytes: this.maxResponseBytes
     });
     // A client that holds the thread answers before the timer that ends the
     // fetch can run, so the time is checked here as well.
-    if (this.monotonicClock() >= end) {
-      throw new Error('the fetch timed out');
+    if (this.monotonicClock() >= deadline) {
+      throw new TimedOut('the fetch timed out');
     }
     return response;
   }
@@ -484,16 +499,17 @@ class Fetcher {
    * warned of.
    *
    * @param {string} message The message template.
-   * @param {{url: string, agentType: string}} attempt The address that was
-   * asked for, and the kind of document it was asked for as.
+   * @param {{url: string, agentType: string,
+   * textToLog?: function(string): string}} attempt The address that was asked
+   * for, the kind of document it was asked for as, and what gives the text to
+   * log, where there is a request.
    * @param {string} reason Why it could not be read.
    * @param {boolean} tried Whether a fetch was tried.
    * @param {{keys: Set<string>, since: number}} [warned] What has been warned
    * of, and when the first of it was.
    */
   logUnread (message, attempt, reason, tried, warned = this.warned) {
-    const address = loggable(attempt.url);
-    const key = `${attempt.agentType} ${address}`;
+    const key = `${attempt.agentType} ${loggable(attempt.url)}`;
     const now = this.monotonicClock();
     if (now - warned.since >= WARNINGS_RESET_MS) {
       warned.keys.clear();
@@ -507,7 +523,8 @@ class Fetcher {
       }
       warned.keys.add(key);
     }
-    this.log(warns ? 'warn' : 'debug', format(message, address, loggable(reason)));
+    this.log(warns ? 'warn' : 'debug', format(
+      message, addressToLog(attempt), loggable(textToLogOf(attempt)(reason))));
   }
 
   /**
@@ -521,7 +538,8 @@ class Fetcher {
     if (!attempt.stopped) {
       attempt.stopped = true;
       this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED,
-        loggable(attempt.url), loggable(reason)));
+        loggable(configuredAddress(attempt.url)),
+        loggable(reason)));
     }
     return [];
   }
@@ -530,20 +548,58 @@ class Fetcher {
    * Log a directory whose key times were in milliseconds, which the drafts
    * give in seconds.
    *
-   * @param {string} url The address the directory came from.
+   * @param {object} attempt The attempt, with the address the directory came
+   * from.
    * @param {object} directory The directory.
    */
-  logKeyTimes (url, directory) {
+  logKeyTimes (attempt, directory) {
     if (directory.timesInMilliseconds) {
-      this.log('debug', format(C.MESSAGE_MILLISECOND_KEY_TIMES, loggable(url)));
+      this.log('debug', format(
+        C.MESSAGE_MILLISECOND_KEY_TIMES, addressToLog(attempt)));
     }
   }
 }
 
 /**
+ * What gives the text to log for a text of an attempt.
+ *
+ * @param {object} attempt The attempt.
+ * @returns {function(string): string} Gives the text, which is the same text
+ * where the attempt is for no request.
+ */
+function textToLogOf (attempt) {
+  return attempt.textToLog || asItIs;
+}
+
+/**
+ * Put an attempt on an address, and work out the address to log.
+ *
+ * @param {object} attempt The attempt.
+ * @param {string} url The address, which is fetched as it is.
+ * @param {string} agentType The kind of document asked for there.
+ */
+function startOn (attempt, url, agentType) {
+  Object.assign(attempt, {
+    url, agentType, address: textToLogOf(attempt)(url)
+  });
+}
+
+/**
+ * The address of an attempt as a log line carries it.
+ *
+ * @param {object} attempt The attempt.
+ * @returns {string} The address to log.
+ */
+function addressToLog (attempt) {
+  return loggable(attempt.address === undefined
+    ? textToLogOf(attempt)(attempt.url)
+    : attempt.address);
+}
+
+/**
  * The error for a fetch whose time was up before its request was sent.
  */
-class OutOfTime extends Error {}
+class OutOfTime extends TimedOut {}
 
 /**
  * Whether a fetch that failed was tried, which it was unless the client refused
@@ -670,6 +726,19 @@ function reasonText (reason) {
 }
 
 /**
+ * The text of the reason a fetch of a registry, or of a card one lists, was
+ * rejected with, as the log gives it.
+ *
+ * @param {*} reason What the fetch was rejected with.
+ * @param {string} url The address that was asked for.
+ * @returns {string} The text, which still has to be made loggable.
+ */
+function configuredText (reason, url) {
+  const text = reasonText(reason);
+  return reason instanceof TimedOut ? text : configuredReason(text, url);
+}
+
+/**
  * Check the signature a key directory response carries under the directory
  * tag, with the key in the body its keyid names. A response with no signature
  * headers is accepted, because the directory draft only recommends them, and
@@ -724,7 +793,7 @@ function verifyResponseSignature (url, response, body, directory) {
   const base = buildSignatureBase(
     candidate, responseResolver(response, requestAuthority(url)));
   if (base.tooLarge) {
-    return 'the response signature covered more than is checked';
+    return 'the signature base of the response would be longer than the limit';
   }
   if (base.text === null) {
     return 'a covered component of the response signature could not be rebuilt';

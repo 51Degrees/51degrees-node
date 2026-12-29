@@ -19,7 +19,7 @@ export class Fetcher {
      * @param {Function} [options.clock] Reads the time in milliseconds since the
      * Unix epoch.
      * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-     * that setting the system clock does not move.
+     * that setting the system clock does not move, which limits each fetch.
      * @param {number} options.maxResponseBytes The most of a body that is read.
      * @param {string} [options.userAgent] The User-Agent header value.
      * @param {Function} [options.log] Writes a message at a log level.
@@ -59,10 +59,11 @@ export class Fetcher {
      * @param {string} url The address to fetch.
      * @param {string} agentType The member type.
      * @param {number} deadline The time the fetch is abandoned at, in
-     * milliseconds since the Unix epoch.
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address the fetch is on and the kind of
      * document asked for there, for a caller that gives the fetch up to pass to
-     * abandoned.
+     * abandoned. Where it holds a `textToLog` function, that gives the text to log
+     * for the address and for why it could not be read.
      * @returns {Promise<object>} The directory entry.
      */
     fetch(url: string, agentType: string, deadline: number, attempt?: object): Promise<object>;
@@ -91,7 +92,8 @@ export class Fetcher {
      *
      * @param {{url: string, agentType: string}} attempt The agent card's address,
      * and the member type.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @returns {Promise<object>} The directory entry, carrying the card.
      */
     fetchCardAndKeys(attempt: {
@@ -103,7 +105,8 @@ export class Fetcher {
      * the reason has been logged.
      *
      * @param {string} url The agent card's address.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address, for a caller that gives the
      * fetch up to pass to cardFailed.
      * @returns {Promise<object|null>} The card, or null where it cannot be read.
@@ -123,7 +126,8 @@ export class Fetcher {
      * and is within the response limit.
      *
      * @param {string} url The agent card's address.
-     * @param {number} deadline The time the fetch is abandoned at.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
      * @returns {Promise<{card: (object|null), reason: (string|null),
      * tried: boolean}>} The card, or null and the reason it could not be read, and
      * whether a fetch of it was tried.
@@ -142,7 +146,7 @@ export class Fetcher {
      *
      * @param {string} url The registry's address.
      * @param {number} deadline The time the fetch is abandoned at, in
-     * milliseconds since the Unix epoch.
+     * milliseconds of the monotonic clock.
      * @param {object} [attempt] Given the address, for a caller that gives the
      * fetch up to pass to registryFailed.
      * @returns {Promise<string[]>} The card addresses, or none.
@@ -177,8 +181,10 @@ export class Fetcher {
      * warned of.
      *
      * @param {string} message The message template.
-     * @param {{url: string, agentType: string}} attempt The address that was
-     * asked for, and the kind of document it was asked for as.
+     * @param {{url: string, agentType: string,
+     * textToLog?: function(string): string}} attempt The address that was asked
+     * for, the kind of document it was asked for as, and what gives the text to
+     * log, where there is a request.
      * @param {string} reason Why it could not be read.
      * @param {boolean} tried Whether a fetch was tried.
      * @param {{keys: Set<string>, since: number}} [warned] What has been warned
@@ -187,6 +193,7 @@ export class Fetcher {
     logUnread(message: string, attempt: {
         url: string;
         agentType: string;
+        textToLog?: (arg0: string) => string;
     }, reason: string, tried: boolean, warned?: {
         keys: Set<string>;
         since: number;
@@ -205,10 +212,11 @@ export class Fetcher {
      * Log a directory whose key times were in milliseconds, which the drafts
      * give in seconds.
      *
-     * @param {string} url The address the directory came from.
+     * @param {object} attempt The attempt, with the address the directory came
+     * from.
      * @param {object} directory The directory.
      */
-    logKeyTimes(url: string, directory: object): void;
+    logKeyTimes(attempt: object, directory: object): void;
 }
 /**
  * A successful directory entry holding the directory that was read.

@@ -20,9 +20,9 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { tryParseDictionary } = require('./structuredFieldParser');
+const { dictionaryReader } = require('./dictionaryReader');
 const { tryBuildCandidates } = require('./signatureInput');
-const { parseSignatureAgents } = require('./signatureAgent');
+const { AGENT_TYPE_CIMD, parseSignatureAgents } = require('./signatureAgent');
 const { findKey, isValidAt, keyToJwk } = require('./keyDirectory');
 const { resolveAlgorithm, verify } = require('./verify');
 const {
@@ -37,7 +37,8 @@ const C = require('./constants');
  * The time left, in milliseconds, to the one wait budget a request is given for
  * all its fetches, or undefined where no deadline was set, in which case each
  * wait falls back to its own configured budget. Never negative, so a deadline
- * already past means no further waiting.
+ * already past means no further waiting. It's a whole number, rounded up, because
+ * a timer drops a part of a millisecond.
  *
  * @param {object} context The evaluation context.
  * @returns {number|undefined} The milliseconds left, or undefined.
@@ -46,7 +47,7 @@ function remainingBudget (context) {
   if (context.waitDeadline === undefined) {
     return undefined;
   }
-  return Math.max(0, context.waitDeadline - context.clock());
+  return Math.max(0, Math.ceil(context.waitDeadline - context.monotonicClock()));
 }
 
 /**
@@ -61,8 +62,15 @@ function remainingBudget (context) {
  * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
+ * @param {string|null} context.scheme The request's scheme, or null where it is
+ * not known.
  * @param {object} context.cache The directory cache, with `lookup`.
- * @param {Function} context.clock Reads the time in milliseconds.
+ * @param {Function} context.clock Reads the time in milliseconds since the Unix
+ * epoch, which the signature's times are checked against.
+ * @param {Function} [context.monotonicClock] Reads a time in milliseconds that
+ * setting the system clock does not move, needed where waitDeadline is given.
+ * @param {number} [context.waitDeadline] The time the request's waits end at, in
+ * milliseconds of the monotonic clock.
  * @param {number} context.clockSkew The tolerance on the times, in ms.
  * @param {number} context.maxLifetime The longest a signature may be valid
  * for, in ms, where zero is no limit.
@@ -70,8 +78,12 @@ function remainingBudget (context) {
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.startRegistryReads] Starts the reads of the
+ * registries that are due.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {function(string): string} [context.textToLog] Gives the text to log
+ * for a text.
  * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
  * the key id of each signature checked whose algorithm is not supported,
  * whichever signature the outcome is of.
@@ -79,15 +91,9 @@ function remainingBudget (context) {
  */
 async function evaluate (context) {
   const outcome = newOutcome();
-  // IsCrawler is set whenever the request carries a signature tagged
-  // web-bot-auth, being a label in the Signature-Input header whose Signature
-  // member is a byte sequence, whatever the outcome of checking it and whatever
-  // the Signature-Agent header holds. So it is read first, before anything
-  // below that could return early.
-  outcome.webBotAuth = carriesWebBotAuthTag(
-    context.signatureText, context.inputText);
-
-  const candidates = buildCandidates(context.signatureText, context.inputText);
+  const readDictionary = dictionaryReader();
+  const candidates = buildCandidates(
+    context.signatureText, context.inputText, readDictionary);
   if (candidates === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
       C.NO_VALUE_DETAIL_MALFORMED);
@@ -104,7 +110,7 @@ async function evaluate (context) {
   let agents = null;
   if (context.agentHeader !== undefined) {
     agents = parseSignatureAgents(
-      context.agentHeader, context.allowLegacySignatureAgent);
+      context.agentHeader, context.allowLegacySignatureAgent, readDictionary);
     if (agents === null) {
       return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
         C.NO_VALUE_DETAIL_MALFORMED);
@@ -112,11 +118,11 @@ async function evaluate (context) {
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
 
-  const resolve = componentResolver(context.getEvidence, context.source);
+  const resolve = componentResolver(
+    context.getEvidence, context.source, context.scheme, readDictionary);
   let firstTagged = null;
   for (const candidate of tagged) {
     const attempt = newOutcome();
-    attempt.webBotAuth = outcome.webBotAuth;
     attempt.agent = outcome.agent;
     const result = await evaluateCandidate(
       context, candidate, agents, resolve, attempt);
@@ -217,6 +223,13 @@ async function evaluateCandidate (
   }
   outcome.agent = agent.value;
 
+  // A card in a registry could describe an agent whose keys are published, so
+  // the registries that are due are read from here on, in the background.
+  if (agent.inlineDirectory === null && agent.agentType !== AGENT_TYPE_CIMD &&
+      typeof context.startRegistryReads === 'function') {
+    context.startRegistryReads();
+  }
+
   // 9. A key set carried in the header is chosen by whoever sent the request,
   // so it is accepted only where the element is set to.
   if (agent.inlineDirectory !== null && !context.allowInlineDirectory) {
@@ -244,7 +257,8 @@ async function evaluateCandidate (
   // 12. Fetch the key directory. A request waits for its fetches for one
   // budget in total, so each wait is bounded by the time left to the shared
   // deadline, not a fresh budget of its own.
-  const lookup = await context.cache.lookup(agent, remainingBudget(context));
+  const lookup = await context.cache.lookup(
+    agent, remainingBudget(context), context.textToLog);
   if (lookup.pending) {
     return fail(outcome, C.STATUS_TIMEOUT, C.REASON_DIRECTORY_PENDING);
   }
@@ -305,14 +319,15 @@ async function evaluateCandidate (
  *
  * @param {string} signatureText The Signature header text.
  * @param {string} inputText The Signature-Input header text.
+ * @param {Function} readDictionary The request's dictionary reader.
  * @returns {Array|null} The candidates, or null where none can be built.
  */
-function buildCandidates (signatureText, inputText) {
+function buildCandidates (signatureText, inputText, readDictionary) {
   if (signatureText === undefined || inputText === undefined) {
     return null;
   }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
+  const input = readDictionary(inputText);
+  const signature = readDictionary(signatureText);
   if (!input.found || !signature.found) {
     return null;
   }
@@ -321,42 +336,6 @@ function buildCandidates (signatureText, inputText) {
     return null;
   }
   return built.value;
-}
-
-/**
- * Whether the two headers carry a signature tagged web-bot-auth whose label is
- * in the Signature header. This is a lighter test than building the candidates
- * to verify, because the request is a crawler's whenever such a tag is present,
- * even where the headers as a whole cannot be built, such as where a reverse
- * proxy has added a signature the Signature header does not match.
- *
- * @param {string|undefined} signatureText The Signature header text.
- * @param {string|undefined} inputText The Signature-Input header text.
- * @returns {boolean} Whether a web-bot-auth signature is present.
- */
-function carriesWebBotAuthTag (signatureText, inputText) {
-  if (typeof signatureText !== 'string' || typeof inputText !== 'string') {
-    return false;
-  }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
-  if (!input.found || !signature.found) {
-    return false;
-  }
-  for (const entry of input.value.members) {
-    if (!entry.value.isInnerList ||
-        entry.value.getStringOnlyParameter('tag') !== C.TAG_WEB_BOT_AUTH) {
-      continue;
-    }
-    // The label's Signature member must be a Byte Sequence to be a signature
-    // (RFC 9421 section 4.2); a member of any other type is not web-bot-auth.
-    const member = signature.value.tryGetValue(entry.key);
-    if (member.found && !member.value.isInnerList &&
-        Buffer.isBuffer(member.value.item.value)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -449,7 +428,6 @@ function newOutcome () {
   return {
     status: C.STATUS_INVALID,
     reason: C.REASON_MALFORMED,
-    webBotAuth: false,
     agent: null,
     keyId: null,
     algorithm: null,

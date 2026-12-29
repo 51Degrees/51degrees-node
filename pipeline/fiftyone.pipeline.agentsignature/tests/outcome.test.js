@@ -36,7 +36,6 @@ const PARITY_INPUT =
   `keyid="${KEYID}";alg="ed25519";nonce="parity-nonce";tag="web-bot-auth"`;
 const PARITY_EVIDENCE = {
   'header.host': 'example.com',
-  'header.protocol': 'https',
   'server.request-method': 'GET',
   'server.request-path': '/articles/rust',
   'server.request-query': '',
@@ -57,6 +56,7 @@ const ctx = (overrides) => {
     agentHeader: AGENT_HEADER,
     getEvidence: (key) => PARITY_EVIDENCE[key],
     source: HEADER_SOURCE,
+    scheme: 'https',
     cache: okCache(),
     clock: () => 1735689600000 + 1000,
     clockSkew: 60000,
@@ -80,7 +80,6 @@ describe('The verified path', () => {
     const outcome = await evaluate(ctx());
     expect(outcome.status).toBe('Verified');
     expect(outcome.reason).toBe('Verified');
-    expect(outcome.webBotAuth).toBe(true);
     expect(outcome.keyId).toBe(KEYID);
     expect(outcome.agent).toBe('https://agent.parity.test');
     expect(outcome.algorithm).toBe('ed25519');
@@ -94,7 +93,6 @@ describe('Malformed and tag outcomes', () => {
     const outcome = await evaluate(ctx({ signatureText: undefined }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('Malformed');
-    expect(outcome.webBotAuth).toBe(false);
   });
 
   test('an unreadable Signature-Agent header is Malformed', async () => {
@@ -109,7 +107,6 @@ describe('Malformed and tag outcomes', () => {
     }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('TagMismatch');
-    expect(outcome.webBotAuth).toBe(false);
   });
 });
 
@@ -120,7 +117,6 @@ describe('Parameter and time outcomes', () => {
         'created=1735689600;expires=4889289600;tag="web-bot-auth"')
     }));
     expect(outcome.reason).toBe('MissingParameter');
-    expect(outcome.webBotAuth).toBe(true);
   });
 
   test('a time outside the representable range is Malformed', async () => {
@@ -172,7 +168,6 @@ describe('A component covered twice', () => {
       const outcome = await evaluate(ctx({ inputText: input(components, params) }));
       expect(outcome.status).toBe('Invalid');
       expect(outcome.reason).toBe('Malformed');
-      expect(outcome.webBotAuth).toBe(true);
     });
   }
 });
@@ -323,7 +318,7 @@ describe('One wait budget across a request', () => {
     };
     await evaluate(ctx({
       cache,
-      clock: () => now,
+      monotonicClock: () => now,
       waitDeadline: START + WAIT_BUDGET,
       findCardInRegistries
     }));
@@ -351,7 +346,7 @@ describe('One wait budget across a request', () => {
       'sig2=:' + Buffer.alloc(64, 7).toString('base64') + ':';
     await evaluate(ctx({
       cache,
-      clock: () => now,
+      monotonicClock: () => now,
       waitDeadline: START + WAIT_BUDGET,
       signatureText: SIGNATURE + ', ' + secondSignature,
       inputText: PARITY_INPUT + ', ' + secondInput
@@ -376,7 +371,6 @@ describe('Parameters written as a Token in place of a String', () => {
     }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('TagMismatch');
-    expect(outcome.webBotAuth).toBe(false);
   });
 
   test('an alg is absent, so an RSA key that names none settles none', async () => {
@@ -463,7 +457,7 @@ describe('The wait for a registry card', () => {
       let now = START;
       const waits = [];
       const outcome = await evaluate(twoSignatures({
-        clock: () => now,
+        monotonicClock: () => now,
         cache: {
           lookup: async (agent, budget) => {
             waits.push(['directory', agent.label, budget]);
@@ -560,11 +554,11 @@ describe('White space around a covered value', () => {
     '"@scheme": https\n' +
     '"signature-agent";key="agent1": "https://agent.parity.test"\n' +
     '"@signature-params": ' + PARAMS), privateKey).toString('base64');
-  const outcomeWith = (protocol) => evaluate(ctx({
+  const outcomeWith = (host) => evaluate(ctx({
     signatureText: `sig1=:${signature}:`,
     inputText: 'sig1=' + PARAMS,
     getEvidence: (key) =>
-      key === 'header.protocol' ? protocol : PARITY_EVIDENCE[key],
+      key === 'header.host' ? host : PARITY_EVIDENCE[key],
     cache: {
       lookup: async () => ({
         resolved: succeeded(parseDirectory(JSON.stringify({ keys: [jwk] })), 0, null)
@@ -573,13 +567,13 @@ describe('White space around a covered value', () => {
   }));
 
   test('is trimmed where it is a space or a tab', async () => {
-    expect((await outcomeWith(' \thttps\t ')).status).toBe('Verified');
+    expect((await outcomeWith(' \texample.com\t ')).status).toBe('Verified');
   });
 
   test('is part of the value where it is any other character', async () => {
-    expect((await outcomeWith('https\v')).reason).toBe('SignatureMismatch');
+    expect((await outcomeWith('example.com\v')).reason).toBe('SignatureMismatch');
     // One outside ASCII cannot be in a signature base.
-    const outcome = await outcomeWith('https\u00a0');
+    const outcome = await outcomeWith('example.com\u00a0');
     expect(outcome.status).toBe('Unverified');
     expect(outcome.reason).toBe('ComponentUnavailable');
   });
@@ -620,5 +614,28 @@ describe('A key whose type or curve is not named as registered', () => {
       cache: okCache(JSON.stringify({ keys: [{ ...KEY, ...members }] }))
     }));
     expect([outcome.status, outcome.reason]).toEqual(['Invalid', 'SignatureMismatch']);
+  });
+});
+
+describe('The registry reads that are due are started', () => {
+  const agentIs = (value) => ({ agentHeader: `agent1=${value}` });
+
+  test.each([
+    ['by a directory', 1, 'Verified', {}],
+    ['by a jwks_uri', 1, 'Verified',
+      agentIs('"https://agent.parity.test/keys";type=jwks_uri')],
+    ['before the signature is found not to cover the request', 1, 'UnboundSignature',
+      { inputText: input('"signature-agent";key="agent1"', VALID_PARAMS) }],
+    ['but not by a cimd card', 0, 'Verified',
+      agentIs('"https://agent.parity.test/card";type=cimd')],
+    ['but not by an inline directory', 0, 'InlineDirectory', agentIs(
+      '"data:application/http-message-signatures-directory+json;base64,e30="')],
+    ['but not by a signature that has expired', 0, 'Expired',
+      { clock: () => 4889289600000 + 3600000 }]
+  ])('%s', async (_, starts, reason, given) => {
+    const startRegistryReads = jest.fn();
+    const outcome = await evaluate(ctx({ ...given, startRegistryReads }));
+    expect(outcome.reason).toBe(reason);
+    expect(startRegistryReads).toHaveBeenCalledTimes(starts);
   });
 });

@@ -86,14 +86,18 @@ class TranslationEngine extends FlowElement {
    * destination property name pairs to translate
    * @param {object} options.sources the translation sources, a key/value map
    * of file name to YAML content string
-   * @param {string} [options.fixedLanguage] a fixed locale to always translate
-   * to; when null or omitted the language is taken from the evidence
+   * @param {string} [options.fixedLanguage] a fixed language to always
+   * translate to, as a locale such as 'fr_FR' or 'fr-FR', or as a language
+   * such as 'fr', which uses the source for that language; when null, blank or
+   * omitted the language is taken from the evidence
    * @param {string} [options.missingTranslationBehavior] the
    * {@link MissingTranslationBehavior} to use when a translation is missing,
    * as the enum or as text naming a value in any case; defaults to Original
    * @param {string} [options.behavior] deprecated, the old name for
    * missingTranslationBehavior, used only when missingTranslationBehavior is
    * not given
+   * @throws {Error} when there are no translations, no sources or no source
+   * element key
    */
   constructor ({
     sourceElementDataKey,
@@ -126,12 +130,13 @@ class TranslationEngine extends FlowElement {
     this.translationProperties = translations;
     this.behavior = missing;
     this.emptyTranslator = new Translator(null, missing);
-    this.fixedLanguage = fixedLanguage !== null && fixedLanguage !== undefined
-      ? TranslationEngine.validateLocale(fixedLanguage)
-      : null;
+    this.fixedLanguage = TranslationEngine.toFixedLanguage(fixedLanguage);
     this.languages = TranslationEngine.parseSources(sources, missing);
 
-    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(evidenceKeys);
+    // An Element accepts only the Evidence that can change its results, which
+    // none can with a fixed language.
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(
+      this.fixedLanguage === null ? evidenceKeys : []);
 
     // Advertise the distinct destination properties.
     this.properties = {};
@@ -286,6 +291,7 @@ class TranslationEngine extends FlowElement {
    *
    * @param {string} name the source file name
    * @returns {string} the locale code
+   * @throws {Error} when the name is blank or has no locale in it
    */
   static getLanguageName (name) {
     if (typeof name !== 'string' || name.trim() === '') {
@@ -330,6 +336,21 @@ class TranslationEngine extends FlowElement {
     throw new Error('The missing translation behavior \'' + value + '\' is not one ' +
       'of ' + names.slice(0, -1).join(', ') + ' or ' +
       names[names.length - 1] + '.');
+  }
+
+  /**
+   * The fixed language to translate to. Text with a locale in it, such as
+   * 'fr_FR', gives the locale. Any other text is matched to the sources as a
+   * language from the evidence is.
+   *
+   * @param {*} value the value given
+   * @returns {string|null} the language, or null when none is given
+   */
+  static toFixedLanguage (value) {
+    if (typeof value !== 'string' || value.trim() === '') {
+      return null;
+    }
+    return TranslationEngine.validateLocale(value) ?? value.trim();
   }
 
   /**

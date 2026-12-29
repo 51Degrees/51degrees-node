@@ -69,6 +69,23 @@ describe('LicenseKeys.mask', () => {
       .toBe('Refused license=[hidden] for a?licenseKeys=[hidden]');
   });
 
+  test('leaves a value replaced with (hidden) as it is', () => {
+    expect(mask('Refused license=(hidden) (at a?licenseKeys=(hidden))'))
+      .toBe('Refused license=(hidden) (at a?licenseKeys=(hidden))');
+  });
+
+  test.each(['(hidden)', '[hidden]'])('leaves %s before the end of the value ' +
+    'and masks a value that goes on after it', (hidden) => {
+    for (const end of ['', '.', ', and', ')', '}', '"', '&a=b', ').']) {
+      expect(mask(`license=${hidden}${end}`)).toBe(`license=${hidden}${end}`);
+    }
+    for (const middle of [',', '.', '', ')', ']']) {
+      const text = mask(`license=${hidden}${middle}SECONDKEY, there`);
+      expect(text).toMatch(/^license=.*DKEY, there$/);
+      expect(text).not.toContain('SECON');
+    }
+  });
+
   test('leaves text with no key alone', () => {
     expect(mask('https://h/a?b=1')).toBe('https://h/a?b=1');
     expect(mask('')).toBe('');

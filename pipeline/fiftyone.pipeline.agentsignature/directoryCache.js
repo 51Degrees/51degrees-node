@@ -111,10 +111,11 @@ class DirectoryCache {
    * @param {object} options The cache's dependencies.
    * @param {object} options.fetcher The fetcher, with `fetch`, `abandoned`,
    * `logUnread` and `readInline`.
-   * @param {Function} [options.clock] Reads the time in milliseconds.
+   * @param {Function} [options.clock] Reads the time in milliseconds since the
+   * Unix epoch.
    * @param {Function} [options.monotonicClock] Reads a time in milliseconds
-   * that setting the system clock does not move, which gives the age of what
-   * is held.
+   * that setting the system clock does not move, which limits each fetch
+   * and gives the age of what is held.
    * @param {number} options.size The most directories held.
    * @param {object} options.times The cache periods, all in milliseconds:
    * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
@@ -141,17 +142,19 @@ class DirectoryCache {
    * @param {object} agent A Signature-Agent entry.
    * @param {number} [budget] The time left to the request's shared wait budget,
    * in milliseconds; without one the configured budget stands.
+   * @param {function(string): string} [textToLog] Gives the text to log for a
+   * text, for a fetch this request starts.
    * @returns {Promise<{resolved: object}|{pending: true}>} The directory
    * entry, or that the fetch had not finished when the wait budget ran out.
    */
-  async lookup (agent, budget) {
+  async lookup (agent, budget, textToLog) {
     if (agent.inlineDirectory) {
       // The agent carried the directory in the header, so there is nothing to
       // fetch and nothing to cache.
       return { resolved: this.fetcher.readInline(agent.value, agent.inlineDirectory) };
     }
     const slot = this.slot(agent.keyUrl || '', agent.agentType);
-    return slot.resolve(this.monotonicClock, this.times, budget);
+    return slot.resolve(this.monotonicClock, this.times, budget, textToLog);
   }
 
   /**
@@ -173,7 +176,7 @@ class DirectoryCache {
       this.slots.set(key, existing);
       return existing;
     }
-    const slot = new Slot(() => this.load(url, agentType));
+    const slot = new Slot((textToLog) => this.load(url, agentType, textToLog));
     this.slots.set(key, slot);
     while (this.slots.size > this.size) {
       this.slots.delete(this.slots.keys().next().value);
@@ -188,22 +191,25 @@ class DirectoryCache {
    *
    * @param {string} url The address.
    * @param {string} agentType The member type.
+   * @param {function(string): string} [textToLog] Gives the text to log for a
+   * text.
    * @returns {Promise<object>} The directory entry.
    */
-  async load (url, agentType) {
+  async load (url, agentType, textToLog) {
     if (this.running >= this.maxFetchesRunning) {
       const reason = `${this.maxFetchesRunning} fetches were already running`;
       this.fetcher.logUnread(
-        MESSAGE_DIRECTORY_FETCH_FAILED, { url, agentType }, reason, false);
+        MESSAGE_DIRECTORY_FETCH_FAILED, { url, agentType, textToLog }, reason,
+        false);
       return failed(EARLIEST_TIME, reason);
     }
     this.running++;
     try {
-      const deadline = this.clock() + this.times.fetchTimeout;
+      const deadline = this.monotonicClock() + this.times.fetchTimeout;
       // The fetch is bounded by the fetch timeout here as well as in the
       // client, so a client that never settles frees its slot all the same,
       // rather than holding it for the life of the process.
-      const attempt = {};
+      const attempt = { textToLog };
       return await fetchWithLimit(
         this.fetcher.fetch(url, agentType, deadline, attempt),
         this.times.fetchTimeout,
@@ -223,7 +229,8 @@ class Slot {
   /**
    * Holds the loader used to start a fetch for this address.
    *
-   * @param {Function} load Starts a fetch, resolving with a directory entry.
+   * @param {Function} load Starts a fetch, resolving with a directory entry,
+   * given what the request it is for logs its text with.
    */
   constructor (load) {
     this.load = load;
@@ -231,8 +238,8 @@ class Slot {
     this.lastSuccess = null;
   }
 
-  async resolve (clock, times, budget) {
-    const current = this.currentOrStart();
+  async resolve (clock, times, budget, textToLog) {
+    const current = this.currentOrStart(textToLog);
     const entry = current.get();
     if (entry === null) {
       return this.wait(current, clock, times, budget);
@@ -245,7 +252,7 @@ class Slot {
     if (now - entry.fetchedAt < limit) {
       return { resolved: this.answer(entry, clock, times) };
     }
-    this.startRefresh(current);
+    this.startRefresh(current, textToLog);
     // Answer from what is already known whilst the fresh copy is fetched. A
     // directory that fails to resolve must not throw away a key already held.
     // Keys held for two lifetimes or more answer no longer, so the request
@@ -309,11 +316,12 @@ class Slot {
   /**
    * The current fetch, starting the first one where there is none.
    *
+   * @param {function(string): string} [textToLog] Given to a fetch it starts.
    * @returns {Pending} The current fetch.
    */
-  currentOrStart () {
+  currentOrStart (textToLog) {
     if (this.current === null) {
-      this.current = new Pending(this.load());
+      this.current = new Pending(this.load(textToLog));
     }
     return this.current;
   }
@@ -323,10 +331,11 @@ class Slot {
    * has.
    *
    * @param {Pending} observed The fetch seen to be stale.
+   * @param {function(string): string} [textToLog] Given to a fetch it starts.
    */
-  startRefresh (observed) {
+  startRefresh (observed, textToLog) {
     if (this.current === observed) {
-      this.current = new Pending(this.load());
+      this.current = new Pending(this.load(textToLog));
     }
   }
 }

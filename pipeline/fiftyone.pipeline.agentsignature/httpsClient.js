@@ -26,6 +26,7 @@ const dns = require('dns');
 const { performance } = require('perf_hooks');
 
 const { addressRefused, isGloballyReachableAddress } = require('./addressSafety');
+const TimedOut = require('./timedOut');
 
 // The most addresses of one host a fetch tries to connect to.
 const MAX_ADDRESSES_TRIED = 8;
@@ -48,6 +49,8 @@ const MAX_ADDRESSES_TRIED = 8;
  * an error, or a list of address and family pairs.
  * @param {Function} [options.connect] Opens a TCP connection, as net.connect
  * does.
+ * @param {boolean} [options.background] Whether a fetch leaves the process free
+ * to end before it does, for one that nothing may be waiting for.
  * @returns {{get: Function}} The client.
  */
 function createHttpsClient (options = {}) {
@@ -59,7 +62,8 @@ function createHttpsClient (options = {}) {
   const connect = options.connect || net.connect;
   return {
     get (requestOptions) {
-      return performGet(requestOptions, request, lookup, connect);
+      return performGet(requestOptions, request, lookup, connect,
+        options.background === true);
     }
   };
 }
@@ -117,6 +121,8 @@ function checkedLookup (resolve) {
  * @param {string[]} target.addresses The addresses, at least one.
  * @param {number} target.port The port.
  * @param {number} target.deadline When the time is up, by the clock.
+ * @param {boolean} [target.background] Whether unref is called on each
+ * connection and timer.
  * @param {Function} connect Opens a TCP connection, as net.connect does.
  * @param {Function} done Called once with the error of the last address, or
  * with null and the connected socket.
@@ -126,14 +132,14 @@ function checkedLookup (resolve) {
  */
 function connectToAddresses (target, connect, done,
   clock = () => performance.now()) {
-  const { port, deadline } = target;
+  const { port, deadline, background } = target;
   const addresses = target.addresses.slice(0, MAX_ADDRESSES_TRIED);
   let leave = () => {};
 
   const attempt = (index) => {
     const left = deadline - clock();
     if (left <= 0) {
-      done(new Error('the request timed out'));
+      done(new TimedOut('the request timed out'));
       return;
     }
     const remaining = addresses.length - index;
@@ -174,6 +180,12 @@ function connectToAddresses (target, connect, done,
     if (remaining > 1) {
       share = setTimeout(failed, Math.max(1, left / remaining));
     }
+    if (background) {
+      socket.unref();
+      if (share !== null) {
+        share.unref();
+      }
+    }
   };
 
   attempt(0);
@@ -190,10 +202,12 @@ function connectToAddresses (target, connect, done,
  *
  * @param {Function} connect Opens a TCP connection, as net.connect does.
  * @param {number} deadline When the fetch ends, by performance.now.
+ * @param {boolean} background Whether unref is called on each connection and
+ * timer.
  * @returns {{agent: https.Agent, stop: Function}} The agent, and what stops it
  * connecting.
  */
-function addressAgent (connect, deadline) {
+function addressAgent (connect, deadline, background) {
   const agent = new https.Agent();
   const secure = agent.createConnection;
   let stopped = false;
@@ -211,7 +225,8 @@ function addressAgent (connect, deadline) {
       leave = connectToAddresses({
         addresses: found.map((entry) => entry.address),
         port: Number(options.port),
-        deadline
+        deadline,
+        background
       }, connect, (failure, socket) => {
         leave = null;
         if (failure) {
@@ -256,9 +271,10 @@ function addressAgent (connect, deadline) {
  * @param {Function} request Makes the HTTPS request.
  * @param {Function} lookup The checked DNS lookup.
  * @param {Function} connect Opens a TCP connection, as net.connect does.
+ * @param {boolean} background Whether the process may end before the fetch.
  * @returns {Promise<object>} The response, with status, url, headers and body.
  */
-function performGet (requestOptions, request, lookup, connect) {
+function performGet (requestOptions, request, lookup, connect, background) {
   return new Promise((resolve, reject) => {
     let url;
     try {
@@ -292,7 +308,7 @@ function performGet (requestOptions, request, lookup, connect) {
       return;
     }
     const { agent, stop } = addressAgent(
-      connect, performance.now() + requestOptions.timeout);
+      connect, performance.now() + requestOptions.timeout, background);
     const clientRequest = request({
       method: 'GET',
       hostname,
@@ -339,19 +355,29 @@ function performGet (requestOptions, request, lookup, connect) {
 
     clientRequest.on('error', (error) => settle(reject, error));
     clientRequest.on('timeout', () => {
-      clientRequest.destroy(new Error('the request timed out'));
+      clientRequest.destroy(new TimedOut('the request timed out'));
     });
     // The socket timeout above measures idleness only, so a response that
     // keeps the socket busy without ending would hold it open. A total
     // deadline destroys the request whatever it is doing, so a fetch cannot
     // outlast its timeout and hold its slot in the cache.
     deadlineTimer = setTimeout(() => {
-      const timedOut = new Error('the request timed out');
+      const timedOut = new TimedOut('the request timed out');
       stop();
       clientRequest.destroy(timedOut);
       // A request with no socket yet reports nothing when it is destroyed.
       settle(reject, timedOut);
     }, requestOptions.timeout);
+    if (background) {
+      deadlineTimer.unref();
+      clientRequest.on('socket', (socket) => {
+        socket.unref();
+        if (socket.connecting) {
+          // Where a name has several addresses, each try has its own handle.
+          socket.once('connect', () => socket.unref());
+        }
+      });
+    }
     clientRequest.end();
   });
 }

@@ -65,6 +65,121 @@ function orderedNodes (flowData) {
     .map(({ node }) => node);
 }
 
+// The text logged for each error that is recorded as a masked copy, so that an
+// element that fails with the copy is logged with the same text.
+const loggedTexts = new WeakMap();
+
+/**
+ * The text a log entry gives for an error. Each element of the Pipeline can
+ * change it.
+ *
+ * @param {*} error the error
+ * @param {FlowData} flowData the FlowData the error is recorded on
+ * @param {FlowElement} [failed] the element the error is recorded for
+ * @returns {string} the text to log
+ */
+function errorLogText (error, flowData, failed) {
+  let text;
+  try {
+    text = loggedTexts.get(error) || String(error);
+  } catch (failure) {
+    return errorMessages.errorWithoutText;
+  }
+  return changedByElements(text, error, flowData, failed);
+}
+
+/**
+ * A text of an error as each element of the Pipeline in turn changes it.
+ *
+ * @param {string} text the text
+ * @param {*} error the error
+ * @param {FlowData} flowData the FlowData the error is recorded on
+ * @param {FlowElement} [failed] the element the error is recorded for
+ * @returns {string} the text the last element leaves
+ */
+function changedByElements (text, error, flowData, failed) {
+  const elements = (flowData.pipeline.flowElementsChain || []).flat(Infinity);
+  for (const element of elements) {
+    try {
+      const changed = element.errorLogText(text, flowData, error, failed);
+      if (typeof changed === 'string') {
+        text = changed;
+      }
+    } catch (failure) {
+      // The text stays as it was before this element.
+    }
+  }
+  return text;
+}
+
+/**
+ * Why there is no Element Data under a data key, as the Flow Element with that
+ * key gives it.
+ *
+ * @param {FlowData} flowData the Flow Data that was read
+ * @param {string} key the data key asked for, in any case
+ * @returns {string | undefined} the reason, or undefined where the Pipeline
+ * has no such Flow Element or it gives none
+ */
+function missingDataReason (flowData, key) {
+  const lower = String(key).toLowerCase();
+  const elements = (flowData.pipeline.flowElementsChain || []).flat(Infinity);
+  // An element made with an earlier version of this package has no
+  // missingDataReason.
+  const element = elements.find((item) =>
+    String(item.dataKey).toLowerCase() === lower &&
+    typeof item.missingDataReason === 'function');
+  return element === undefined
+    ? undefined
+    : element.missingDataReason(flowData);
+}
+
+/**
+ * Whether an object's property can be set. A frozen error's message can't be,
+ * nor can a DOMException's.
+ *
+ * @param {object} object the object
+ * @param {string} name the property
+ * @returns {boolean} true where it can be set
+ */
+function canBeSet (object, name) {
+  for (let holder = object; holder !== null;
+    holder = Object.getPrototypeOf(holder)) {
+    const property = Object.getOwnPropertyDescriptor(holder, name);
+    if (property !== undefined) {
+      return 'value' in property
+        ? property.writable &&
+          (holder === object || Object.isExtensible(object))
+        : property.set !== undefined;
+    }
+  }
+  return Object.isExtensible(object);
+}
+
+/**
+ * Whether an error's message or stack holds text the elements change, and
+ * can't be set.
+ *
+ * @param {*} error the error
+ * @param {function(string): string} change changes a text as the elements do
+ * @returns {boolean} true where it does
+ */
+function holdsFixedText (error, change) {
+  if (error === null || typeof error !== 'object') {
+    return false;
+  }
+  try {
+    return ['message', 'stack'].some((name) => {
+      const text = error[name];
+      return typeof text === 'string' && !canBeSet(error, name) &&
+        change(text) !== text;
+    });
+  } catch (failure) {
+    // An error whose text can't be read is recorded as it is.
+    return false;
+  }
+}
+
 /**
  * FlowData is created by a specific pipeline
  * It collects evidence set by the user
@@ -115,10 +230,6 @@ class FlowData {
     // members of a parallel group run.
     this.elementDataHead = null;
 
-    // The flow element now processing, set while it runs, so setValue knows
-    // which element data keys it may write. Null when no element processes.
-    this._writing = null;
-
     return new Proxy(this, {
       get: (data, key) => {
         // This proxy can end up getting called by anything that tries
@@ -165,6 +276,20 @@ class FlowData {
   }
 
   /**
+   * A text about this Flow Data for a log entry, as each element of the
+   * Pipeline in turn changes it with its errorLogText, with license keys
+   * masked.
+   *
+   * @param {string} text the text
+   * @param {*} error the error the text is about
+   * @param {FlowElement} [flowElement] the element that logs it
+   * @returns {string} the text to log
+   */
+  textToLog (text, error, flowElement) {
+    return LicenseKeys.mask(changedByElements(text, error, this, flowElement));
+  }
+
+  /**
    * Set an error on the flowData (usually triggered by
    * something going wrong in a flowElement's process function)
    *
@@ -184,14 +309,24 @@ class FlowData {
       errorKey = 'other';
     }
 
-    error = LicenseKeys.mask(error);
-
-    this.errors[errorKey] = error;
+    // Where a copy is recorded, each element changes its message and its stack
+    // as it does the text that is logged.
+    const change = (text) => changedByElements(text, error, this, flowElement);
+    let recorded = LicenseKeys.mask(error, undefined, change);
+    if (recorded === error && holdsFixedText(error, change)) {
+      recorded = LicenseKeys.changedCopy(error, change);
+    }
+    this.errors[errorKey] = recorded;
 
     let logMessage = 'Error occurred during processing';
 
     if (errorKey !== undefined) {
-      logMessage = logMessage + ' of ' + errorKey + ". '" + error + "'";
+      const text = LicenseKeys.mask(errorLogText(error, this, flowElement));
+      if (recorded !== error && recorded !== null &&
+        typeof recorded === 'object') {
+        loggedTexts.set(recorded, text);
+      }
+      logMessage = logMessage + ' of ' + errorKey + ". '" + text + "'";
     }
 
     this.pipeline.log('error', logMessage);
@@ -275,48 +410,6 @@ class FlowData {
   }
 
   /**
-   * Sets a named property of another element's Element Data, for the flow
-   * element now processing, where that element provides the data or shares it
-   * by naming its data key in sharedDataKeys. A later read of the property
-   * gives this value in place of the one the data would otherwise give, so
-   * the agent signature element can set device.IsCrawler. See
-   * features/thread-safety.md.
-   *
-   * @param {string} dataKey the data key of the element whose data holds the
-   * property
-   * @param {string} name the property name
-   * @param {*} value the value to give the property
-   * @returns {boolean} true once the value is set, or false where no element
-   * added data under the key, so nothing is set
-   * @throws {Error} where the element now processing neither provides nor
-   * shares the data, or once the flow elements that write the data have
-   * finished
-   */
-  setValue (dataKey, name, value) {
-    const data = this.tryGet(dataKey);
-    if (data === undefined) {
-      // No element added data under the key, so there is nothing to set.
-      return false;
-    }
-    const element = this._writing;
-    const lower = typeof dataKey === 'string'
-      ? dataKey.toLowerCase()
-      : dataKey;
-    const keyEquals = (candidate) =>
-      typeof candidate === 'string'
-        ? candidate.toLowerCase() === lower
-        : candidate === lower;
-    const mayWrite = element !== null &&
-      (keyEquals(element.dataKey) ||
-        (element.sharedDataKeys || []).some(keyEquals));
-    if (mayWrite === false) {
-      throw new Error(util.format(
-        errorMessages.elementDataNotShared, String(dataKey)));
-    }
-    return data.setValue(name, value);
-  }
-
-  /**
    * The ElementData under a FlowElement's data key, or undefined if there
    * is none. Data added later under the same key replaces the earlier, and
    * a key that finds nothing as given is looked for again ignoring its
@@ -396,7 +489,8 @@ class FlowData {
       const message = util.format(errorMessages.noElementData,
         flowElementDataKey, orderedNodes(this)
           .map((node) => node.key).join(', '));
-      throw new Error(message);
+      const reason = missingDataReason(this, flowElementDataKey);
+      throw new Error(reason === undefined ? message : message + ' ' + reason);
     }
     return elementData;
   }

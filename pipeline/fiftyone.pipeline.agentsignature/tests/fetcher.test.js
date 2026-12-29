@@ -60,7 +60,7 @@ const directoryResponse = (overrides) => {
 };
 
 const newFetcher = (client, maxResponseBytes = 262144) => {
-  return new Fetcher({ client, clock: () => 1000, maxResponseBytes });
+  return new Fetcher({ client, clock: () => 1000, monotonicClock: () => 1000, maxResponseBytes });
 };
 
 describe('Fetching a key directory', () => {
@@ -191,6 +191,7 @@ describe('Logging what a fetch found', () => {
     const fetcher = new Fetcher({
       client: clientReturning(response),
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144,
       log: (level, message) => logs.push([level, message])
     });
@@ -226,6 +227,7 @@ describe('Logging what a fetch found', () => {
     const fetcher = new Fetcher({
       client,
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144,
       log: (level, message) => logs.push([level, message])
     });
@@ -258,11 +260,19 @@ describe('Logging what a fetch found', () => {
           if (url !== CARD_URL) {
             throw new Error('the network is down');
           }
-          now = 9999; // The card uses up the time.
-          return { status: 200, url, headers: [], body: JSON.stringify(card) };
+          return {
+            status: 200,
+            url,
+            headers: [],
+            get body () {
+              now = 9999; // The card came in time, and reading it uses up the rest.
+              return JSON.stringify(card);
+            }
+          };
         }
       },
       clock: () => now,
+      monotonicClock: () => now,
       maxResponseBytes: 262144,
       log: (level, message) => lines.push([level, message])
     });
@@ -290,6 +300,7 @@ describe('Logging what a fetch found', () => {
         }
       },
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144,
       log: (level, message) => {
         expect(message).toContain(`'${URL_DIRECTORY}'`);
@@ -314,6 +325,7 @@ describe('Logging what a fetch found', () => {
     const fetcher = new Fetcher({
       client: { async get () { throw new Error('the network is down'); } },
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144,
       log: () => {}
     });
@@ -350,6 +362,7 @@ describe('Logging what a fetch found', () => {
     const fetcher = new Fetcher({
       client: { get: async () => given },
       clock: () => 0,
+      monotonicClock: () => 0,
       maxResponseBytes: 262144,
       log: (level, message) => logs.push([level, message])
     });
@@ -377,7 +390,8 @@ describe('Logging what a fetch found', () => {
       client: {
         get: async (request) => {
           if (request.url === slow) {
-            // Holds the thread, so no timer runs before the answer.
+            // Stands in for a client that holds the thread, so no timer runs
+            // before the answer.
             now += taken;
           }
           return directoryResponse({
@@ -388,7 +402,7 @@ describe('Logging what a fetch found', () => {
           });
         }
       },
-      clock: () => now,
+      clock: () => 0,
       monotonicClock: () => now,
       maxResponseBytes: 262144,
       log: (level, message) => logs.push([level, message])
@@ -401,6 +415,36 @@ describe('Logging what a fetch found', () => {
       .toMatchObject({ isSuccess: false, failureReason: reason });
     expect(logs).toEqual([['warn', expect.stringContaining(
       `'${slow}' could not be read because ${reason}.`)]]);
+  });
+
+  test.each([[5000, 5000], [4999.000001, 5000], [1.5, 2], [1, 1], [0.25, 1]])(
+    'a client with %d ms left is given a timeout of %d', async (left, timeout) => {
+      const client = clientReturning(directoryResponse());
+      const entry = await newFetcher(client).fetch(
+        URL_DIRECTORY, 'directory', 1000 + left);
+      expect(entry.isSuccess).toBe(true);
+      expect(client.calls.map((call) => call.timeout)).toEqual([timeout]);
+    });
+
+  test('an answer after the time limit is not used, though the client had longer', async () => {
+    const LEFT = 0.25;
+    for (const [taken, isSuccess] of [[0.125, true], [LEFT, false], [0.5, false]]) {
+      let now = 1000;
+      const fetcher = new Fetcher({
+        client: {
+          get: async ({ timeout }) => {
+            expect(timeout).toBe(1);
+            now += taken;
+            return directoryResponse();
+          }
+        },
+        clock: () => 0,
+        monotonicClock: () => now,
+        maxResponseBytes: 262144
+      });
+      expect(await fetcher.fetch(URL_DIRECTORY, 'directory', now + LEFT))
+        .toMatchObject({ isSuccess });
+    }
   });
 
   test('the addresses warned of are forgotten after an hour', async () => {
@@ -416,7 +460,7 @@ describe('Logging what a fetch found', () => {
       log: (level) => levels.push(level)
     });
     const levelOf = async (name) => {
-      await fetcher.fetch(`https://${name}.example/keys`, 'directory', 1000);
+      await fetcher.fetch(`https://${name}.example/keys`, 'directory', now + 1000);
       return levels.pop();
     };
     // The hour runs from the first of these, not the last.
@@ -451,7 +495,7 @@ describe('Logging what a fetch found', () => {
       log: (level) => levels.push(level)
     });
     const level = async () => {
-      await fetcher.fetch('https://a.example/keys', 'directory', system + 1000);
+      await fetcher.fetch('https://a.example/keys', 'directory', now + 1000);
       return levels.pop();
     };
     expect(await level()).toBe('warn');
@@ -478,7 +522,7 @@ describe('Logging what a fetch found', () => {
         log: (level) => levels.push(level)
       });
       const fetchOnce = () =>
-        fetcher.fetch('https://a.example/keys', 'directory', system + 1000);
+        fetcher.fetch('https://a.example/keys', 'directory', steady + 1000);
       await fetchOnce();
       system -= 24 * HOUR;
       steady += HOUR - 1;
@@ -560,6 +604,7 @@ describe('What a fetch sends and reads', () => {
     const fetcher = new Fetcher({
       client: { get: async (request) => { sent.push(request); return directoryResponse(); } },
       clock: () => 1000,
+      monotonicClock: () => 1000,
       maxResponseBytes: 262144
     });
     await fetcher.fetch(URL_DIRECTORY, 'directory', 9999);
@@ -578,7 +623,7 @@ describe('What a fetch sends and reads', () => {
       ['Cache-Control', value]
     ];
     const entry = await new Fetcher({
-      client: clientReturning(response), clock: () => 1000, maxResponseBytes: 262144
+      client: clientReturning(response), clock: () => 1000, monotonicClock: () => 1000, maxResponseBytes: 262144
     }).fetch(URL_DIRECTORY, 'directory', 9999);
     expect(entry.isSuccess).toBe(true);
     expect(entry.maxAge).toBe(expected);

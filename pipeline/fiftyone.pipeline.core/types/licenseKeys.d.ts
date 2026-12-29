@@ -11,7 +11,20 @@
  * appear. A value that holds several, separated by a comma or a bar, is
  * masked as each of them. A key of 4 characters or fewer is replaced
  * wherever those characters appear, even inside other words.
+ * @param {function(string): string} [change] where a copy is made, changes a
+ * text, or the message and the stack of the value itself, before they are
+ * masked
  * @returns {*} a copy of the value with each license key masked, or the
  * value itself when it holds no key
  */
-export function mask(value: any, keys?: string | string[]): any;
+export function mask(value: any, keys?: string | string[], change?: (arg0: string) => string): any;
+/**
+ * A copy of an error, an array or a plain object, with its own message and
+ * stack changed, and the value of every license key parameter in it masked.
+ * Anything else is returned as it is.
+ *
+ * @param {*} value the value
+ * @param {function(string): string} change changes the message and the stack
+ * @returns {*} the copy
+ */
+export function changedCopy(value: any, change: (arg0: string) => string): any;

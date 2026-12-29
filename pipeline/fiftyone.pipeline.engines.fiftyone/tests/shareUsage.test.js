@@ -21,14 +21,13 @@
  * ********************************************************************* */
 
 const {
-  PipelineBuilder, FlowElement, ElementDataDictionary
+  PipelineBuilder, FlowElement, ElementDataDictionary,
+  BasicListEvidenceKeyFilter
 } = require('fiftyone.pipeline.core');
 const ShareUsage = require('../shareUsage');
 const http = require('http');
 const os = require('os');
 const zlib = require('zlib');
-
-const shareUsageVersion = '1.1';
 
 // Data received by the local usage receiver.
 let received = [];
@@ -192,7 +191,7 @@ test('share usage - data correct', done => {
     afterReceiving(1).then(() => {
       expect(received[0]).not.toBeNull();
       expect(received[0].length).toBeGreaterThan(0);
-      expect(received[0]).toMatch(new RegExp(`^<Devices version="${shareUsageVersion}"><Device>.*`));
+      expect(received[0]).toMatch(/^<Devices><Device>.*/);
       expect(received[0]).toMatch(/.*<\/Device><\/Devices>$/);
       expect(received[0]).toContain('<Language>Node.JS</Language>');
       expect(received[0]).toContain(`<LanguageVersion>${process.versions.node}</LanguageVersion>`);
@@ -868,6 +867,92 @@ test('share usage - never shared evidence', done => {
     }).catch(done);
   });
 });
+
+/**
+ * Check that a sealed result and its page are not sent, though a Flow
+ * Element before usage sharing accepts both, and that another parameter it
+ * accepts is.
+ */
+test.each([
+  ['the evidence', false, false],
+  ['the web request', true, false],
+  ['the evidence, with all evidence shared', false, true],
+  ['the web request, with all evidence shared', true, true]
+])('share usage - sealed result and its page not sent from %s',
+  async (name, inRequest, shareAll) => {
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new FlowElement({
+        dataKey: 'reader',
+        evidenceKeyFilter: new BasicListEvidenceKeyFilter([
+          'query.humanconfidence', 'query.humanconfidencepage',
+          'query.campaign'
+        ])
+      }))
+      .add(new ShareUsage({
+        requestedPackageSize: 1, endpoint: receiverUrl, shareAll
+      }))
+      .build();
+    const parameters = {
+      'query.humanconfidence': 'sealed value',
+      'query.humanconfidencepage': 'page value',
+      'query.campaign': 'campaign value'
+    };
+    const flowData = pipeline.createFlowData();
+    if (inRequest) {
+      flowData.evidence.add('server.http-request', parameters);
+    } else {
+      flowData.evidence.addObject(parameters);
+    }
+
+    await flowData.process();
+    await afterReceiving(1);
+
+    expect(received).toHaveLength(1);
+    expect(received[0])
+      .toContain('<query Name="campaign">campaign value</query>');
+    expect(received[0]).not.toContain('sealed value');
+    expect(received[0]).not.toContain('page value');
+    // The elements that read them still have them.
+    expect(inRequest
+      ? flowData.evidence.get('server.http-request')
+      : flowData.evidence.getAll()).toMatchObject(parameters);
+  });
+
+/**
+ * Check that two requests that differ only in the sealed result and its page
+ * are one to usage sharing, and that one that differs in another parameter
+ * the Pipeline accepts is not.
+ */
+test.each([[false], [true]])(
+  'share usage - a request that differs only in a sealed result is a repeat, with shareAll %s',
+  async (shareAll) => {
+    const keys = [
+      'query.humanconfidence', 'query.humanconfidencepage', 'query.campaign'
+    ];
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new FlowElement({
+        dataKey: 'reader',
+        evidenceKeyFilter: new BasicListEvidenceKeyFilter(keys)
+      }))
+      .add(new ShareUsage({
+        requestedPackageSize: 1, endpoint: receiverUrl, shareAll
+      }))
+      .build();
+    for (const values of [
+      ['result 1', 'page 1', 'campaign one'],
+      ['result 2', 'page 2', 'campaign one'],
+      ['result 2', 'page 2', 'campaign two']
+    ]) {
+      const flowData = pipeline.createFlowData();
+      keys.forEach((key, i) => flowData.evidence.add(key, values[i]));
+      await flowData.process();
+    }
+
+    await afterReceiving(2);
+
+    const campaigns = received.join('').match(/campaign (one|two)/g);
+    expect(campaigns).toEqual(['campaign one', 'campaign two']);
+  });
 
 /**
  * Check that sharing all evidence shares what the other rules leave out,

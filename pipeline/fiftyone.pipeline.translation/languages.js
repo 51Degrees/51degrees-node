@@ -44,6 +44,7 @@ class Languages {
    *
    * @param {string} locale locale code for the language e.g. 'en_GB', 'fr_FR'
    * @param {Translator} translator translator for the language
+   * @throws {Error} when the locale or the translator is missing
    */
   addLanguage (locale, translator) {
     if (locale === null || locale === undefined || translator === null ||

@@ -174,6 +174,7 @@ class FodId {
    * or without padding, and with or without white space around it
    * @returns {string|null} the same bytes in the standard alphabet with
    * padding, or null where the text is refused
+   * @throws {TypeError} when the value is not a string
    */
   static toStandardBase64 (value) {
     if (typeof value !== 'string') {
@@ -191,6 +192,7 @@ class FodId {
    *
    * @param {string} value base64 in the standard or URL-safe alphabet
    * @returns {string} the same bytes in the URL-safe alphabet, no padding
+   * @throws {TypeError} when the value is not a string
    */
   static toBase64Url (value) {
     if (typeof value !== 'string') {

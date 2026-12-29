@@ -196,6 +196,7 @@ export class SfDictionary {
         key: string;
         value: SfMember;
     }>;
+    _places: Map<any, any>;
     /**
      * The number of members.
      *
@@ -204,7 +205,7 @@ export class SfDictionary {
     get count(): number;
     /**
      * Add a member. RFC 8941 says a repeated key keeps the last value, so an
-     * existing member with the same key is replaced.
+     * existing member with the same key is replaced, in the place of the first.
      *
      * @param {string} key The member key.
      * @param {SfMember} member The member value.

@@ -25,6 +25,7 @@
 // so none of them is contacted. The one that answers is a server on this
 // machine, reached with real TCP and TLS.
 
+const { spawn } = require('child_process');
 const crypto = require('crypto');
 const { EventEmitter } = require('events');
 const https = require('https');
@@ -495,6 +496,48 @@ describe('The time each address has', () => {
       [1, 2, 3, 4, 5, 6, 7, 8].map((last) => `8.8.8.${last}`));
     stop();
   });
+});
+
+// A process that starts a fetch in the background from a host with two silent
+// addresses, and has nothing else to do. A timer stands in for each
+// connection, and holds the process until unref is called.
+const BACKGROUND = `
+const net = require('net');
+const { createHttpsClient } = require(process.argv[1]);
+let tried = 0;
+createHttpsClient({
+  background: true,
+  resolve: (hostname, callback) => callback(null, ['8.8.8.8', '8.8.4.4']
+    .map((address) => ({ address, family: 4 }))),
+  connect: () => {
+    tried++;
+    const socket = new net.Socket();
+    const waiting = setInterval(() => {}, 1000);
+    socket.unref = () => waiting.unref();
+    return socket;
+  }
+}).get({
+  url: 'https://${HOST}/keys',
+  accept: '*/*',
+  userAgent: 'test',
+  timeout: ${LONG_MS},
+  maxResponseBytes: 1000
+});
+process.on('exit', () => process.stdout.write(String(tried)));
+`;
+
+test('A fetch in the background calls unref on its connection and timers', async () => {
+  // With unref called on all of them, nothing is left to hold the process. The
+  // timeout stops one that is still held, which then has no exit code.
+  const fetching = spawn(process.execPath,
+    ['-e', BACKGROUND, require.resolve('../httpsClient')],
+    { timeout: CLOSED_LIMIT_MS });
+  let tried = '';
+  fetching.stdout.on('data', (chunk) => { tried += chunk; });
+  const code = await new Promise((resolve) => fetching.on('close', resolve));
+
+  expect(code).toBe(0);
+  expect(tried).toBe('1');
 });
 
 describe('An address where connect throws', () => {

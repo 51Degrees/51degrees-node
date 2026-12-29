@@ -38,6 +38,8 @@ const REPOSITORY =
 // Every file that holds a section. A web example holds it in its page.
 const EXAMPLES = [
   'fiftyone.pipeline.cloudrequestengine/examples/cloudFlowElement.js',
+  'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-gate/server.js',
+  'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-ja4-gate/server.js',
   'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-web/page.html',
   'fiftyone.pipeline.core/examples/customFlowElements/clientSideEvidenceFlowElement.js',
   'fiftyone.pipeline.core/examples/customFlowElements/simpleEvidenceFlowElement.js',

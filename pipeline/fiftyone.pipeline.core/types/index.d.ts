@@ -12,8 +12,6 @@ export let ErrorMessages: {
     elementDataFinished: string;
     elementDataDisposed: string;
     usageSharingMoved: string;
-    elementDataNotShared: string;
-    cacheOnSharedData: string;
 };
 export let Constants: {
     evidenceEnableCookies: string;
@@ -33,4 +31,5 @@ export let JavascriptBuilder: typeof import("./javascriptbuilder");
 export let SequenceElement: typeof import("./sequenceElement");
 export let SetHeadersElement: typeof import("./setHeadersElement");
 export let Helpers: typeof import("./helpers");
+export let passedOnValue: typeof import("./passedOnValue");
 export let listSetting: typeof import("./listSetting");

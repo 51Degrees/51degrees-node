@@ -104,6 +104,41 @@ const moveClock = milliseconds => {
   heldTime += milliseconds;
 };
 
+/**
+ * Hold the timer the element sets for the end of a pause. The delay it asks
+ * for is then read exactly rather than measured, and the pause ends when the
+ * test runs the timer, however slow the runner is. The waits this file makes
+ * are shorter, so they still run.
+ *
+ * @returns {Array<object>} each timer held, with its delay in milliseconds
+ * and its callback, added to as they are set
+ */
+const holdTimers = () => {
+  const timers = [];
+  const setTimer = global.setTimeout;
+  jest.spyOn(global, 'setTimeout').mockImplementation(
+    (callback, delay, ...rest) => {
+      if (delay < 100) {
+        return setTimer(callback, delay, ...rest);
+      }
+      timers.push({ delay, callback });
+      return { unref: () => {} };
+    });
+  return timers;
+};
+
+/**
+ * End the pause that the last timer held is for, by moving the held clock on
+ * for as long as the timer asked and running it.
+ *
+ * @param {Array<object>} timers the timers held
+ */
+const endPause = timers => {
+  const timer = timers[timers.length - 1];
+  moveClock(timer.delay);
+  timer.callback();
+};
+
 beforeEach(done => {
   status = 200;
   hang = false;
@@ -120,6 +155,7 @@ beforeEach(done => {
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   ShareUsageBackOff.now = monotonicNow;
   if (usageEngine) {
     // Leaves the element with nothing to send, as it can outlive the test
@@ -232,30 +268,28 @@ const failSends = async (pipeline, count) => {
 test('share usage back-off - pauses then drains the queue', async () => {
   const pipeline = createPipeline();
   holdClock();
+  const timers = holdTimers();
   await failSends(pipeline, 10);
-  const pausedAt = Date.now();
   expect(usageEngine.backOff.backingOff).toBe(true);
 
   const queued = [];
   for (let i = 0; i < 5; i++) {
     queued.push(await processUnique(pipeline));
   }
-  // Nothing has been sent yet. This runs as soon as the five are processed,
-  // so on its own it shows only that no send had been made by then. The
-  // check after the pause is what catches a pause that was not honoured.
+  // Nothing has been sent, and no send has been started, which the element
+  // marks before anything leaves it.
+  expect(usageEngine.sending).toBe(false);
   expect(attempts.length).toBe(10);
 
+  // One timer was set, for the whole of the pause.
+  expect(timers.map(timer => timer.delay)).toEqual([2000]);
+
   status = 200;
-  moveClock(2000);
+  endPause(timers);
   await waitFor(
     () => queued.every(ip => clientIps().includes(ip)),
     () => 'The evidence processed during the pause was not all sent once ' +
       `the service answered. Sent: ${clientIps()}`);
-  // The eleventh send came well after sending paused. The element waits the
-  // pause out on a real timer, which it sets from the time the held clock
-  // reports is left, so this still measures a real wait while the clock is
-  // held.
-  expect(attempts[10] - pausedAt).toBeGreaterThanOrEqual(1500);
 }, 30000);
 
 /**
@@ -268,19 +302,23 @@ test('share usage back-off - delay grows to the maximum', async () => {
     initialRecoveryDelaySeconds: 0.5,
     maxRecoveryDelaySeconds: 1
   });
-  status = 500;
+  holdClock();
+  const timers = holdTimers();
+  await failSends(pipeline, 1);
   for (let i = 0; i < 40; i++) {
     await processUnique(pipeline);
   }
 
-  await waitFor(
-    () => attempts.length >= 4,
-    () => 'Fewer than four sends were made.');
-  const gaps = [1, 2, 3].map(i => attempts[i] - attempts[i - 1]);
-  expect(gaps[0]).toBeGreaterThanOrEqual(400);
-  expect(gaps[1]).toBeGreaterThanOrEqual(900);
-  expect(gaps[2]).toBeGreaterThanOrEqual(900);
-  expect(gaps[2]).toBeLessThan(1900);
+  // The send made at the end of each pause fails, and starts the next.
+  for (let sent = 1; sent < 4; sent++) {
+    expect(attempts.length).toBe(sent);
+    expect(timers.length).toBe(sent);
+    endPause(timers);
+    await waitFor(
+      () => attempts.length > sent && usageEngine.sending === false,
+      () => `Send ${sent + 1} was not made.`);
+  }
+  expect(timers.map(timer => timer.delay)).toEqual([500, 1000, 1000, 1000]);
 }, 30000);
 
 /**

@@ -20,9 +20,10 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
 const { performance } = require('perf_hooks');
 const core = require('fiftyone.pipeline.core');
-const { AspectDataDictionary } = require('fiftyone.pipeline.engines');
+const { AspectDataDictionary, Engine } = require('fiftyone.pipeline.engines');
 const AgentSignatureElement = require('../agentSignatureElement');
 const { parseDirectory } = require('../keyDirectory');
 const { succeeded } = require('../fetcher');
@@ -31,7 +32,7 @@ const { succeeded } = require('../fetcher');
 const SIGNATURE = 'sig1=:' + Buffer.alloc(64, 1).toString('base64') + ':';
 // A Signature-Input header for 'sig1' covering @authority with the given tag,
 // but no expires, so a tagged signature reaches a determinate outcome with no
-// network: it still marks a crawler.
+// network.
 const INPUT = (tag) =>
   `sig1=("@authority");created=1700000000;keyid="k1";tag="${tag}"`;
 
@@ -61,8 +62,8 @@ const parityCache = () => ({
   lookup: async () => ({ resolved: succeeded(parseDirectory(PARITY_DIRECTORY), 0, null) })
 });
 
-// A stand-in device element that writes an IsCrawler property defaulting to
-// false, so a shared write can be seen to override it.
+// A stand-in device element that gives IsCrawler False, so a change to it can
+// be seen.
 const deviceElement = () => new core.FlowElement({
   dataKey: 'device',
   processInternal: function (flowData) {
@@ -74,8 +75,7 @@ const deviceElement = () => new core.FlowElement({
 });
 
 // A device element whose data is held in AspectData, as on-premise and cloud
-// device detection hold theirs, so the shared write is proven on the kind of
-// data it reaches in production, not only on the core dictionary stand-in.
+// device detection hold theirs.
 const aspectDeviceElement = () => new core.FlowElement({
   dataKey: 'device',
   processInternal: function (flowData) {
@@ -126,8 +126,8 @@ const statusOf = (flowData) => propertyOf(flowData, 'agentsignature');
 const reasonOf = (flowData) => propertyOf(flowData, 'agentsignaturereason');
 const errorKeys = (flowData) => Object.keys(flowData.errors);
 
-describe('Agent signature element sets IsCrawler', () => {
-  test('a web-bot-auth signature marks a crawler whatever the outcome', async () => {
+describe('Agent signature element leaves the device data as it was', () => {
+  test('for a web-bot-auth signature', async () => {
     const flowData = await run(
       {
         'header.signature': SIGNATURE,
@@ -136,30 +136,76 @@ describe('Agent signature element sets IsCrawler', () => {
       [deviceElement(), new AgentSignatureElement()]
     );
     expect(errorKeys(flowData)).toEqual([]);
-    expect(isCrawler(flowData)).toBe(true);
-    // No expires, so the outcome is a determinate failure, but it is a crawler.
+    expect(isCrawler(flowData)).toBe(false);
+    // The signature has no expires.
     expect(statusOf(flowData)).toBe('Invalid');
     expect(reasonOf(flowData)).toBe('MissingParameter');
   });
 
-  test('a crawler is marked on AspectData device data, as in production',
-    async () => {
-      const flowData = await run(
-        {
-          'header.signature': SIGNATURE,
-          'header.signature-input': INPUT('web-bot-auth')
-        },
-        [aspectDeviceElement(), new AgentSignatureElement()]
-      );
-      expect(errorKeys(flowData)).toEqual([]);
-      const value = flowData.get('device').get('iscrawler');
-      // The write is read back through AspectData.get, wrapped as device
-      // detection wraps its own values.
-      expect(value.hasValue).toBe(true);
-      expect(value.value).toBe(true);
+  test.each([
+    ['core', deviceElement],
+    ['engines', aspectDeviceElement]
+  ])('as the %s package holds it, in any place in the Pipeline',
+    async (name, device) => {
+      const signed = {
+        'header.signature': SIGNATURE,
+        'header.signature-input': INPUT('web-bot-auth')
+      };
+      const contentsOf = (flowData) => {
+        const value = flowData.get('device').get('iscrawler');
+        return [value.hasValue, value.value];
+      };
+      const alone = contentsOf(await run(signed, [device()]));
+      const agent = () => new AgentSignatureElement();
+      for (const elements of [[device(), agent()], [agent(), device()]]) {
+        const flowData = await run(signed, elements);
+        expect(errorKeys(flowData)).toEqual([]);
+        expect(statusOf(flowData)).toBe('Invalid');
+        expect(contentsOf(flowData)).toEqual(alone);
+      }
     });
 
-  test('no signature headers leave IsCrawler false and report Absent', async () => {
+  test('when an engine keeps that data in a cache', async () => {
+    let made = 0;
+    const kept = new Map();
+    const engine = new Engine({
+      dataKey: 'device',
+      cache: {
+        get: (key) => kept.get(JSON.stringify(key)),
+        put: (key, value) => kept.set(JSON.stringify(key), value)
+      },
+      evidenceKeyFilter: new core.BasicListEvidenceKeyFilter(['header.user-agent']),
+      processInternal: function (flowData) {
+        made++;
+        flowData.setElementData(new AspectDataDictionary({
+          flowElement: this,
+          contents: { iscrawler: new core.AspectPropertyValue(null, false) }
+        }));
+      }
+    });
+    const pipeline = build(engine, new AgentSignatureElement());
+    const ask = async (evidence) => {
+      const flowData = pipeline.createFlowData();
+      flowData.evidence.add('header.user-agent', 'one browser');
+      for (const key of Object.keys(evidence)) {
+        flowData.evidence.add(key, evidence[key]);
+      }
+      await flowData.process();
+      expect(errorKeys(flowData)).toEqual([]);
+      return [statusOf(flowData), isCrawler(flowData)];
+    };
+    const signedAs = (tag) => ({
+      'header.signature': SIGNATURE,
+      'header.signature-input': INPUT(tag)
+    });
+    expect(await ask(signedAs('web-bot-auth'))).toEqual(['Invalid', false]);
+    expect(await ask({})).toEqual(['Absent', false]);
+    expect(await ask(signedAs('other'))).toEqual(['Invalid', false]);
+    // The two later requests were answered from the cache.
+    expect(made).toBe(1);
+  });
+
+  test('no signature headers report Absent', async () => {
     const flowData = await run(
       {},
       [deviceElement(), new AgentSignatureElement()]
@@ -185,7 +231,7 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(isCrawler(flowData)).toBe(false);
   });
 
-  test('a signature with another tag leaves IsCrawler false', async () => {
+  test('a signature with another tag is TagMismatch', async () => {
     const flowData = await run(
       {
         'header.signature': SIGNATURE,
@@ -198,7 +244,7 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(reasonOf(flowData)).toBe('TagMismatch');
   });
 
-  test('one header alone is Malformed and does not set IsCrawler', async () => {
+  test('one header alone is Malformed', async () => {
     const flowData = await run(
       { 'header.signature-input': INPUT('web-bot-auth') },
       [deviceElement(), new AgentSignatureElement()]
@@ -217,11 +263,10 @@ describe('Agent signature element sets IsCrawler', () => {
     expect(statusOf(flowData)).toBe('Absent');
   });
 
-  test('a web-bot-auth signature in a mismatched pair still marks a crawler',
+  test('a web-bot-auth signature in a mismatched pair is Malformed',
     async () => {
       // Signature-Input names two signatures and Signature names one, so the
-      // pair cannot be built and the request is Malformed. One of the two is a
-      // web-bot-auth signature whose label is in Signature, so it is a crawler.
+      // pair cannot be built and the request is Malformed.
       const twoInput = INPUT('web-bot-auth') +
         ', sig2=("@authority");created=1700000000;keyid="k2";tag="other"';
       const flowData = await run(
@@ -233,13 +278,10 @@ describe('Agent signature element sets IsCrawler', () => {
       );
       expect(statusOf(flowData)).toBe('Invalid');
       expect(reasonOf(flowData)).toBe('Malformed');
-      expect(isCrawler(flowData)).toBe(true);
+      expect(isCrawler(flowData)).toBe(false);
     });
 
-  test('a malformed Signature-Agent header still marks a crawler', async () => {
-    // The request carries a web-bot-auth signature, so it is a crawler
-    // whatever the outcome, even where the Signature-Agent header cannot be
-    // read and the signature is reported Malformed.
+  test('a malformed Signature-Agent header is Malformed', async () => {
     const flowData = await run(
       {
         'header.signature': SIGNATURE,
@@ -248,7 +290,7 @@ describe('Agent signature element sets IsCrawler', () => {
       },
       [deviceElement(), new AgentSignatureElement()]
     );
-    expect(isCrawler(flowData)).toBe(true);
+    expect(isCrawler(flowData)).toBe(false);
     expect(statusOf(flowData)).toBe('Invalid');
     expect(reasonOf(flowData)).toBe('Malformed');
   });
@@ -287,10 +329,15 @@ describe('Agent signature element sets IsCrawler', () => {
   });
 });
 
-describe('Agent signature element warns of its place when built', () => {
-  // Each layout is a list of steps, where a list is a parallel group, of the
-  // agent signature element, the device element and one unrelated element.
-  const layoutWarnings = async (layout) => {
+describe('Agent signature element can go anywhere in the Pipeline', () => {
+  // Each layout is a list of steps, where a list is a parallel group.
+  test.each([
+    [['device', 'agent']],
+    [['agent', 'device']],
+    [[['agent', 'device']]],
+    [['device', ['agent', 'other']]],
+    [['agent']]
+  ])('%j writes no warning', async (layout) => {
     const make = {
       agent: () => new AgentSignatureElement(),
       device: deviceElement,
@@ -307,77 +354,9 @@ describe('Agent signature element warns of its place when built', () => {
     const warnings = [];
     const pipeline = builder.build();
     pipeline.on('warn', (message) => warnings.push(message));
-    // The warning needs no request, and is written once the pipeline is built.
     await new Promise((resolve) => setImmediate(resolve));
-    return warnings;
-  };
-
-  test.each([
-    [['agent', 'device'], 'Device Detection comes after it'],
-    [['agent', ['device', 'other']], 'Device Detection comes after it'],
-    [[['agent', 'other'], 'device'], 'Device Detection comes after it'],
-    [[['other'], 'agent', 'device'], 'Device Detection comes after it'],
-    [[['agent', 'device']], 'it is in a parallel group'],
-    [['device', ['agent', 'other']], 'it is in a parallel group']
-  ])('%j is built and writes one warning', async (layout, text) => {
-    const warnings = await layoutWarnings(layout);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(text);
-  });
-
-  test.each([
-    [['device', 'agent']],
-    [[['device', 'other'], 'agent']],
-    [['device', 'agent', 'other']],
-    [['agent']],
-    [[['agent', 'other']]]
-  ])('%j writes no warning', async (layout) => {
-    expect(await layoutWarnings(layout)).toEqual([]);
-  });
-
-  test('device data that is not there to set writes no warning', async () => {
-    // The device element ran first and added no data, so the place is right.
-    const empty = new core.FlowElement({ dataKey: 'device' });
-    const pipeline = build(empty, new AgentSignatureElement());
-    const warnings = [];
-    pipeline.on('warn', (message) => warnings.push(message));
-    const flowData = pipeline.createFlowData();
-    flowData.evidence.add('header.signature', SIGNATURE);
-    flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
-    await flowData.process();
     expect(warnings).toEqual([]);
   });
-
-  test('device data that does not give back the value set is warned of once',
-    async () => {
-      // Element data whose get does not look for a value another element set,
-      // as an engines package from an earlier release reads its own.
-      class OwnValuesOnly extends core.ElementDataDictionary {
-        get (key) {
-          return this.getInternal(key);
-        }
-      }
-      const device = new core.FlowElement({
-        dataKey: 'device',
-        processInternal: function (flowData) {
-          flowData.setElementData(new OwnValuesOnly({
-            flowElement: this,
-            contents: { IsCrawler: new core.AspectPropertyValue(null, false) }
-          }));
-        }
-      });
-      const pipeline = build(device, new AgentSignatureElement());
-      const warnings = [];
-      pipeline.on('warn', (message) => warnings.push(message));
-      for (let i = 0; i < 2; i++) {
-        const flowData = pipeline.createFlowData();
-        flowData.evidence.add('header.signature', SIGNATURE);
-        flowData.evidence.add('header.signature-input', INPUT('web-bot-auth'));
-        await flowData.process();
-      }
-      expect(warnings).toHaveLength(1);
-      expect(warnings[0]).toContain('same release');
-    });
 });
 
 describe('Agent signature element validates its options', () => {
@@ -464,7 +443,7 @@ describe('Agent signature element validates its options', () => {
 });
 
 describe('Agent signature element verifies a real signature', () => {
-  test('the parity signature reports Verified and marks a crawler', async () => {
+  test('the parity signature reports Verified', async () => {
     const element = new AgentSignatureElement({
       cache: parityCache(),
       clock: () => 1735689600000 + 1000
@@ -473,7 +452,7 @@ describe('Agent signature element verifies a real signature', () => {
     expect(errorKeys(flowData)).toEqual([]);
     expect(statusOf(flowData)).toBe('Verified');
     expect(reasonOf(flowData)).toBe('Verified');
-    expect(isCrawler(flowData)).toBe(true);
+    expect(isCrawler(flowData)).toBe(false);
     expect(propertyOf(flowData, 'agentsignaturekeyid')).toBe(KEYID);
     expect(propertyOf(flowData, 'agentsignatureagent')).toBe('https://agent.parity.test');
     expect(propertyOf(flowData, 'agentsignaturecreated'))
@@ -508,7 +487,7 @@ describe('Agent signature element verifies a real signature', () => {
       await flowData.process();
       expect(errorKeys(flowData)).toEqual([]);
       expect(statusOf(flowData)).toBe('Verified');
-      expect(isCrawler(flowData)).toBe(true);
+      expect(isCrawler(flowData)).toBe(false);
     });
 
   test('without a reachable directory a real signature is Unverified', async () => {
@@ -522,12 +501,50 @@ describe('Agent signature element verifies a real signature', () => {
     });
     const flowData = await run(PARITY_EVIDENCE, [deviceElement(), element]);
     expect(errorKeys(flowData)).toEqual([]);
-    // The no-network client rejects, so the directory is unavailable; the
-    // request is still marked a crawler.
+    // The no-network client rejects, so the directory is unavailable.
     expect(statusOf(flowData)).toBe('Unverified');
     expect(reasonOf(flowData)).toBe('DirectoryUnavailable');
-    expect(isCrawler(flowData)).toBe(true);
+    expect(isCrawler(flowData)).toBe(false);
   });
+
+  test.each([
+    [1024, 'Verified', 'Verified'],
+    [64 * 1024 + 1, 'Unverified', 'DirectoryUnavailable']
+  ])('a directory signed over no component with a base of %i bytes gives %s, %s',
+    async (length, status, reason) => {
+      const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+      const body = JSON.stringify({
+        keys: [
+          ...JSON.parse(PARITY_DIRECTORY).keys,
+          { ...publicKey.export({ format: 'jwk' }), kid: 'directory' }
+        ]
+      });
+      // The '@signature-params' line is the whole base, and has the length
+      // given.
+      const name = '"@signature-params": ';
+      const start = name + '();keyid="directory";' +
+        'tag="http-message-signatures-directory";nonce="';
+      const base = start.padEnd(length - 1, 'a') + '"';
+      const signature = crypto.sign(null, Buffer.from(base), privateKey);
+      const element = new AgentSignatureElement({
+        httpClient: {
+          get: async ({ url }) => ({
+            status: 200,
+            url,
+            headers: [
+              ['Content-Type', 'application/http-message-signatures-directory+json'],
+              ['Signature-Input', 'sig1=' + base.slice(name.length)],
+              ['Signature', 'sig1=:' + signature.toString('base64') + ':']
+            ],
+            body
+          })
+        },
+        clock: () => 1735689600000 + 1000
+      });
+      const flowData = await run(PARITY_EVIDENCE, [element]);
+      expect(errorKeys(flowData)).toEqual([]);
+      expect([statusOf(flowData), reasonOf(flowData)]).toEqual([status, reason]);
+    });
 });
 
 describe('Agent signature element follows the specification rulings', () => {
@@ -592,10 +609,10 @@ describe('Agent signature element follows the specification rulings', () => {
     expect(reasonOf(flowData)).toBe('Malformed');
   });
 
-  test('a Signature member that is not bytes does not mark a crawler', async () => {
+  test('a Signature member that is not bytes is Malformed', async () => {
     // RFC 9421 section 4.2 writes a signature as a Byte Sequence. A member of
     // another type, here a Boolean, is not a signature, so the request is
-    // Malformed and IsCrawler is not set.
+    // Malformed.
     const flowData = await run(
       {
         'header.signature': 'sig1=?1',
@@ -751,12 +768,17 @@ describe('Agent signature element warns of a shared secret', () => {
   };
 
   test.each([
-    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified', ['one']],
+    ['the next verifies', [secret('a', 'one'), VERIFIES], 'Verified',
+      [['warn', 'one']]],
     ['the one before is reported', [DOES_NOT, secret('b', 'one')],
-      'SignatureMismatch', ['one']],
+      'SignatureMismatch', [['warn', 'one']]],
     ['each is made with one', [secret('a', 'one'), secret('b', 'two')],
-      'UnsupportedAlgorithm', ['one', 'two']]
-  ])('for each signature checked, where %s', async (_, signed, reason, keyIds) => {
+      'UnsupportedAlgorithm', [['warn', 'one'], ['warn', 'two']]],
+    ['two are made with the same one', [secret('a', 'one'), secret('b', 'one')],
+      'UnsupportedAlgorithm', [['warn', 'one'], ['debug', 'one']]],
+    ['the one before verifies, so it is not checked',
+      [VERIFIES, secret('b', 'one')], 'Verified', []]
+  ])('for each signature checked, where %s', async (_, signed, reason, expected) => {
     const directory = JSON.parse(PARITY_DIRECTORY);
     directory.keys.push({ kty: 'oct', kid: 'one' }, { kty: 'oct', kid: 'two' });
     const element = new AgentSignatureElement({
@@ -768,8 +790,9 @@ describe('Agent signature element warns of a shared secret', () => {
       clock: () => 1735689600000 + 1000
     });
     const pipeline = build(element);
-    const warnings = [];
-    pipeline.on('warn', (message) => warnings.push(message));
+    const lines = [];
+    element._log = (level, message) =>
+      lines.push([level, /key id '(.*?)'/.exec(message)[1]]);
     const flowData = pipeline.createFlowData();
     const evidence = {
       ...PARITY_EVIDENCE,
@@ -781,8 +804,7 @@ describe('Agent signature element warns of a shared secret', () => {
     }
     await flowData.process();
     expect(reasonOf(flowData)).toBe(reason);
-    expect(warnings).toEqual(keyIds.map(
-      (keyId) => expect.stringContaining(`key id '${keyId}'`)));
+    expect(lines).toEqual(expected);
   });
 
   // The level and key id of each line logged, in order, where each of these is
@@ -902,6 +924,171 @@ describe('Agent signature element logs an address that cannot be read', () => {
   });
 });
 
+describe('Agent signature element time limit for a card and its keys', () => {
+  const CARD_URL = 'https://cards.example/bot';
+  const CARD_KEYS_URL = 'https://cards.example/bot-keys';
+  const LIMIT = 1000;
+
+  // The result where the card takes 100 of the time limit and moves the system
+  // clock by `step`, and its keys take `taken`. The client holds the thread, so
+  // no timer runs before an answer.
+  const requestWith = async (step, taken) => {
+    let now = 5000;
+    let system = 1735689600000 + 60000;
+    const asked = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async ({ url, timeout }) => {
+          asked.push([url, timeout]);
+          if (url === CARD_URL) {
+            now += 100;
+            system += step;
+          } else {
+            now += taken;
+          }
+          return {
+            status: 200,
+            url,
+            headers: [['Content-Type', 'application/json']],
+            body: url === CARD_URL
+              ? JSON.stringify({ client_id: CARD_URL, jwks_uri: CARD_KEYS_URL })
+              : PARITY_DIRECTORY
+          };
+        }
+      },
+      clock: () => system,
+      monotonicClock: () => now,
+      fetchTimeout: LIMIT
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    const flowData = pipeline.createFlowData();
+    const evidence = {
+      'header.host': 'example.com',
+      'header.protocol': 'https',
+      'header.signature-agent': `agent1="${CARD_URL}";type=cimd`,
+      'header.signature-input':
+        'sig1=("@authority" "signature-agent";key="agent1");created=1735689600;' +
+        `expires=4889289600;keyid="${KEYID}";tag="web-bot-auth"`,
+      'header.signature': SIGNATURE
+    };
+    for (const key of Object.keys(evidence)) {
+      flowData.evidence.add(key, evidence[key]);
+    }
+    await flowData.process();
+    expect(asked).toEqual([[CARD_URL, LIMIT], [CARD_KEYS_URL, LIMIT - 100]]);
+    expect(element.cache.running).toBe(0);
+    return { reason: reasonOf(flowData), warnings };
+  };
+
+  test.each([0, -3000, 3000])(
+    'is the same where the system clock moves by %i between them', async (step) => {
+      // The keys are read, and the signature is not one made with them.
+      expect(await requestWith(step, LIMIT - 101))
+        .toEqual({ reason: 'SignatureMismatch', warnings: [] });
+      expect(await requestWith(step, LIMIT - 100)).toEqual({
+        reason: 'DirectoryUnavailable',
+        warnings: [expect.stringContaining(
+          `'${CARD_KEYS_URL}' could not be read because the fetch timed out.`)]
+      });
+    });
+});
+
+describe('Agent signature element wait budget', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  test.each([-HOUR, 0, HOUR])(
+    'is the same where the system clock moves by %i while a request waits', async (step) => {
+      let now = 5000;
+      let system = 1735689600000 + 2 * HOUR;
+      const waits = [];
+      const element = new AgentSignatureElement({
+        cache: {
+          // The directory takes 100.25 of the budget to read.
+          lookup: async (agent, budget) => {
+            waits.push(budget);
+            now += 100.25;
+            system += step;
+            return parityCache().lookup(agent);
+          }
+        },
+        clock: () => system,
+        monotonicClock: () => now,
+        waitBudget: 500
+      });
+      element.findCardInRegistries = async (keyUrl, budget) => {
+        waits.push(budget);
+        return null;
+      };
+      const flowData = build(element).createFlowData();
+      for (const key of Object.keys(PARITY_EVIDENCE)) {
+        flowData.evidence.add(key, PARITY_EVIDENCE[key]);
+      }
+      await flowData.process();
+      expect(reasonOf(flowData)).toBe('Verified');
+      // What is left for the card is a whole number, rounded up.
+      expect(waits).toEqual([500, 400]);
+    });
+});
+
+describe('Agent signature element with a client that uses AbortSignal.timeout', () => {
+  const CHECK_URL = 'https://check.example/keys';
+  const CARD_URL = 'https://cards.example/bot';
+  const CARD_KEYS_URL = 'https://cards.example/bot-keys';
+  const REGISTRY_URL = 'https://registry.example/list';
+  const LISTED_URL = 'https://cards.example/listed';
+  const DIRECTORY_TYPE = 'application/http-message-signatures-directory+json';
+  const ANSWERS = {
+    [CHECK_URL]: [DIRECTORY_TYPE, PARITY_DIRECTORY],
+    [CARD_URL]: ['application/json',
+      JSON.stringify({ client_id: CARD_URL, jwks_uri: CARD_KEYS_URL })],
+    [CARD_KEYS_URL]: ['application/json', PARITY_DIRECTORY],
+    [REGISTRY_URL]: ['text/plain', LISTED_URL],
+    [LISTED_URL]: ['application/json',
+      JSON.stringify({ client_id: LISTED_URL, jwks_uri: CARD_KEYS_URL })]
+  };
+
+  test('reads every kind of document, by the clocks it has by default', async () => {
+    const asked = [];
+    const element = new AgentSignatureElement({
+      httpClient: {
+        get: async ({ url, timeout }) => {
+          // This throws where the timeout is not a whole number.
+          AbortSignal.timeout(timeout);
+          asked.push(url);
+          const [type, body] = ANSWERS[url];
+          return { status: 200, url, headers: [['Content-Type', type]], body };
+        }
+      },
+      reachabilityCheckUrl: CHECK_URL,
+      registries: [REGISTRY_URL]
+    });
+    const pipeline = build(element);
+    const warnings = [];
+    pipeline.on('warn', (message) => warnings.push(message));
+    await element.reachabilityCheckDone;
+    const flowData = pipeline.createFlowData();
+    const evidence = {
+      ...PARITY_EVIDENCE,
+      'header.signature-agent': `agent1="${CARD_URL}";type=cimd`
+    };
+    for (const key of Object.keys(evidence)) {
+      flowData.evidence.add(key, evidence[key]);
+    }
+    await flowData.process();
+    // The keys are read, and the signature covers another Signature-Agent.
+    expect(reasonOf(flowData)).toBe('SignatureMismatch');
+    element.registryCards.startDue();
+    const [registry] = element.registryCards.registries;
+    await registry.read;
+    expect(registry.cards.size).toBe(1);
+    // The element reads its registries for the request too, where it wants one.
+    expect(new Set(asked)).toEqual(new Set(Object.keys(ANSWERS)));
+    expect(warnings).toEqual([]);
+  });
+});
+
 describe('Agent signature element with a log listener that throws', () => {
   const throwing = () => { throw new Error('the listener failed'); };
   const answer = (url) => ({
@@ -914,6 +1101,7 @@ describe('Agent signature element with a log listener that throws', () => {
   const elementWith = (get) => new AgentSignatureElement({
     httpClient: { get },
     clock: () => 1735689600000 + 1000,
+    monotonicClock: () => 1000,
     waitBudget: 500,
     fetchTimeout: 40
   });
@@ -960,9 +1148,10 @@ describe('Agent signature element with a log listener that throws', () => {
     expect(lines).toEqual([expect.stringContaining("key id 'k1'")]);
   });
 
-  test('builds the pipeline where the element is out of place', async () => {
-    const pipeline = build(elementWith(async ({ url }) => answer(url)),
-      deviceElement());
+  test('builds the pipeline where a registry is ignored', async () => {
+    const pipeline = build(new AgentSignatureElement({
+      registries: ['http://registry.example/cards.txt']
+    }));
     const listener = jest.fn(throwing);
     pipeline.on('warn', listener);
     await new Promise((resolve) => setImmediate(resolve));
@@ -1012,7 +1201,7 @@ describe('Agent signature element reads forwarded evidence where trusted', () =>
   test('wholly from the query keys', async () => {
     const flowData = await process(FORWARDED, true);
     expect(statusOf(flowData)).toBe('Verified');
-    expect(isCrawler(flowData)).toBe(true);
+    expect(isCrawler(flowData)).toBe(false);
   });
 
   test('and never fills a missing query key from the header keys', async () => {
@@ -1021,9 +1210,28 @@ describe('Agent signature element reads forwarded evidence where trusted', () =>
     expect(reasonOf(await process(evidence, true))).toBe('ComponentUnavailable');
   });
 
+  test.each([
+    [{}, false],
+    [{ trustForwardedEvidence: true }, true],
+    [{ trustForwardedEvidence: true, fixedScheme: 'https' }, true]
+  ])('and never publishes the query keys, with %p', (options, accepted) => {
+    const { evidenceKeyFilter } = new AgentSignatureElement(options);
+    for (const name of ['signature', 'signature-input', 'signature-agent',
+      'host', 'protocol', 'request-method', 'request-path', 'request-query']) {
+      for (const key of [`query.${name}`, `QUERY.${name}`]) {
+        // The two signature keys say whether a signature was passed on.
+        expect(Boolean(evidenceKeyFilter.filterEvidenceKey(key))).toBe(
+          accepted || name === 'signature' || name === 'signature-input');
+        expect(evidenceKeyFilter.list).not.toContain(key);
+      }
+    }
+    expect(evidenceKeyFilter.list).toContain('header.signature');
+  });
+
   test('and not where it is not trusted', async () => {
     const flowData = await process(FORWARDED, false);
-    expect(statusOf(flowData)).toBe('Absent');
+    expect(statusOf(flowData)).toBe('Unverified');
+    expect(reasonOf(flowData)).toBe('ForwardedNotTrusted');
     expect(isCrawler(flowData)).toBe(false);
   });
 });

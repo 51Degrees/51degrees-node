@@ -71,15 +71,9 @@ class AspectData extends ElementData {
    *
    * @param {string} key the property key to lookup
    * @returns {FlowData} result
+   * @throws {Error} when the property is not there, with a message that says why
    */
   get (key) {
-    // A value a flow element that shares this data has set, such as IsCrawler
-    // from the agent signature element, is read in place of the value this
-    // engine's data would otherwise give, on aspect data as on core data.
-    const override = this.overrideEntry(key);
-    if (override.found) {
-      return override.value;
-    }
     // A lazy property is read as the core Element Data reads it, so a read
     // before its task has finished is not taken for a missing property.
     if (this.isLazyProperty(key)) {
