@@ -22,8 +22,8 @@
 
 // The Human Confidence web example's read on the server, run against the
 // staging cloud service with a resource key outside the Bespoke product and
-// no License Key, as the page sends it when the client script gives no
-// sealed result. The key gets no HumanConfidenceSource. The example reads a property the
+// no License Key, and text that is no sealed result. The key gets no
+// HumanConfidenceSource. The example reads a property the
 // answer leaves out as null, the same as one the answer gives as null, so
 // the test also reads the cloud's own answer. That answer has to carry
 // HumanConfidenceSource as null with a reason, which a cloud that does not
@@ -62,7 +62,8 @@ describe('Human Confidence example on the staging cloud service with a ' +
       api,
       requestClient: cloud.requestClient,
       log: (line) => logged.push(line)
-    }).humanConfidence(live.visitor, '', '', response);
+    }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
+      response);
 
     // The page gets no body, and what the server read is in its log.
     expect(response.status).toBe(204);

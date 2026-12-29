@@ -22,10 +22,10 @@
 
 // The Human Confidence web example's read on the server, run against the
 // staging cloud service with a Bespoke resource key the staging cloud
-// resolves and no License Key, as the page sends it when the client script
-// gives no sealed result. A call with the Resource Key alone gets
-// HumanConfidence as a sealed result, whatever the source, so the cloud's
-// own answer has to hold one, and the example reads no level from it. The
+// resolves, no License Key, and text that is no sealed result. A call with
+// the Resource Key alone gets HumanConfidence as a sealed result, whatever
+// the source, so the cloud's own answer has to hold one. The example redeems
+// nothing and counts it as Medium. The
 // production cloud does not serve HumanConfidenceSource yet, so the test
 // reads the service from CLOUD_STAGING_ENDPOINT and the key from
 // RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when either is
@@ -63,7 +63,8 @@ describe('Human Confidence example against the staging cloud service', () => {
         api,
         requestClient: cloud.requestClient,
         log: (line) => logged.push(line)
-      }).humanConfidence(live.visitor, '', '', response);
+      }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
+        response);
 
       // The page gets no body, and what the server read is in its log.
       expect(response.status).toBe(204);
@@ -71,7 +72,8 @@ describe('Human Confidence example against the staging cloud service', () => {
       expect(logged).toHaveLength(1);
       const answer = JSON.parse(logged[0].slice(LOG_PREFIX.length));
       expect(answer.error).toBeUndefined();
-      expect(answer.humanConfidence).toBeNull();
+      // Nothing was redeemed, so the server counts it as Medium.
+      expect(answer.humanConfidence).toBe('Medium');
 
       expect(cloud.bodies).toHaveLength(1);
       const sealed = JSON.parse(cloud.bodies[0]).derived.humanconfidence;

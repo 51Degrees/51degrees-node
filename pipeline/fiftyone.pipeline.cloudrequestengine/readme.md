@@ -218,7 +218,32 @@ source stays `Passive`. The
 [Human Confidence web example](examples/human-confidence-web/server.js)
 shows the whole flow. Its server reads a passive level through the same
 Pipeline, and only with a License Key, as a call with the Resource Key
-alone gets a sealed result.
+alone gets a sealed result. The server decides what it would do for the
+level and logs it, and the page gets neither. It would serve the page for
+`High`, send `Medium` to a challenge, and send `Low` to a page about
+licensing the data. After the browser tests, an empty sealed result, a
+missing page id, and any answer that is not a level count as `Medium`. The
+passive step has no action where there is no level. The server gives the cloud
+the IP address of the connection, and supplies the JA4 and HTTP/2
+settings itself where it measures them.
+
+Two more examples gate a retailer's product pages and price API without
+this package, calling the cloud over HTTPS from Node.js alone. They are
+the server code on the Human Confidence cloud guide.
+
+- The [Human Confidence gate](examples/human-confidence-gate/server.js)
+  sends an unchecked session a holding page, which loads the client script
+  with a random transaction kept in the session. Its server redeems the
+  sealed result at `hc/redeem` with the License Key, and keeps the level
+  for 30 minutes. A cloud that can't be reached in 2 seconds gives Medium.
+  With `_51DEGREES_GA4_MEASUREMENT_ID` and `_51DEGREES_GA4_API_SECRET` set,
+  the holding page sends its GA4 client ID and session ID with the sealed
+  value, and the server sends the level to GA4 as `derived_humanconfidence`
+  on the page's `fod` event, through the Measurement Protocol.
+- The [Human Confidence JA4 gate](examples/human-confidence-ja4-gate/server.js)
+  is for a host whose TLS terminator reports the visitor's JA4 and HTTP/2
+  settings. It has no holding page, and sends those with the visitor's
+  headers and IP address to the cloud's `json` call.
 
 ## Installation
 
