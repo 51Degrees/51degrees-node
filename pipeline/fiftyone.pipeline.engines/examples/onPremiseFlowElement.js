@@ -227,6 +227,13 @@ const server = http.createServer((req, res) => {
       res.statusCode = 200;
       res.setHeader('Content-Type', 'text/html');
       res.end(output);
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else {
     res.statusCode = 404;

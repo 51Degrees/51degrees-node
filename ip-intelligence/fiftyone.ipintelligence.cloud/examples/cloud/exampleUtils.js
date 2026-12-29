@@ -151,7 +151,8 @@ const serveStaticAsset = (req, res, publicDir) => {
   let decodedPath;
   try {
     decodedPath = decodeURIComponent(requestPath);
-  } catch (e) {
+  } catch (error) {
+    // A path that can't be decoded isn't one of the files.
     return false;
   }
 

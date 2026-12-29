@@ -223,8 +223,9 @@ const server = http.createServer((req, res) => {
       return false;
     }
     return flowData.process().then(() => true);
-  }, function () {
+  }, function (error) {
     // The request's form body can't be read.
+    console.error(error);
     res.statusCode = 400;
     res.end();
     return false;
@@ -316,6 +317,13 @@ const server = http.createServer((req, res) => {
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/html');
     res.end(output);
+  }).catch(function (error) {
+    // Processing failed, or the answer couldn't be built.
+    console.error(error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
   });
 });
 
