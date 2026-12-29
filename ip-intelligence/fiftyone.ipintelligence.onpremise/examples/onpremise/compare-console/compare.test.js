@@ -30,6 +30,9 @@ const {
 
 const GEOIP_COMPARISON_EVIDENCE_FILE = 'geoip_comparison_evidence.csv';
 
+// Also ends the example, so it doesn't run on after the test.
+const LIMIT_MILLISECONDS = 120000;
+
 // What the example adds to each record.
 const RESULT_FIELDS = ['LatitudeResult', 'LongitudeResult', 'Confidence',
   'DistanceKms', 'SquareKms', 'Geometries', 'Contains'];
@@ -42,7 +45,7 @@ const runExample = (...args) => new Promise((resolve, reject) => {
   // The example does nothing on its own where this says it's in a test.
   delete env.JEST_WORKER_ID;
   execFile(process.execPath, [path.join(__dirname, 'compare.js'), ...args],
-    { env }, (error, stdout, stderr) => {
+    { env, timeout: LIMIT_MILLISECONDS }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error(`${error.message}\n${stdout}\n${stderr}`));
       } else {
@@ -89,5 +92,5 @@ describe('Examples', () => {
       expect(stdout).toContain('Comparing locations');
       expect(lines).toEqual(['']);
     }
-  }, 120000);
+  }, LIMIT_MILLISECONDS);
 });

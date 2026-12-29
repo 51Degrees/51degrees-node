@@ -56,10 +56,13 @@ afterEach(() => {
 
 const register = () => {
   const errors = [];
+  const warnings = [];
   const service = new DataFileUpdateService({
     log: (level, message) => {
       if (level === 'error') {
         errors.push(message);
+      } else if (level === 'warn') {
+        warnings.push(message);
       }
     }
   });
@@ -73,7 +76,7 @@ const register = () => {
     path: file
   };
   service.registerDataFile(dataFile);
-  return { service, dataFile, errors };
+  return { service, dataFile, errors, warnings };
 };
 
 const removed = () => Object.assign(
@@ -97,4 +100,63 @@ test('the file is watched again when it is next registered', () => {
   expect(watchers).toHaveLength(2);
   expect(watchers[1].close).not.toHaveBeenCalled();
   expect(errors).toHaveLength(1);
+});
+
+// Puts a link in the place of the file, and runs the body as Windows, the only
+// system that needs a watcher for the link and one for the file it points to.
+// The body is given the paths in the order they are watched.
+const withLink = (body) => {
+  const target = path.join(folder, 'target.dat');
+  fs.renameSync(file, target);
+  try {
+    fs.symlinkSync(target, file);
+  } catch (e) {
+    if (e.code === 'EPERM') {
+      console.warn('Skipped, because this account may not make links.');
+      return;
+    }
+    throw e;
+  }
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+  try {
+    body([fs.realpathSync(target), file]);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+};
+
+test.each([
+  ['the file a link points to', 0],
+  ['the link itself', 1]
+])('the other is still watched when watching %s fails', (name, lost) => {
+  withLink((paths) => {
+    const { errors, warnings } = register();
+    expect(watchers).toHaveLength(2);
+    watchers[lost].emit('error', removed());
+    expect(watchers[1 - lost].close).not.toHaveBeenCalled();
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('EPERM');
+    expect(warnings[0]).toContain(`'${paths[lost]}'`);
+    // Only when nothing is left is the file no longer watched.
+    watchers[1 - lost].emit('error', removed());
+    expect(errors).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+  });
+});
+
+test('the lost one is watched again when the file is next registered', () => {
+  withLink(() => {
+    const { service, dataFile, errors, warnings } = register();
+    watchers[0].emit('error', removed());
+    service.registerDataFile(dataFile);
+    expect(watchers).toHaveLength(4);
+    expect(watchers[2].close).not.toHaveBeenCalled();
+    expect(watchers[3].close).not.toHaveBeenCalled();
+    // An error of a watcher that has been replaced says nothing.
+    watchers[1].emit('error', removed());
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveLength(1);
+  });
 });
