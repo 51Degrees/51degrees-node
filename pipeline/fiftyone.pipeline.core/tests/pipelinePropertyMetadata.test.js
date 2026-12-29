@@ -124,7 +124,6 @@ test('one call gives the Properties of every element by its Data Key',
 
 test('one call gives the Properties of all the elements that share a Data Key',
   async () => {
-    // As two elements of one Data Key can be in a parallel step as well.
     const sharing = (properties) => new FlowElement({ dataKey: 'same', properties });
     const first = { type: 'int', category: 'First' };
     const pipeline = new PipelineBuilder({

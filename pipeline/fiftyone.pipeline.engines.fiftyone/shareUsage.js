@@ -109,6 +109,18 @@ const INVARIANT_INTERVAL_MILLIS = 60 * 60 * 1000;
  */
 
 /**
+ * Every element of a pipeline. One made by an earlier version of the core
+ * package has them in flowElementsChain, and flowElements holds the last of
+ * those that share a data key.
+ *
+ * @param {import('fiftyone.pipeline.core').Pipeline} pipeline the pipeline
+ * @returns {ReadonlyArray<FlowElement>} the elements
+ */
+const allFlowElements = (pipeline) =>
+  pipeline.allFlowElements || (pipeline.flowElementsChain ||
+    Object.values(pipeline.flowElements || {})).flat(Infinity);
+
+/**
  * The ShareUsage element sends usage data to 51Degrees in zipped batches
  */
 class ShareUsage extends Engine {
@@ -454,7 +466,7 @@ class ShareUsage extends Engine {
       return false;
     }
     return ShareUsageEvidenceKeyFilter.isParameter(key) &&
-      Object.values(flowData.pipeline.flowElements).some((element) => {
+      allFlowElements(flowData.pipeline).some((element) => {
         // An element whose filter accepts more than its specification
         // lists, as the JavaScript Builder's does, is asked about the
         // keys its specification lists.
@@ -494,7 +506,7 @@ class ShareUsage extends Engine {
       // Every 51Degrees package in use, with its version, so that the
       // spread of each package's releases can be measured
       const elements = this.pipelines.length === 1
-        ? Object.values(this.pipelines[0].flowElements)
+        ? allFlowElements(this.pipelines[0])
         : [];
       packageVersions(elements).forEach(({ name, version }) => {
         xml += `<Package Name="${new ReplacedString(name).result}">` +
@@ -773,7 +785,7 @@ class ShareUsage extends Engine {
       this.flowElements = [];
       if (this.pipelines.length === 1) {
         const list = [];
-        for (const [, value] of Object.entries(this.pipelines[0].flowElements)) {
+        for (const value of allFlowElements(this.pipelines[0])) {
           list.push(value.constructor.name);
         }
         this.flowElements = list;

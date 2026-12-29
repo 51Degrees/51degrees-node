@@ -22,6 +22,7 @@
 
 const util = require('util');
 const errorMessages = require('./errorMessages');
+const acceptsEvidence = require('./acceptsEvidence');
 const Evidence = require('./evidence');
 const LicenseKeys = require('./licenseKeys');
 const ElementDataPool = require('./elementDataPool');
@@ -262,8 +263,13 @@ class FlowData {
    * @returns {object} Evidence that is requested by flowElements
    */
   getEvidenceDataKey () {
-    return this.pipeline.evidenceKeyFilter.filterEvidence(
-      this.evidence.getAll());
+    const evidence = this.evidence.getAll();
+    const { evidenceKeyFilter } = this.pipeline;
+    if (evidenceKeyFilter) {
+      return evidenceKeyFilter.filterEvidence(evidence);
+    }
+    return Object.fromEntries(Object.entries(evidence)
+      .filter(([key]) => acceptsEvidence(this.pipeline, key)));
   }
 
   /**

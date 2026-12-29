@@ -22,6 +22,7 @@
 
 const crypto = require('crypto');
 const Constants = require('./constants');
+const allFlowElements = require('./allFlowElements');
 const varyHeaders = require('./varyHeaders');
 
 /**
@@ -73,11 +74,11 @@ const NOT_IN_ETAG = [
 const clientSideETag = function (flowData) {
   const evidence = flowData.evidence.get(Constants.evidenceHttpRequest) ||
     flowData.evidence.getAll();
-  const elements = Object.values(flowData.pipeline.flowElements);
+  const elements = allFlowElements(flowData.pipeline);
   const hash = crypto.createHash('sha256');
   for (const key of Object.keys(evidence).sort()) {
     if (NOT_IN_ETAG.includes(key.toLowerCase()) ||
-      elements.some((element) =>
+      elements.some((element) => element.evidenceKeyFilter &&
         element.evidenceKeyFilter.filterEvidenceKey(key)) === false) {
       continue;
     }

@@ -35,6 +35,13 @@ declare class Pipeline {
      */
     eventEmitter: EventEmitter;
     /**
+     * Every element the pipeline contains, in order, each once. Elements can
+     * share a data key, and flowElements has only the last of those.
+     *
+     * @type {ReadonlyArray<FlowElement>}
+     */
+    allFlowElements: ReadonlyArray<FlowElement>;
+    /**
      * @type {object}
      */
     flowElements: object;

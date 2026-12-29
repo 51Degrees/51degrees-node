@@ -22,6 +22,8 @@
 
 const url = require('url');
 const Constants = require('./constants');
+const acceptsEvidence = require('./acceptsEvidence');
+const allFlowElements = require('./allFlowElements');
 
 // The evidence keys of the request line.
 const requestLineKeys = [
@@ -229,10 +231,9 @@ class Evidence {
 
     let keep;
 
-    for (let flowElement in this.flowData.pipeline.flowElements) {
-      flowElement = this.flowData.pipeline.flowElements[flowElement];
-
-      if (flowElement.evidenceKeyFilter.filterEvidenceKey(key) ||
+    for (const flowElement of allFlowElements(this.flowData.pipeline)) {
+      if ((flowElement.evidenceKeyFilter &&
+          flowElement.evidenceKeyFilter.filterEvidenceKey(key)) ||
         (flowElement.keptEvidenceKeyFilter &&
           flowElement.keptEvidenceKeyFilter.filterEvidenceKey(key))) {
         keep = true;
@@ -463,7 +464,7 @@ class Evidence {
     // A Flow Element that accepts one of the four gets it as evidence too.
     // One that no element accepts isn't set aside, so it isn't passed on.
     for (const key of [...requestLineKeys, 'server.request-scheme']) {
-      if (this.flowData.pipeline.evidenceKeyFilter.filterEvidenceKey(key)) {
+      if (acceptsEvidence(this.flowData.pipeline, key)) {
         this.add(key, httpRequest[key]);
       }
     }

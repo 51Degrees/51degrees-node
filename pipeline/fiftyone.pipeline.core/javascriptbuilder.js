@@ -31,6 +31,7 @@ const template = fs.readFileSync(
 
 const FlowElement = require('./flowElement.js');
 const EvidenceKeyFilter = require('./evidenceKeyFilter.js');
+const acceptsEvidence = require('./acceptsEvidence');
 const BasicListEvidenceKeyFilter =
   require('./basicListEvidenceKeyFilter.js');
 const ElementDataDictionary = require('./elementDataDictionary.js');
@@ -476,14 +477,13 @@ class JavaScriptBuilderElement extends FlowElement {
     // written with or without a callback URL, as the script reads them
     // either way.
     const evidence = flowData.evidence.getAll();
-    const accepted = flowData.pipeline.evidenceKeyFilter;
     const scriptParameters = {};
     for (const key in evidence) {
       // Evidence keys ignore case, so the prefix and the excluded names do.
       const lower = key.toLowerCase();
       if (lower.startsWith('query.') &&
         Constants.evidenceNeverPassedOn.includes(lower) === false &&
-        accepted.filterEvidenceKey(key)) {
+        acceptsEvidence(flowData.pipeline, key)) {
         const name = key.substring('query.'.length);
         if (excludedParameters.indexOf(name.toLowerCase()) === -1) {
           scriptParameters[urlEncode(name)] = urlEncode(evidence[key]);
