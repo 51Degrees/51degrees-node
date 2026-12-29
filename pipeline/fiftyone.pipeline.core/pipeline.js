@@ -401,6 +401,23 @@ class Pipeline {
   }
 
   /**
+   * The Properties each element of the Pipeline can populate, with their
+   * metadata. An element that gets its list from a data file or the cloud
+   * service can have an empty one until that has arrived.
+   *
+   * @returns {Promise<object>} the metadata by the Data Key of the element and
+   * then by the name of the Property. It rejects with the error of an element
+   * that can't give its list.
+   */
+  async getElementAvailableProperties () {
+    const elements = Object.entries(this.flowElements);
+    const lists = await Promise.all(
+      elements.map(([, element]) => element.getProperties()));
+    return Object.fromEntries(
+      elements.map(([dataKey], i) => [dataKey, lists[i] || {}]));
+  }
+
+  /**
    * The names of the HTTP headers the Pipeline's elements read, for the Vary
    * header of a response that depends on its results. The response helpers
    * set Vary themselves, so this is for a web integration that writes its

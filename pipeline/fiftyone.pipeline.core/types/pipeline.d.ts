@@ -60,6 +60,20 @@ declare class Pipeline {
      */
     getElement(key: string): FlowElement;
     /**
+     * The Properties each element of the Pipeline can populate, with their
+     * metadata. An element that gets its list from a data file or the cloud
+     * service can have an empty one until that has arrived.
+     *
+     * @returns {Promise<object>} the metadata by the Data Key of the element and
+     * then by the name of the Property. It rejects with the error of an element
+     * that can't give its list.
+     */
+    getElementAvailableProperties(): Promise<{
+        [dataKey: string]: {
+            [propertyName: string]: any;
+        };
+    }>;
+    /**
      * The names of the HTTP headers the Pipeline's elements read, for the Vary
      * header of a response that depends on its results. The response helpers
      * set Vary themselves, so this is for a web integration that writes its
