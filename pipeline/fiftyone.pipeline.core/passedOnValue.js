@@ -21,7 +21,8 @@
  * ********************************************************************* */
 
 // Headers that are never passed on, in lower case. They are for this server
-// only.
+// only. Each is matched as the whole key or after a dot, as the usage sharing
+// specification says.
 const CREDENTIAL_HEADERS = ['header.authorization', 'header.proxy-authorization'];
 
 /**
@@ -36,7 +37,8 @@ const CREDENTIAL_HEADERS = ['header.authorization', 'header.proxy-authorization'
  */
 function passedOnValue (key, value) {
   const lower = String(key).toLowerCase();
-  if (CREDENTIAL_HEADERS.includes(lower)) {
+  if (CREDENTIAL_HEADERS.some((header) =>
+    lower === header || lower.endsWith('.' + header))) {
     return undefined;
   }
   if (lower === 'header.referer') {

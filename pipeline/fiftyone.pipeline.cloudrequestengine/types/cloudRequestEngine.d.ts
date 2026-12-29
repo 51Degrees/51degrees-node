@@ -348,8 +348,9 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
     /**
      * The evidence the engine sends, being each value in the Flow Data that
      * isSent allows, whether an element accepted it or not. addQueryData
-     * then leaves out the reserved names. The accepted values come first, so
-     * where the two would give the same name the accepted one is sent.
+     * then leaves out the reserved names. passedOnValue gives what goes of
+     * each value. The accepted values come first, so where the two would give
+     * the same name the accepted one is sent.
      *
      * @param {Evidence} evidence the Flow Data's evidence
      * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
@@ -365,9 +366,9 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * a cookie only when its name starts 51D_, a query value only when its
      * name starts 51D_ or it is accepted, id.email and id.salt only when that
      * exact key is accepted, howItArrivedKeys only when the engine itself
-     * accepts that key, and every other key apart from the web request view
-     * and the Evidence that usage sharing never shares. The reserved names are
-     * left out later, by addQueryData.
+     * accepts that key, and every other key apart from the web request view,
+     * neverSentKeys and the Evidence that usage sharing never shares. The
+     * reserved names are left out later, by addQueryData.
      *
      * @param {string} key the evidence key
      * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
