@@ -25,8 +25,12 @@
 // for the cloud on this machine. No real cloud service is called.
 
 const { spawn } = require('child_process');
+const fs = require('fs');
 const http = require('http');
+const os = require('os');
 const path = require('path');
+const { nodeOptions, portVariables, portOf } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 
 const EXAMPLES = path.join(__dirname, '..', 'examples');
 const STEP1 = path.join(EXAMPLES, 'human-confidence-gate', 'server.js');
@@ -88,44 +92,29 @@ async function standIn (answer) {
  * @param {string} file the example's server file
  * @param {string} base the stand-in's API base
  * @param {object} [env] more environment variables
+ * @param {string[]} [options] more options for Node.js
  * @returns {Promise<object>} the running example, with its address, what
  * it printed, and stop
  */
-async function start (file, base, env = {}) {
-  const port = await new Promise((resolve) => {
-    const probe = http.createServer().listen(0, '127.0.0.1', () => {
-      const { port } = probe.address();
-      probe.close(() => resolve(port));
-    });
-  });
+async function start (file, base, env = {}, options = []) {
   // The test's own environment, as the other example tests pass it, with
   // the gate's settings set here and no header names left from it.
   const environment = Object.assign({}, process.env);
   delete environment._51DEGREES_JA4_HEADER;
   delete environment._51DEGREES_H2_HEADER;
-  const child = spawn(process.execPath, [file], {
+  const child = spawn(process.execPath, [...nodeOptions, ...options, file], {
     env: Object.assign(environment, {
       _51DEGREES_CLOUD_ENDPOINT: base,
       _51DEGREES_LICENSE_KEY: LICENSE,
       _51DEGREES_RESOURCE_KEY: RESOURCE,
-      _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
-    }, env)
+      ...portVariables
+    }, env),
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc']
   });
   const printed = { out: '', err: '' };
   child.stdout.on('data', (chunk) => { printed.out += chunk; });
   child.stderr.on('data', (chunk) => { printed.err += chunk; });
-  await new Promise((resolve, reject) => {
-    const wait = setInterval(() => {
-      if (printed.out.includes('Open http://localhost:')) {
-        clearInterval(wait);
-        resolve();
-      }
-    }, 20);
-    child.on('exit', () => {
-      clearInterval(wait);
-      reject(new Error(printed.err));
-    });
-  });
+  const port = await portOf(child);
   return {
     url: `http://127.0.0.1:${port}`,
     printed,
@@ -183,9 +172,10 @@ afterEach(async () => {
  * @param {string} file the example's server file
  * @param {Function} answer the stand-in's answer function
  * @param {object} [env] more environment variables
+ * @param {string[]} [options] more options for Node.js
  * @returns {Promise<object>} the stand-in and the example
  */
-async function setUp (file, answer, env) {
+async function setUp (file, answer, env, options) {
   const cloud = await standIn(answer);
   running.push(cloud.close);
   if (env === GA4_ENV) {
@@ -195,7 +185,7 @@ async function setUp (file, answer, env) {
       _51DEGREES_GA4_ENDPOINT: cloud.base.replace('/api/v4/', '/mp/collect')
     };
   }
-  const example = await start(file, cloud.base, env);
+  const example = await start(file, cloud.base, env, options);
   running.push(example.stop);
   return { cloud, example };
 }
@@ -416,4 +406,47 @@ describe('the JA4 gate', () => {
     expect((await visit('/products/1')).headers.get('location')).toBe('/challenge');
     expect((await visit('/api/prices/1')).status).toBe(403);
   }, 10000);
+});
+
+describe.each([
+  ['the step 1 gate', STEP1],
+  ['the JA4 gate', JA4]
+])('%s, for a request it cannot process', (name, file) => {
+  // The status of a request whose path is sent as it's given here, which
+  // fetch would change.
+  const statusOf = (base, route) => new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(base);
+    http.get({ hostname, port, path: route }, (response) => {
+      response.resume();
+      response.on('end', () => resolve(response.statusCode));
+    }).on('error', reject);
+  });
+
+  test('answers 400 to an address that is not a URL', async () => {
+    const { example } = await setUp(file, redeemed('success', 'High'));
+    expect(await statusOf(example.url, '//')).toBe(400);
+  });
+
+  test('logs the error and answers 500 when processing fails', async () => {
+    // Loaded before the example, so the first session it makes fails.
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
+    running.push(() => fs.rmSync(folder, { recursive: true }));
+    const failing = path.join(folder, 'failing.js');
+    fs.writeFileSync(failing, `
+      const crypto = require('crypto');
+      const { randomBytes } = crypto;
+      let failed = false;
+      crypto.randomBytes = (size) => {
+        if (failed) return randomBytes(size);
+        failed = true;
+        throw new Error('no random bytes');
+      };`);
+    const { example } = await setUp(file, redeemed('success', 'High'),
+      {}, ['--require', failing]);
+    expect(await statusOf(example.url, '/challenge')).toBe(500);
+    // Its output can arrive after the answer does.
+    while (!example.printed.err.includes('no random bytes')) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  });
 });

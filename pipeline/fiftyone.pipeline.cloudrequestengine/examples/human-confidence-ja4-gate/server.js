@@ -224,9 +224,20 @@ const FIND_OUT_MORE = [
   '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-ja4-gate-server.js&utm_term=find-out-more-contact'
 ].join('\n');
 
-const server = createServer(async (req, res) => {
+/**
+ * Answers one request.
+ *
+ * @param {import('http').IncomingMessage} req the request
+ * @param {import('http').ServerResponse} res the response
+ */
+async function respond (req, res) {
+  let path;
+  try {
+    path = new URL(req.url, 'http://localhost').pathname;
+  } catch (error) {
+    return send(res, 400, '');
+  }
   const session = sessionOf(req, res);
-  const path = new URL(req.url, 'http://localhost').pathname;
 
   // Pages for people. Unchecked sessions are checked first.
   if (req.method === 'GET' && /^\/products\/[^/]+$/.test(path)) {
@@ -257,6 +268,14 @@ const server = createServer(async (req, res) => {
       'software, ask us about a data license.');
   }
   send(res, 404, 'Not found');
+}
+
+const server = createServer((req, res) => {
+  respond(req, res).catch((error) => {
+    console.error(error);
+    if (!res.headersSent) res.statusCode = 500;
+    res.end();
+  });
 });
 
 // Only the machine the example runs on, at 127.0.0.1 rather than localhost,
