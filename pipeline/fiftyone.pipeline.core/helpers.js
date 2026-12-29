@@ -87,8 +87,9 @@ const clientSideETag = function (flowData) {
 
 /**
  * The HTTP headers the pipeline's elements read evidence from, for the Vary
- * header. Only an element that lists its evidence keys names any, with the
- * filter's unlistedVary keys.
+ * header, whether or not the request has them. An element names the ones in
+ * its filter's list, and those its filter gives as unlistedVary, which is the
+ * only way for a filter without a list to name any.
  *
  * @param {FlowData} flowData the flow data
  * @returns {string} the header names, comma separated
@@ -97,7 +98,7 @@ const clientSideVary = function (flowData) {
   const names = [];
   for (const element of Object.values(flowData.pipeline.flowElements)) {
     const { list, unlistedVary } = element.evidenceKeyFilter || {};
-    for (const key of Array.isArray(list) ? [...list, ...(unlistedVary || [])] : []) {
+    for (const key of [list, unlistedVary].filter(Array.isArray).flat()) {
       const lower = String(key).toLowerCase();
       if (lower.startsWith('header.') && lower.length > 'header.'.length &&
         names.includes(lower.substring('header.'.length)) === false) {
@@ -106,6 +107,30 @@ const clientSideVary = function (flowData) {
     }
   }
   return names.sort().join(', ');
+};
+
+/**
+ * Sets the Vary header, keeping what the response has in it already, such as
+ * the Origin a CORS handler put there.
+ *
+ * @param {import('http').ServerResponse} response the response
+ * @param {FlowData} flowData the flow data
+ */
+const setVary = function (response, flowData) {
+  const names = clientSideVary(flowData);
+  if (names === '') {
+    return;
+  }
+  const earlier = typeof response.getHeader === 'function'
+    ? String(response.getHeader('Vary') || '')
+    : '';
+  const has = earlier.split(',').map((name) => name.trim().toLowerCase());
+  const missing = names.split(', ').filter((name) => !has.includes(name));
+  if (has.includes('*') || missing.length === 0) {
+    return;
+  }
+  response.setHeader('Vary',
+    (earlier === '' ? [] : [earlier]).concat(missing).join(', '));
 };
 
 /**
@@ -163,10 +188,7 @@ const writeNotModified = function (
     return;
   }
   response.setHeader('Cache-Control', 'private, max-age=' + maxAgeSeconds);
-  const vary = clientSideVary(flowData);
-  if (vary) {
-    response.setHeader('Vary', vary);
-  }
+  setVary(response, flowData);
   response.setHeader('ETag', etag);
   response.statusCode = 304;
   response.end();
@@ -269,10 +291,7 @@ class Helpers {
     response.setHeader('Cache-Control', failed
       ? CACHE_CONTROL_AFTER_ERRORS
       : 'private, max-age=' + maxAgeSeconds);
-    const vary = clientSideVary(flowData);
-    if (vary) {
-      response.setHeader('Vary', vary);
-    }
+    setVary(response, flowData);
     if (failed === false) {
       response.setHeader('ETag', etag);
     }

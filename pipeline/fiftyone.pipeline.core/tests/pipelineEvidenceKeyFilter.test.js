@@ -107,6 +107,49 @@ describe('keys a filter accepts and does not list', () => {
     expect(vary).toEqual(['header.unlisted', 'header.other']);
   });
 
+  // The request varyOf sends has none of these headers.
+  test('are in Vary where a filter without a list gives them', () => {
+    class LanguageFilter extends core.EvidenceKeyFilter {
+      filterEvidenceKey (key) {
+        return key.toLowerCase().startsWith('header.accept-');
+      }
+    }
+    const filter = new LanguageFilter();
+    expect(varyOf(filter)).toBeUndefined();
+    filter.unlistedVary = ['header.accept-language', 'query.language'];
+    expect(varyOf(filter)).toBe('accept-language');
+
+    class GetterFilter extends LanguageFilter {
+      get unlistedVary () {
+        return ['header.accept-encoding'];
+      }
+    }
+    expect(varyOf(new GetterFilter())).toBe('accept-encoding');
+  });
+
+  test.each([
+    ['Origin', 'Origin, listed'], ['Listed, Origin', 'Listed, Origin'],
+    ['*', '*'], [undefined, 'listed']
+  ])('are added to a Vary of %s', (earlier, expected) => {
+    const one = element('one', []);
+    one.evidenceKeyFilter = filterOf(['header.listed']);
+    let vary = earlier;
+    core.Helpers.writeClientSideNotModified(
+      { method: 'GET', headers: { 'if-none-match': '*' } },
+      {
+        getHeader: (name) => name === 'Vary' ? vary : undefined,
+        setHeader: (name, value) => { vary = name === 'Vary' ? value : vary; },
+        end: () => {}
+      },
+      build(one).createFlowData());
+    expect(vary).toBe(expected);
+  });
+
+  test('are the host and protocol for the JavaScript Builder', () => {
+    const { evidenceKeyFilter } = new core.JavascriptBuilder({});
+    expect(varyOf(evidenceKeyFilter)).toBe('host, protocol');
+  });
+
   test('are none in a filter with no unlistedVary', () => {
     const filter = filterOf(['header.listed']);
     filter.unlistedVary = null;
