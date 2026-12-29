@@ -160,6 +160,18 @@ class Engine extends FlowElement {
     return Promise.resolve(this.processInternal(flowData)).then(function () {
       if (engine.cache) {
         const data = flowData.get(engine.dataKey);
+        // Every element, also from an earlier version of the core package,
+        // where flowElements has only one for each Data Key.
+        const pipeline = flowData.pipeline || {};
+        const elements = pipeline.allFlowElements ||
+          (pipeline.flowElementsChain ||
+            Object.values(pipeline.flowElements || {})).flat(Infinity);
+        if (data.flowElement !== engine &&
+          elements.includes(data.flowElement)) {
+          // An engine caches only its own data, which can come from an engine
+          // it wraps that is not in the Pipeline.
+          return;
+        }
         if (typeof data.hasLazyProperties === 'function' &&
           data.hasLazyProperties()) {
           // The cache may come to share the data with other requests, so
