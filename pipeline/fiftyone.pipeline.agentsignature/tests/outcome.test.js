@@ -80,7 +80,6 @@ describe('The verified path', () => {
     const outcome = await evaluate(ctx());
     expect(outcome.status).toBe('Verified');
     expect(outcome.reason).toBe('Verified');
-    expect(outcome.webBotAuth).toBe(true);
     expect(outcome.keyId).toBe(KEYID);
     expect(outcome.agent).toBe('https://agent.parity.test');
     expect(outcome.algorithm).toBe('ed25519');
@@ -94,7 +93,6 @@ describe('Malformed and tag outcomes', () => {
     const outcome = await evaluate(ctx({ signatureText: undefined }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('Malformed');
-    expect(outcome.webBotAuth).toBe(false);
   });
 
   test('an unreadable Signature-Agent header is Malformed', async () => {
@@ -109,7 +107,6 @@ describe('Malformed and tag outcomes', () => {
     }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('TagMismatch');
-    expect(outcome.webBotAuth).toBe(false);
   });
 });
 
@@ -120,7 +117,6 @@ describe('Parameter and time outcomes', () => {
         'created=1735689600;expires=4889289600;tag="web-bot-auth"')
     }));
     expect(outcome.reason).toBe('MissingParameter');
-    expect(outcome.webBotAuth).toBe(true);
   });
 
   test('a time outside the representable range is Malformed', async () => {
@@ -172,7 +168,6 @@ describe('A component covered twice', () => {
       const outcome = await evaluate(ctx({ inputText: input(components, params) }));
       expect(outcome.status).toBe('Invalid');
       expect(outcome.reason).toBe('Malformed');
-      expect(outcome.webBotAuth).toBe(true);
     });
   }
 });
@@ -376,7 +371,6 @@ describe('Parameters written as a Token in place of a String', () => {
     }));
     expect(outcome.status).toBe('Invalid');
     expect(outcome.reason).toBe('TagMismatch');
-    expect(outcome.webBotAuth).toBe(false);
   });
 
   test('an alg is absent, so an RSA key that names none settles none', async () => {

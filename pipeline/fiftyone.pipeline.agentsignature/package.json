@@ -1,7 +1,7 @@
 {
   "name": "fiftyone.pipeline.agentsignature",
   "version": "1.0.0",
-  "description": "Agent signature element for the 51Degrees Pipeline API, reads the Web Bot Auth headers and marks a signed request as a crawler",
+  "description": "Agent signature element for the 51Degrees Pipeline API, reads the Web Bot Auth headers and checks the signature of a signed request",
   "keywords": [
     "51degrees",
     "pipeline",

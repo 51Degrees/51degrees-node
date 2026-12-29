@@ -92,14 +92,6 @@ function remainingBudget (context) {
 async function evaluate (context) {
   const outcome = newOutcome();
   const readDictionary = dictionaryReader();
-  // IsCrawler is set whenever the request carries a signature tagged
-  // web-bot-auth, being a label in the Signature-Input header whose Signature
-  // member is a byte sequence, whatever the outcome of checking it and whatever
-  // the Signature-Agent header holds. So it is read first, before anything
-  // below that could return early.
-  outcome.webBotAuth = carriesWebBotAuthTag(
-    context.signatureText, context.inputText, readDictionary);
-
   const candidates = buildCandidates(
     context.signatureText, context.inputText, readDictionary);
   if (candidates === null) {
@@ -131,7 +123,6 @@ async function evaluate (context) {
   let firstTagged = null;
   for (const candidate of tagged) {
     const attempt = newOutcome();
-    attempt.webBotAuth = outcome.webBotAuth;
     attempt.agent = outcome.agent;
     const result = await evaluateCandidate(
       context, candidate, agents, resolve, attempt);
@@ -348,43 +339,6 @@ function buildCandidates (signatureText, inputText, readDictionary) {
 }
 
 /**
- * Whether the two headers carry a signature tagged web-bot-auth whose label is
- * in the Signature header. This is a lighter test than building the candidates
- * to verify, because the request is a crawler's whenever such a tag is present,
- * even where the headers as a whole cannot be built, such as where a reverse
- * proxy has added a signature the Signature header does not match.
- *
- * @param {string|undefined} signatureText The Signature header text.
- * @param {string|undefined} inputText The Signature-Input header text.
- * @param {Function} readDictionary The request's dictionary reader.
- * @returns {boolean} Whether a web-bot-auth signature is present.
- */
-function carriesWebBotAuthTag (signatureText, inputText, readDictionary) {
-  if (typeof signatureText !== 'string' || typeof inputText !== 'string') {
-    return false;
-  }
-  const input = readDictionary(inputText);
-  const signature = readDictionary(signatureText);
-  if (!input.found || !signature.found) {
-    return false;
-  }
-  for (const entry of input.value.members) {
-    if (!entry.value.isInnerList ||
-        entry.value.getStringOnlyParameter('tag') !== C.TAG_WEB_BOT_AUTH) {
-      continue;
-    }
-    // The label's Signature member must be a Byte Sequence to be a signature
-    // (RFC 9421 section 4.2); a member of any other type is not web-bot-auth.
-    const member = signature.value.tryGetValue(entry.key);
-    if (member.found && !member.value.isInnerList &&
-        Buffer.isBuffer(member.value.item.value)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * The reason the times rule a signature out, if they do.
  *
  * @param {object} context The evaluation context, with the clock and settings.
@@ -474,7 +428,6 @@ function newOutcome () {
   return {
     status: C.STATUS_INVALID,
     reason: C.REASON_MALFORMED,
-    webBotAuth: false,
     agent: null,
     keyId: null,
     algorithm: null,

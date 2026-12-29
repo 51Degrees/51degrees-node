@@ -113,7 +113,6 @@ test('each request reads its own headers', async () => {
 test('a header that cannot be read is Malformed', async () => {
   const { outcome } = await check(1, 'a="https://a.example", !');
   expect(outcome.reason).toBe(C.REASON_MALFORMED);
-  expect(outcome.webBotAuth).toBe(true);
 });
 
 test('a member is looked up by its key', () => {

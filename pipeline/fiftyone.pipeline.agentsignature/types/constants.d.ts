@@ -1,6 +1,4 @@
 export let ELEMENT_DATA_KEY: string;
-export let DEVICE_DATA_KEY: string;
-export let DEVICE_IS_CRAWLER: string;
 export let PROPERTY_STATUS: string;
 export let PROPERTY_REASON: string;
 export let PROPERTY_AGENT: string;
@@ -72,9 +70,6 @@ export let MESSAGE_REGISTRY_CARDS_UNREAD: string;
 export let MESSAGE_REGISTRY_READ_ENDED: string;
 export let MESSAGE_CARD_IGNORED: string;
 export let MESSAGE_REGISTRY_FETCH_FAILED: string;
-export let MESSAGE_DEVICE_AFTER: string;
-export let MESSAGE_IN_PARALLEL_GROUP: string;
-export let MESSAGE_SET_VALUE_NOT_READ: string;
 export let ERROR_PERIOD: string;
 export let ERROR_SIZE: string;
 export let ERROR_SCHEME: string;

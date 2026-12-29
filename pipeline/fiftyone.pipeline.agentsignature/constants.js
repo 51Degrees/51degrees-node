@@ -23,10 +23,8 @@
 // The string values of the status and reason the element reports, which match
 // the .NET reference so a request reads the same in every language.
 module.exports = {
-  // The element data key, and the device data it shares.
+  // The element data key.
   ELEMENT_DATA_KEY: 'agent-signature',
-  DEVICE_DATA_KEY: 'device',
-  DEVICE_IS_CRAWLER: 'IsCrawler',
 
   // The property names, which match the other language packages.
   PROPERTY_STATUS: 'agentsignature',
@@ -143,9 +141,6 @@ module.exports = {
   MESSAGE_REGISTRY_READ_ENDED: "The read of the registry at '{0}' ended early because {1}.",
   MESSAGE_CARD_IGNORED: "The agent card at '{0}' is ignored, because the agent card at '{1}' names the same keys and was read first.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
-  MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
-  MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
-  MESSAGE_SET_VALUE_NOT_READ: "The agent signature element set IsCrawler in Device Detection's data, but reading the property does not give the value set. Every fiftyone.pipeline and fiftyone.devicedetection package has to come from the same release. The signature status is unaffected.",
 
   // The errors a setting that cannot be used is refused with.
   ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
