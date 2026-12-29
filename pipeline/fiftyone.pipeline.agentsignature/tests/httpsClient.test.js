@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { EventEmitter } = require('events');
+const https = require('https');
 const { createHttpsClient, checkedLookup } = require('../httpsClient');
 const TimedOut = require('../timedOut');
 
@@ -85,8 +86,8 @@ describe('The checked DNS lookup', () => {
 
   test('returns every globally reachable address when all are wanted',
     (done) => {
-      // Node asks a custom lookup for every address since autoSelectFamily,
-      // and expects a list of address and family pairs in return.
+      // The client's agent asks for every address, and expects a list of
+      // address and family pairs in return.
       const lookup = checkedLookup(resolvesTo('10.0.0.1', '8.8.8.8', '1.1.1.1'));
       lookup('agent.example', { all: true }, (error, addresses) => {
         expect(error).toBeNull();
@@ -97,6 +98,16 @@ describe('The checked DNS lookup', () => {
         done();
       });
     });
+
+  test('returns only entries that are IP addresses', (done) => {
+    const lookup = checkedLookup(resolvesTo('1.2.3.4::5', '8.8.8.8::1',
+      '8.8.8.8'));
+    lookup('agent.example', { all: true }, (error, addresses) => {
+      expect(error).toBeNull();
+      expect(addresses).toEqual([{ address: '8.8.8.8', family: 4 }]);
+      done();
+    });
+  });
 
   test('returns one address where one is wanted', (done) => {
     const lookup = checkedLookup(resolvesTo('8.8.8.8'));
@@ -239,8 +250,9 @@ describe('The HTTPS client', () => {
     expect(captured.servername).toBe('agent.example');
     expect(captured.headers.Host).toBe('agent.example:8443');
     expect(typeof captured.lookup).toBe('function');
-    // No connection pool, so every fetch goes through the checked lookup.
-    expect(captured.agent).toBe(false);
+    // An agent of its own, so no fetch reuses a connection of another.
+    expect(captured.agent).toBeInstanceOf(https.Agent);
+    expect(captured.agent).not.toBe(https.globalAgent);
   });
 
   test('connects to an IPv6 literal without its brackets', async () => {
