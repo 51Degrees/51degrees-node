@@ -108,11 +108,16 @@ describe('the usage sharing message', () => {
       evidence: {
         get: () => undefined,
         getAll: () => ({ 'query.sequence': value })
-      }
+      },
+      textToLog: (text) => text
     };
-    element._log = () => {};
+    const log = jest.spyOn(element, '_log').mockImplementation(() => {});
     expect(String(element.getDataFromEvidence(flowData).sequence))
       .toBe(expected);
+    // A value that isn't a whole number is reported.
+    const report = ['error',
+      `The value '${value}' could not be parsed to an integer.`];
+    expect(log.mock.calls).toEqual(expected === '' ? [report] : []);
   });
 
   test('goes to the whole of the address given', async () => {
