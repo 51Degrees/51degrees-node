@@ -59,7 +59,13 @@ beforeEach(async () => {
   url = 'http://127.0.0.1:' + server.address().port + '/';
 });
 
+// The services of the running test. A watcher holds its service weakly, as the
+// Pipeline keeps it for as long as it's in use. Without one, a service could be
+// collected before a change was seen.
+const inUse = new Set();
+
 afterEach(() => {
+  inUse.clear();
   server.closeAllConnections();
   server.close();
   fs.rmSync(folder, { recursive: true, force: true });
@@ -74,6 +80,7 @@ const check = async (route, getDatePublishedFromFile) => {
   const service = new DataFileUpdateService({
     log: (level, message) => logs.push({ level, message })
   });
+  inUse.add(service);
   const dataFile = {
     autoUpdate: false,
     updateOnStart: false,

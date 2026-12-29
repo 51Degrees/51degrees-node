@@ -41,7 +41,13 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // How many tests have ended.
 let ended = 0;
 
+// What a running test has to keep. A watcher holds its service and data file
+// weakly, as the Pipeline and engine keep them for as long as they're in use.
+// Without those, they could be collected before a change was seen.
+const inUse = new Set();
+
 afterEach(() => {
+  inUse.clear();
   ended++;
 });
 
@@ -88,6 +94,7 @@ const loggingService = () => {
   const service = new DataFileUpdateService({
     log: (level, message) => logs.push({ level, message })
   });
+  inUse.add(service);
   return { service, logs };
 };
 
@@ -1069,6 +1076,7 @@ describe('file system watcher', () => {
         }
       }
     });
+    inUse.add(dataFile);
     // The wait for the next automatic update is on fake timers, so that it
     // never runs and does not keep the process alive.
     const watch = jest.spyOn(fs, 'watch');
