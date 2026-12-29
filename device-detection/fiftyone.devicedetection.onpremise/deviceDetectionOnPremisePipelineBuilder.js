@@ -64,7 +64,8 @@ class DeviceDetectionOnPremisePipelineBuilder extends PipelineBuilder {
    * @param {boolean} [options.shareUsage] whether to include the share
    * usage element
    * @param {boolean} [options.fileSystemWatcher] whether to monitor the datafile
-   * path for changes
+   * path for changes. A changed file is loaded where it was published on a
+   * later day, in UTC, than the data in use
    * @param {boolean} [options.updateOnStart] whether to download / update a
    * dataFile to the path specified in options.dataFile on start
    * @param {number} [options.cacheSize] size of the default cache

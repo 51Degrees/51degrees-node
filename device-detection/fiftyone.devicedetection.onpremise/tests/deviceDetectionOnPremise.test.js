@@ -36,6 +36,8 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const zlib = require('zlib');
+const DataUpdateStandIn = require(path.join(__dirname, '..', '..', '..',
+  'pipeline', 'fiftyone.pipeline.engines', 'tests', 'dataUpdateStandIn'));
 let server;
 
 const DataFile = path.resolve(__dirname, '../../../cxx/data/device-detection/51Degrees-LiteV4.1.hash');
@@ -434,11 +436,16 @@ describe('deviceDetectionOnPremise', () => {
   // }, 20000);
 
   test('Temporary files clean up - OnUpdate', done => {
-    // A copy of the free Lite data file, which the update replaces with the
-    // same file served gzipped by the server below.
+    // A copy of the free Lite data file, which the update replaces with
+    // one published a day later, served gzipped by the server below.
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'temp-clean-up-'));
     const DataFileCopy = path.join(folder, '51Degrees-LiteV4.1.hash');
     fs.copyFileSync(DataFile, DataFileCopy);
+    const laterFile = path.join(folder, 'later.hash');
+    fs.copyFileSync(DataFile, laterFile);
+    DataUpdateStandIn.writePublished(laterFile, new Date(
+      DataUpdateStandIn.readPublished(DataFile).getTime() +
+      24 * 60 * 60 * 1000));
     // A folder of its own, so it never holds another run's files.
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'temp-files-'));
 
@@ -447,7 +454,7 @@ describe('deviceDetectionOnPremise', () => {
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream'
         });
-        fs.createReadStream(DataFile).pipe(zlib.createGzip()).pipe(res);
+        fs.createReadStream(laterFile).pipe(zlib.createGzip()).pipe(res);
       }
     });
 

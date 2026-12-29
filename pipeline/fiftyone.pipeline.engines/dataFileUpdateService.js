@@ -487,23 +487,36 @@ const ifModifiedSince = function (dataFile) {
 };
 
 /**
- * Whether the file at the path of a data file was published on a later day
- * than the data the engine has loaded. A published date has no time, so the
+ * A date as .NET logs it, such as 2026-05-01 00:00:00Z.
+ *
+ * @param {Date} date the date
+ * @returns {string} the text, in UTC and to the second
+ */
+const utcText = (date) =>
+  date.toISOString().replace('T', ' ').replace(/\.\d+Z$/, 'Z');
+
+/**
+ * Whether a file was published on a later day than the data the engine has
+ * loaded. A published date has no time, so the
  * dates are compared as days. It is also true where there is nothing to
  * compare, because the engine has no way to read the date in a file, has
- * loaded no data, or has loaded data with no published date.
+ * loaded no data, or has loaded data with no published date. A file that
+ * isn't newer is logged with both dates, as .NET does.
  *
+ * @param {DataFileUpdateService} service the update service, which logs
  * @param {DataFile} dataFile the data file
+ * @param {string} file the path of the file, being the one at the path of
+ * the data file or a download
  * @returns {boolean} true if the file is to be loaded
  * @throws {Error} where the date in the file cannot be read
  */
-const isFileNewer = function (dataFile) {
+const isFileNewer = function (service, dataFile, file) {
   if (typeof dataFile.getDatePublishedFromFile !== 'function') {
     return true;
   }
-  const inFile = validDate(dataFile.getDatePublishedFromFile(dataFile.path));
+  const inFile = validDate(dataFile.getDatePublishedFromFile(file));
   if (!inFile) {
-    throw new Error("The file at '" + dataFile.path +
+    throw new Error("The file at '" + file +
       "' has no published date.");
   }
   let loaded;
@@ -513,7 +526,64 @@ const isFileNewer = function (dataFile) {
     // The loaded data has no published date.
   }
   const day = (date) => Math.floor(date.getTime() / DayMilliseconds);
-  return !loaded || day(inFile) > day(loaded);
+  if (!loaded || day(inFile) > day(loaded)) {
+    return true;
+  }
+  service.log('info',
+    (file === dataFile.path
+      ? "The data file '" + file + "'"
+      : 'The downloaded data file') +
+    " for engine '" + engineName(dataFile) + "' is not loaded, because it " +
+    'was published on ' + utcText(inFile) + ' and the loaded data was ' +
+    'published on ' + utcText(loaded) + '.');
+  return false;
+};
+
+/**
+ * Finds whether a file is to be loaded, because it was published later than
+ * the data in use. The file is read up to RefreshTries times,
+ * RefreshRetryMilliseconds apart, as a refresh is, so a file still being
+ * copied has that long to be completed. Only the last failure is logged or
+ * given to the caller. A first try that works calls back before this
+ * returns.
+ *
+ * @param {DataFileUpdateService} service the update service, which logs
+ * @param {DataFile} dataFile the data file the new file is for
+ * @param {string} file the path of the new file
+ * @param {function(string | undefined): void} whenKnown given undefined where
+ * the file is to be loaded, or the AutoUpdateStatus of the check where it
+ * isn't
+ */
+const checkFileIsNewer = function (service, dataFile, file, whenKnown) {
+  let tries = 0;
+  const attempt = function () {
+    tries++;
+    let opened = false;
+    let newer;
+    try {
+      fs.closeSync(fs.openSync(file, 'r'));
+      opened = true;
+      newer = isFileNewer(service, dataFile, file);
+    } catch (e) {
+      if (tries < RefreshTries) {
+        setTimeout(attempt, RefreshRetryMilliseconds);
+        return;
+      }
+      // A file that doesn't open is a refresh that failed. The date in
+      // one that does open has a message and a status of its own.
+      service.raise(dataFile, opened
+        ? 'An error occurred when reading the header of a new data file ' +
+          "for engine '" + engineName(dataFile) + "' after " + tries +
+          ' tries.'
+        : refreshRowText(dataFile, tries), e);
+      whenKnown(opened
+        ? AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR
+        : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+      return;
+    }
+    whenKnown(newer ? undefined : AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+  };
+  attempt();
 };
 
 // The timer and the watcher below hold the update service and the data file
@@ -596,8 +666,38 @@ const scheduleUpdate = function (serviceRef, dataFileRef, interval) {
 };
 
 /**
+ * Refreshes the engine from the file at the path of its data file where that
+ * was published later than the data in use, and reports how the check ended.
+ *
+ * @param {DataFileUpdateService} service the update service
+ * @param {DataFile} dataFile the data file, which is updating
+ * @param {function(): void} [whenReported] called once the check has been
+ * reported
+ */
+const loadIfNewer = function (
+  service, dataFile, whenReported = function () {}) {
+  const end = function (status) {
+    dataFile.updating = false;
+    service.complete(dataFile, status);
+    whenReported();
+  };
+  checkFileIsNewer(service, dataFile, dataFile.path, function (status) {
+    if (status) {
+      end(status);
+      return;
+    }
+    refreshFromFile(service, dataFile, function (refreshed) {
+      end(refreshed
+        ? AutoUpdateStatus.AUTO_UPDATE_SUCCESS
+        : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+    });
+  });
+};
+
+/**
  * Refreshes the data file from a file the watcher saw change, once the file
- * opens for reading, and reports how the change ended. A failed refresh is
+ * opens for reading, and reports how the change ended. A file that wasn't
+ * published later than the data in use is not loaded. A failed refresh is
  * logged and reported as on the update route, because an error thrown from
  * here ends the process. The wait holds the update service and the data
  * file weakly, as the watcher does.
@@ -618,12 +718,7 @@ const applyWatchedChange = function (serviceRef, dataFileRef, file) {
       service.complete(dataFile, AutoUpdateStatus.AUTO_UPDATE_TIMEOUT);
       return;
     }
-    refreshFromFile(service, dataFile, function (refreshed) {
-      dataFile.updating = false;
-      service.complete(dataFile, refreshed
-        ? AutoUpdateStatus.AUTO_UPDATE_SUCCESS
-        : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
-    });
+    loadIfNewer(service, dataFile);
   });
 };
 
@@ -1190,53 +1285,12 @@ class DataFileUpdateService {
 
   /**
    * Checks the file at the path of a data file, and refreshes the engine
-   * from it where it was published later than the data in use. The file is
-   * read up to RefreshTries times, RefreshRetryMilliseconds apart, as a
-   * refresh is, and only the last failure is logged or given to the caller.
+   * from it where it was published later than the data in use.
    *
    * @param {DataFile} dataFile the data file being updated
    */
   checkFileInPlace (dataFile) {
-    const service = this;
-    let tries = 0;
-    const attempt = function () {
-      tries++;
-      let opened = false;
-      let newer;
-      try {
-        fs.closeSync(fs.openSync(dataFile.path, 'r'));
-        opened = true;
-        newer = isFileNewer(dataFile);
-      } catch (e) {
-        if (tries < RefreshTries) {
-          setTimeout(attempt, RefreshRetryMilliseconds);
-          return;
-        }
-        // A file that doesn't open is a refresh that failed. The date in
-        // one that does open has a message and a status of its own.
-        service.raise(dataFile, opened
-          ? 'An error occurred when reading the header of a new data file ' +
-            "for engine '" + engineName(dataFile) + "' after " + tries +
-            ' tries.'
-          : refreshRowText(dataFile, tries), e);
-        service.fail(dataFile, opened
-          ? AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR
-          : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
-        return;
-      }
-      if (!newer) {
-        service.fail(dataFile, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
-        return;
-      }
-      refreshFromFile(service, dataFile, function (refreshed) {
-        dataFile.updating = false;
-        service.complete(dataFile, refreshed
-          ? AutoUpdateStatus.AUTO_UPDATE_SUCCESS
-          : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
-        service.checkNextUpdate(dataFile);
-      });
-    };
-    attempt();
+    loadIfNewer(this, dataFile, () => this.checkNextUpdate(dataFile));
   }
 
   /**
@@ -1612,7 +1666,9 @@ class DataFileUpdateService {
 
   /**
    * Internal method called when the datafile has
-   * been downloaded and is ready after an update
+   * been downloaded and is ready after an update. A download that wasn't
+   * published later than the data in use is removed, and the data file is
+   * left as it is.
    *
    * @param {DataFile} dataFile the datafile that is ready
    * @param {string} filename the filename of the updated datafile
@@ -1644,44 +1700,55 @@ class DataFileUpdateService {
         return;
       }
 
-      dataFile.watcherPaused = true;
-      fs.writeFile(dataFile.path, data, function (err) {
-        if (err) {
-          // A locked file and any other write failure are the same row,
-          // so the message names the copy rather than the cause.
-          dataFileUpdateService.raise(dataFile,
-            'An error occurred when copying a data file to replace the ' +
-            "existing one at '" + dataFile.path + "'.", err);
+      checkFileIsNewer(dataFileUpdateService, dataFile, filename, function (
+        status) {
+        if (status) {
+          // The data file is left as it is.
           removeDownload(function () {
-            dataFile.watcherPaused = false;
-            dataFileUpdateService.fail(
-              dataFile,
-              AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
+            dataFileUpdateService.fail(dataFile, status);
           });
           return;
         }
 
-        refreshFromFile(dataFileUpdateService, dataFile, function (refreshed) {
-          if (!refreshed) {
-            dataFile.watcherPaused = false;
-            dataFile.updating = false;
-            dataFileUpdateService.complete(
-              dataFile,
-              AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+        dataFile.watcherPaused = true;
+        fs.writeFile(dataFile.path, data, function (err) {
+          if (err) {
+            // A locked file and any other write failure are the same row,
+            // so the message names the copy rather than the cause.
+            dataFileUpdateService.raise(dataFile,
+              'An error occurred when copying a data file to replace the ' +
+              "existing one at '" + dataFile.path + "'.", err);
+            removeDownload(function () {
+              dataFile.watcherPaused = false;
+              dataFileUpdateService.fail(
+                dataFile,
+                AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
+            });
+            return;
           }
-          dataFileUpdateService.checkNextUpdate(dataFile);
 
-          // Delete the temp file. The watcher stays paused and the data
-          // file updating until the success is reported.
-          removeDownload(function () {
-            // A failed refresh has been reported already.
-            if (refreshed) {
+          refreshFromFile(dataFileUpdateService, dataFile, function (refreshed) {
+            if (!refreshed) {
               dataFile.watcherPaused = false;
               dataFile.updating = false;
               dataFileUpdateService.complete(
                 dataFile,
-                AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+                AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
             }
+            dataFileUpdateService.checkNextUpdate(dataFile);
+
+            // Delete the temp file. The watcher stays paused and the data
+            // file updating until the success is reported.
+            removeDownload(function () {
+              // A failed refresh has been reported already.
+              if (refreshed) {
+                dataFile.watcherPaused = false;
+                dataFile.updating = false;
+                dataFileUpdateService.complete(
+                  dataFile,
+                  AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+              }
+            });
           });
         });
       });
