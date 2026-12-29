@@ -31,12 +31,13 @@
 
 const { spawn } = require('child_process');
 const http = require('http');
-const net = require('net');
 const { join } = require('path');
 const { redeemRoute } = require('../examples/creator-context-web/server');
 const {
   FodId, RedeemResult, DidNotSupportedError, DidArgumentError, DidClientError
 } = require('../index');
+const { nodeOptions, portVariables, portOf } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 const { canonicalPayload, envelopeBase64 } = require('./envelope');
 
 const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
@@ -230,20 +231,6 @@ describe('creator context example endpoint', () => {
     __dirname, '..', 'examples', 'creator-context-web', 'server.js');
 
   /**
-   * A port nothing is listening on.
-   *
-   * @returns {Promise<number>} the port
-   */
-  const freePort = () => new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const port = probe.address().port;
-      probe.close(() => resolve(port));
-    });
-  });
-
-  /**
    * The body of one GET request.
    *
    * @param {string} url the URL to get
@@ -268,28 +255,15 @@ describe('creator context example endpoint', () => {
   const pageServedWith = async (endpointVariables) => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
-    const port = await freePort();
-    const child = spawn(process.execPath, [serverPath], {
+    const child = spawn(process.execPath, [...nodeOptions, serverPath], {
       env: Object.assign(environment, endpointVariables, {
         _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc']
     });
     try {
-      await new Promise((resolve, reject) => {
-        let output = '';
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('51Did demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
-      return await get('http://127.0.0.1:' + port + '/');
+      return await get('http://127.0.0.1:' + await portOf(child) + '/');
     } finally {
       child.kill();
     }
@@ -299,11 +273,10 @@ describe('creator context example endpoint', () => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
     delete environment._51DEGREES_LICENSE_KEY;
-    const port = await freePort();
     const child = spawn(process.execPath, [serverPath], {
       env: Object.assign(environment, {
         _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
       stdio: ['ignore', 'pipe', 'ignore']
     });

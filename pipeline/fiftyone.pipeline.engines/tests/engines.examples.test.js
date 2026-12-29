@@ -25,8 +25,9 @@
 
 const childProcess = require('child_process');
 const http = require('http');
-const net = require('net');
 const path = require('path');
+const { nodeOptions: portOptions, portVariables, portOf } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 
 const TIMEOUT_MS = 30000;
 
@@ -46,17 +47,7 @@ const runExample = (file) => childProcess.spawnSync(
     timeout: TIMEOUT_MS
   });
 
-// A port nothing is listening on.
-const freePort = () => new Promise((resolve, reject) => {
-  const server = net.createServer();
-  server.once('error', reject);
-  server.listen(0, () => {
-    const { port } = server.address();
-    server.close(() => resolve(port));
-  });
-});
-
-// Gets a page, or undefined when nothing answers yet.
+// Gets a page, or undefined when nothing answers.
 const get = (port, urlPath) => new Promise((resolve) => {
   http.get({ host: '127.0.0.1', port, path: urlPath }, (res) => {
     let body = '';
@@ -70,29 +61,28 @@ const get = (port, urlPath) => new Promise((resolve) => {
 // answers, and stops it. What the example wrote is returned with the page,
 // so a failure shows why. The options are given to Node.js.
 const getFromExample = async (file, urlPath, nodeOptions = []) => {
-  const port = await freePort();
-  const env = exampleEnvironment();
-  env._51DEGREES_EXAMPLE_HTTP_PORTS = String(port);
+  const env = Object.assign(exampleEnvironment(), portVariables);
   const child = childProcess.spawn(
-    process.execPath, [...nodeOptions, path.basename(file)], {
+    process.execPath, [...portOptions, ...nodeOptions, path.basename(file)], {
       cwd: path.dirname(file),
       env,
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
     });
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk; });
   child.stderr.on('data', (chunk) => { output += chunk; });
+  let timer;
+  const givenUp = new Promise((resolve) => {
+    timer = setTimeout(resolve, TIMEOUT_MS / 2);
+  });
   try {
-    const end = Date.now() + TIMEOUT_MS / 2;
-    while (Date.now() < end && child.exitCode === null) {
-      const response = await get(port, urlPath);
-      if (response !== undefined) {
-        return Object.assign(response, { output });
-      }
-      await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-    return { status: undefined, body: '', output };
+    const response = await Promise.race([
+      portOf(child).then((port) => get(port, urlPath), () => undefined),
+      givenUp
+    ]);
+    return Object.assign({ status: undefined, body: '' }, response, { output });
   } finally {
+    clearTimeout(timer);
     child.kill();
   }
 };

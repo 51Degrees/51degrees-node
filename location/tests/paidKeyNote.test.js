@@ -33,7 +33,6 @@
 
 const childProcess = require('child_process');
 const http = require('http');
-const net = require('net');
 const path = require('path');
 
 // The stand-in and the way to run an example against it belong to the
@@ -50,6 +49,8 @@ const {
 
 const EXAMPLES_DIR = path.join(__dirname, '..', 'examples');
 const ExampleUtils = require(path.join(EXAMPLES_DIR, 'exampleUtils.js'));
+const { nodeOptions, portVariables, portOf } = require(path.join(__dirname,
+  '../../pipeline/fiftyone.pipeline.core/tests/exampleProcess'));
 
 // The stand-in runs an example from a folder given relative to the Device
 // Detection cloud examples.
@@ -267,42 +268,20 @@ test.each(CONSOLE_EXAMPLES)('console: %s says nothing about paid properties ' +
   expect(printed(result)).not.toContain('utm_term=paid-properties');
 }, TIMEOUT_MS + JEST_MARGIN_MS);
 
-// A port no other process is listening on.
-const freePort = () => new Promise((resolve, reject) => {
-  const probe = net.createServer();
-  probe.on('error', reject);
-  probe.listen(0, '127.0.0.1', () => {
-    const { port } = probe.address();
-    probe.close(() => resolve(port));
-  });
-});
-
-// How long to wait between tries while the example starts listening.
-const RETRY_MS = 100;
-
-// Fetches the page from the address given, trying again while the
-// example has not started listening, which it does after saying so.
-const get = (url, triesLeft = 50) => new Promise((resolve, reject) => {
+// Fetches the page from the address given.
+const get = (url) => new Promise((resolve, reject) => {
   http.get(url, (res) => {
     let body = '';
     res.setEncoding('utf8');
     res.on('data', (chunk) => { body += chunk; });
     res.on('end', () => resolve({ status: res.statusCode, body }));
-  }).on('error', (error) => {
-    if (error.code === 'ECONNREFUSED' && triesLeft > 1) {
-      setTimeout(() => get(url, triesLeft - 1).then(resolve, reject),
-        RETRY_MS);
-    } else {
-      reject(error);
-    }
-  });
+  }).on('error', reject);
 });
 
 // Starts the example against the stand-in, fetches its page and stops
 // both.
 const fetchPage = async (keyAnswers) => {
   const standIn = await startStandIn(keyAnswers);
-  const port = await freePort();
   const env = {};
   for (const [name, value] of Object.entries(process.env)) {
     const upper = name.toUpperCase();
@@ -313,25 +292,14 @@ const fetchPage = async (keyAnswers) => {
   }
   env._51DEGREES_RESOURCE_KEY = 'stand-in-key';
   env._51DEGREES_CLOUD_ENDPOINT = standIn.endpoint;
-  env._51DEGREES_EXAMPLE_HTTP_PORTS = String(port);
-  const child = childProcess.spawn(process.execPath, ['webIntegration.js'],
-    { cwd: EXAMPLES_DIR, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  Object.assign(env, portVariables);
+  const child = childProcess.spawn(process.execPath,
+    [...nodeOptions, 'webIntegration.js'],
+    { cwd: EXAMPLES_DIR, env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   try {
-    await new Promise((resolve, reject) => {
-      let output = '';
-      child.stdout.on('data', (chunk) => {
-        output += chunk;
-        if (output.includes('Server listening on port')) {
-          resolve();
-        }
-      });
-      child.once('error', reject);
-      child.once('exit', (code) =>
-        reject(new Error('the example stopped with code ' + code)));
-    });
-    return await get(`http://127.0.0.1:${port}/`);
+    return await get(`http://127.0.0.1:${await portOf(child)}/`);
   } catch (error) {
     // What the example printed explains why the page did not come back.
     error.message += `\n${stderr}`;
