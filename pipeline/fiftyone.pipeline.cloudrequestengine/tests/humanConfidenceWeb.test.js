@@ -34,7 +34,7 @@ const http = require('http');
 const path = require('path');
 const vm = require('vm');
 const humanConfidence = require('../humanConfidence');
-const { nodeOptions, portVariables, portOf } =
+const { nodeOptions, portVariables, portOf, outputWith } =
   require('../../fiftyone.pipeline.core/tests/exampleProcess');
 
 const FOLDER = path.join(__dirname, '..', 'examples', 'human-confidence-web');
@@ -878,7 +878,7 @@ describe('Human Confidence example as a process', () => {
         _51DEGREES_LICENSE_KEY: LICENSE,
         ...portVariables
       }),
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     try {
       return await get('http://127.0.0.1:' + await portOf(child) + '/');
@@ -920,21 +920,11 @@ describe('Human Confidence example as a process', () => {
         _51DEGREES_RESOURCE_KEY: RESOURCE,
         ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'pipe']
     });
-    let output = '';
+    let output;
     try {
-      await new Promise((resolve, reject) => {
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('Human Confidence demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
+      output = await outputWith(child, 'Human Confidence demo on');
     } finally {
       child.kill();
     }
