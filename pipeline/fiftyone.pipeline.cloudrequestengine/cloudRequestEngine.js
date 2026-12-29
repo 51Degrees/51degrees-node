@@ -1242,8 +1242,10 @@ class CloudRequestEngine extends Engine {
     // Until discovery gives the keys the cloud service accepts, the engine
     // accepts none, as nothing can change its results
     // (cloud-request-engine.md lines 296 and 297), and keeps every key, so
-    // evidence set before then is still sent and in the cache key.
-    // getEvidenceKeys replaces both.
+    // evidence set before then is still sent and in the cache key. The
+    // request line and the scheme of a request are only added where an
+    // element accepts them, so before then they are not. getEvidenceKeys
+    // replaces both filters.
     this.evidenceKeyFilter = /** @type {import('fiftyone.pipeline.core').EvidenceKeyFilter} */ (
       new BasicListEvidenceKeyFilter([]));
     this.keptEvidenceKeyFilter = new EvidenceKeyFilter();
@@ -2194,8 +2196,8 @@ class CloudRequestEngine extends Engine {
    * The evidence the engine sends, being each value in the Flow Data that
    * isSent allows, whether an element accepted it or not. addQueryData
    * then leaves out the reserved names. passedOnValue gives what goes of
-   * each value. The accepted values come first, so
-   * where the two would give the same name the accepted one is sent.
+   * each value. The accepted values come first, so where the two would give
+   * the same name the accepted one is sent.
    *
    * @param {Evidence} evidence the Flow Data's evidence
    * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
@@ -2233,8 +2235,8 @@ class CloudRequestEngine extends Engine {
    * name starts 51D_ or it is accepted, id.email and id.salt only when that
    * exact key is accepted, howItArrivedKeys only when the engine itself
    * accepts that key, and every other key apart from the web request view,
-   * neverSentKeys and the Evidence that usage sharing never shares. The reserved names are
-   * left out later, by addQueryData.
+   * neverSentKeys and the Evidence that usage sharing never shares. The
+   * reserved names are left out later, by addQueryData.
    *
    * @param {string} key the evidence key
    * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
