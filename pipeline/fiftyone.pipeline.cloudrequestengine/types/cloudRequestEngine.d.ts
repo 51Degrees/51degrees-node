@@ -100,6 +100,15 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
         script: string;
     };
     /**
+     * The one Property this engine populates, which is the raw response. It is
+     * listed only under the Data Key cloud. The JSON Builder leaves that key
+     * out of the page, and no other, so an engine under a Data Key of its own
+     * lists only what it was given.
+     *
+     * @returns {object} the metadata of each Property, by name
+     */
+    getProperties(): object;
+    /**
      * Check if the keys and properties have been fetched.
      *
      * True once the cloud service's evidence keys have arrived and its
