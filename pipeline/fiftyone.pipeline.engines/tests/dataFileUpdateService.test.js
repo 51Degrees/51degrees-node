@@ -53,6 +53,16 @@ const newDataFile = (prefix) => {
   return { folder, file };
 };
 
+// The services whose events the running test waits for. A watcher holds its
+// service weakly, as the Pipeline keeps it for as long as it's in use. Without
+// one, a service could be collected before the event came.
+const inUse = new Set();
+const hold = (updateService) => {
+  inUse.add(updateService);
+  return updateService;
+};
+afterEach(() => inUse.clear());
+
 // Stands in for an engine that keeps the data it has when a refresh fails.
 // The refresh fails if the file does not start with 'version'.
 const standInDataFile = (file) => ({
@@ -78,7 +88,7 @@ const standInDataFile = (file) => ({
 
 // Resolves at the first updateComplete event with the status given.
 const next = (updateService, status) => new Promise((resolve) => {
-  updateService.on('updateComplete', function (completed) {
+  hold(updateService).on('updateComplete', function (completed) {
     if (completed === status) {
       resolve();
     }
@@ -88,7 +98,7 @@ const next = (updateService, status) => new Promise((resolve) => {
 // Keeps each updateComplete status in the order it was emitted.
 const recordStatuses = (updateService) => {
   const statuses = [];
-  updateService.on('updateComplete', (status) => statuses.push(status));
+  hold(updateService).on('updateComplete', (status) => statuses.push(status));
   return statuses;
 };
 
