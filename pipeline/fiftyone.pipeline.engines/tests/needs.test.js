@@ -76,6 +76,16 @@ describe('a test that has a need', () => {
     expect(global.test).toHaveBeenCalledTimes(1);
   });
 
+  realTest('is skipped, and names each file it can use once', () => {
+    const other = path.join(__dirname, 'nor-this-one.hash');
+    const copy = path.join(__dirname, 'data', 'no-such-file.hash');
+
+    needs.test(needs.file(MISSING_FILE, copy, other), 'reads', () => {});
+
+    expect(global.test.skip.mock.calls[0][0]).toBe(
+      'reads (skipped: no no-such-file.hash or nor-this-one.hash)');
+  });
+
   realTest('is skipped, and says where to put it, with no file', () => {
     needs.test(needs.file(MISSING_FILE), 'reads', () => {});
 
