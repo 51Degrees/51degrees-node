@@ -51,6 +51,7 @@ module.exports = {
 
   // Why the status is what it is.
   REASON_NO_SIGNATURE: 'NoSignature',
+  REASON_FORWARDED_NOT_TRUSTED: 'ForwardedNotTrusted',
   REASON_MALFORMED: 'Malformed',
   REASON_TAG_MISMATCH: 'TagMismatch',
   REASON_MISSING_PARAMETER: 'MissingParameter',
@@ -116,6 +117,7 @@ module.exports = {
   NO_VALUE_DETAIL_NO_AGENT: 'The signature named no agent, so there was nowhere to fetch a key from',
   NO_VALUE_DETAIL_UNBOUND: 'The signature covered nothing that ties it to this request, so it was not checked.',
   NO_VALUE_DETAIL_INLINE_DIRECTORY: 'The agent sent its key with the request rather than publishing it, which this element does not accept.',
+  NO_VALUE_DETAIL_PASSED_ON: 'The signature was not in the request headers, so this element did not check it.',
   NO_VALUE_PURPOSE_NOT_READ: 'The signature was not verified so the directory was not read',
   NO_VALUE_PURPOSE_NOT_STATED: 'The agent does not say what its keys are for',
   NO_VALUE_NO_CARD: 'No agent card available',
@@ -138,6 +140,8 @@ module.exports = {
   // The errors a setting that cannot be used is refused with.
   ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
   ERROR_SIZE: "The agent signature setting '{0}' is '{1}'. A size must be a number that is at least 1.",
+  ERROR_SCHEME: "The agent signature setting '{0}' is '{1}'. A scheme must be http or https, in lower case.",
+  ERROR_CORE_VERSION: 'The agent signature element needs the fiftyone.pipeline.core package of the same release, or a fixed scheme without trusted forwarded evidence.',
 
   // The longest any period may be set to, being 365 days, and the longest a
   // Node timer can run for, both in milliseconds.

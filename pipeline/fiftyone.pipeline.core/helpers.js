@@ -87,7 +87,8 @@ const clientSideETag = function (flowData) {
 
 /**
  * The HTTP headers the pipeline's elements read evidence from, for the Vary
- * header. Only an element that lists its evidence keys names any.
+ * header. Only an element that lists its evidence keys names any, with the
+ * filter's unlistedVary keys.
  *
  * @param {FlowData} flowData the flow data
  * @returns {string} the header names, comma separated
@@ -95,8 +96,8 @@ const clientSideETag = function (flowData) {
 const clientSideVary = function (flowData) {
   const names = [];
   for (const element of Object.values(flowData.pipeline.flowElements)) {
-    const list = element.evidenceKeyFilter && element.evidenceKeyFilter.list;
-    for (const key of Array.isArray(list) ? list : []) {
+    const { list, unlistedVary } = element.evidenceKeyFilter || {};
+    for (const key of Array.isArray(list) ? [...list, ...(unlistedVary || [])] : []) {
       const lower = String(key).toLowerCase();
       if (lower.startsWith('header.') && lower.length > 'header.'.length &&
         names.includes(lower.substring('header.'.length)) === false) {

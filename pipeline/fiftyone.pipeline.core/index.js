@@ -40,5 +40,6 @@ module.exports = {
   SequenceElement: require('./sequenceElement'),
   SetHeadersElement: require('./setHeadersElement'),
   Helpers: require('./helpers'),
+  passedOnValue: require('./passedOnValue'),
   listSetting: require('./listSetting')
 };

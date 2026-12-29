@@ -45,6 +45,10 @@ then, the engine logs a warning and asks again when it first processes.
 Until discovery has answered, the engine accepts no Evidence and keeps what
 is added, so nothing is lost.
 
+The engine sends `server.request-scheme` and the `Forwarded`, `X-Origin-Proto`,
+and `X-Forwarded-Proto` headers only where the Cloud service lists them. They
+say how the request reached your server.
+
 A host that starts often, or has to start with no network, can save what
 discovery fetched and give it to the next engine, which then makes no
 discovery request.

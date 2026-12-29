@@ -10,6 +10,8 @@
  * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
+ * @param {string|null} context.scheme The request's scheme, or null where it is
+ * not known.
  * @param {object} context.cache The directory cache, with `lookup`.
  * @param {Function} context.clock Reads the time in milliseconds since the Unix
  * epoch, which the signature's times are checked against.
@@ -39,6 +41,7 @@ export function evaluate(context: {
     agentHeader: string | undefined;
     getEvidence: Function;
     source: object;
+    scheme: string | null;
     cache: object;
     clock: Function;
     monotonicClock?: Function;

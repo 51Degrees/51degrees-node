@@ -18,6 +18,8 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
     allowLegacySignatureAgent: boolean;
     allowInlineDirectory: boolean;
     trustForwardedEvidence: boolean;
+    /** @type {string|null} */
+    fixedScheme: string | null;
     waitBudget: number;
     fetchTimeout: number;
     fetcher: Fetcher;

@@ -225,6 +225,7 @@ describe('usage sharing accepts no evidence', () => {
     await receivedCount(1);
 
     expect(received[0]).toContain('request-method');
+    expect(received[0]).toContain('request-scheme');
     expect(received[0]).toContain('session one');
     expect(received[0]).not.toContain('/page');
     // request-path and request-query are both never shared, whatever the

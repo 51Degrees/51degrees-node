@@ -364,9 +364,10 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * its configuration, or where a Flow Element in the Pipeline accepts it:
      * a cookie only when its name starts 51D_, a query value only when its
      * name starts 51D_ or it is accepted, id.email and id.salt only when that
-     * exact key is accepted, and every other key apart from the web request
-     * view and the Evidence that usage sharing never shares. The reserved
-     * names are left out later, by addQueryData.
+     * exact key is accepted, howItArrivedKeys only when the engine itself
+     * accepts that key, and every other key apart from the web request view
+     * and the Evidence that usage sharing never shares. The reserved names are
+     * left out later, by addQueryData.
      *
      * @param {string} key the evidence key
      * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
