@@ -35,6 +35,25 @@ const fileDirs = [
   path.join(__dirname, '../tests/'),
   path.join(__dirname, '../../../cxx/data/ip-intelligence/')];
 
+// The device detection data files the mixed examples can use, best first. The
+// free Lite one is in the data folder of the C++ library.
+const deviceDetectionDataFiles = [
+  'TAC-HashV41.hash',
+  '51Degrees-EnterpriseV4.1.hash',
+  '51Degrees-LiteV4.1.hash'
+].flatMap((name) => [
+  ...fileDirs,
+  path.join(__dirname, '../../../cxx/data/device-detection/')
+].map((directory) => path.join(directory, name)));
+
+/**
+ * The device detection data file for the mixed examples.
+ *
+ * @returns {string | undefined} its path, or undefined where there is none
+ */
+const getDeviceDetectionDataFile = () =>
+  deviceDetectionDataFiles.find((file) => fs.existsSync(file));
+
 let testDataFile;
 
 /**
@@ -89,6 +108,8 @@ module.exports = {
   enterpriseDataFileName,
   evidenceFileName,
   dataFileDirectories: fileDirs,
+  deviceDetectionDataFiles,
+  getDeviceDetectionDataFile,
   getDataFilePath,
   getTestDataFile
 };

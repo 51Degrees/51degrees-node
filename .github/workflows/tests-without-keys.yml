@@ -5,8 +5,8 @@ name: Tests without keys
 # there should be no failures. Every other workflow sets the keys, so none of
 # them would show a test that fails without them.
 #
-# The on-premise engines are left out, as they need a native build and the
-# data files.
+# The on-premise engines have a job of their own, as they need a native build
+# and the free data files.
 
 on:
   pull_request:
@@ -51,3 +51,61 @@ jobs:
           "ipIntelligenceCloud\.test" "cloudrequestengine/tests/"
           "pipeline\.did/tests/" "location/" "tests/needs\.test"
           --testPathIgnorePatterns "staging\.integration" "tierEntitlement"
+
+  on-premise-tests-without-keys:
+    name: No on-premise failures without keys
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Fetch the submodules the tests read
+        run: >-
+          git submodule update --init --recursive
+          cxx
+          pipeline/fiftyone.pipeline.core/javascript-templates
+          pipeline/fiftyone.pipeline.did/owid-js
+
+      # The free data files come from the copy common-ci downloads once a day.
+      # A file missing here would be downloaded by an example that looks for
+      # it, so every free file the tests and examples use is named.
+      - name: Restore the free data files
+        uses: 51Degrees/common-ci/actions/fetch-assets@main
+        with:
+          assets: |
+            51Degrees-LiteV4.1.hash
+            20000 Evidence Records.yml
+            51Degrees-LiteIpiV41.ipi
+            51Degrees-IPIV4AsnIpiV41.ipi
+
+      - name: Put the data files where the tests look
+        run: |
+          mv 'assets/51Degrees-LiteV4.1.hash' 'assets/20000 Evidence Records.yml' cxx/data/device-detection/
+          mv assets/51Degrees-IPIV4AsnIpiV41.ipi cxx/data/ip-intelligence/
+          mv assets/51Degrees-LiteIpiV41.ipi cxx/data/ip-intelligence/51Degrees-LiteV41.ipi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install the workspace
+        run: npm install --ignore-scripts --no-audit --no-fund
+
+      - name: Build the engines
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . ./ci/packages.ps1
+          foreach ($package in $NativePackages) {
+            Push-Location $package.Path
+            ../../ci/build-extension.ps1 -PackageName $package.Path -ModuleName $package.Module
+            Pop-Location
+          }
+
+      - name: Run the on-premise tests
+        run: >-
+          node --expose-gc node_modules/jest/bin/jest.js --ci --runInBand
+          --forceExit --testPathPattern "\.onpremise/"
+          --testPathIgnorePatterns "performance\.test"
