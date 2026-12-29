@@ -242,7 +242,14 @@ const downloadIpiGz = function (res) {
 };
 
 const server = http.createServer((req, res) => {
-  const parsed = new URL(req.url, `http://localhost:${PORT}`);
+  let parsed;
+  try {
+    parsed = new URL(req.url, `http://localhost:${PORT}`);
+  } catch (e) {
+    res.statusCode = 400;
+    res.end();
+    return;
+  }
   const pathName = parsed.pathname.toLowerCase();
   const query = {};
   for (const [key, value] of parsed.searchParams) {

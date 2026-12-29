@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../node_modules/', requestedPackage));
@@ -35,16 +36,13 @@ const tc = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared'))
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 
+const needsKey = needs.resourceKey(resourceKeyName, 'ip');
+
 describe('ipIntelligenceCloud', () => {
   // Process an IP address using the live cloud service and check that
-  // the country property has a value. The test fails rather than skips
-  // when no resource key is set.
-  test('process IP address', async () => {
+  // the country property has a value.
+  needs.test(needsKey, 'process IP address', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        'ip', 'the country of 8.8.8.8'));
-    }
     const pipeline = new IpIntelligencePipelineBuilder({
       resourceKey
     }).build();

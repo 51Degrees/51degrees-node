@@ -1552,11 +1552,9 @@ describe('the statuses the service can report', () => {
     expect(AutoUpdateStatus.AUTO_UPDATE_TIMEOUT).toBe('Timeout');
   });
 
-  // .NET reports this from a programmatic check with no configuration,
-  // which this service does not have, so a status nothing sets is not
-  // offered.
-  test('leave out the statuses nothing here reports', () => {
-    expect(AutoUpdateStatus.AUTO_UPDATE_NO_CONFIGURATION).toBeUndefined();
+  test('has the status of a data file that is not registered', () => {
+    expect(AutoUpdateStatus.AUTO_UPDATE_NO_CONFIGURATION)
+      .toBe('No Configuration');
   });
 });
 

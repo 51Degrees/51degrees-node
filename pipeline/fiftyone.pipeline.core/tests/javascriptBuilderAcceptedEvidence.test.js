@@ -63,7 +63,7 @@ test.each([
 test('the parameters carry only the query values the Pipeline accepts',
   async () => {
     const pipeline = new PipelineBuilder({
-      javascriptBuilderSettings: { endPoint: '/json' }
+      javascriptBuilderSettings: { endPoint: '/json', minify: false }
     })
       .add(new FlowElement({
         dataKey: 'accepting',

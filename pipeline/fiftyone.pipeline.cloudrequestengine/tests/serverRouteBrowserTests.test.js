@@ -142,7 +142,7 @@ const build = async (client, cache) => {
     cache
   });
   const pipeline = new PipelineBuilder({
-    javascriptBuilderSettings: { endPoint: '/json' }
+    javascriptBuilderSettings: { endPoint: '/json', minify: false }
   })
     .add(cloud)
     .add(new BrowserDerivedCloudEngine())

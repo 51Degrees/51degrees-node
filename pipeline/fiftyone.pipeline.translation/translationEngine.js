@@ -131,7 +131,10 @@ class TranslationEngine extends FlowElement {
       : null;
     this.languages = TranslationEngine.parseSources(sources, missing);
 
-    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(evidenceKeys);
+    // An Element accepts only the Evidence that can change its results, which
+    // none can with a fixed language.
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(
+      this.fixedLanguage === null ? evidenceKeys : []);
 
     // Advertise the distinct destination properties.
     this.properties = {};

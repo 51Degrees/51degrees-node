@@ -43,7 +43,7 @@ async function render (options, evidence) {
   // The parameters carry only the query values that a Flow Element in the
   // Pipeline accepts, so an element here accepts the one these tests use.
   const pipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: options
+    javascriptBuilderSettings: { minify: false, ...options }
   }).add(new core.FlowElement({
     dataKey: 'colour',
     evidenceKeyFilter: new core.BasicListEvidenceKeyFilter(['query.colour'])

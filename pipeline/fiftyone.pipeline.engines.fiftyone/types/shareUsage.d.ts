@@ -26,7 +26,7 @@ declare class ShareUsage extends ShareUsage_base {
      * @param {number} options.requestedPackageSize The usage element
      * will group data into single requests before sending it.
      * This setting controls the minimum number of entries before
-     * data is sent.
+     * data is sent. The default is 50, or maximumQueueSize if that is smaller.
      * If you are sharing large amounts of data, increasing this value
      * is recommended in order to reduce the overhead of sending HTTP
      * messages.

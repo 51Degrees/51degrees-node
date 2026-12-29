@@ -34,7 +34,8 @@ declare class JavaScriptBuilderElement extends FlowElement {
      * stored results of client side processing in cookies. This can also
      * be set per request, using the "query.fod-js-enable-cookies" evidence key.
      * For more details on personal data policy, see https://51degrees.com/terms/client-services-privacy-policy/?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.core-javascriptbuilder.js&utm_term=constructor
-     * @param {boolean} options.minify Whether to minify the JavaScript
+     * @param {boolean} options.minify Whether to minify the JavaScript, which
+     * is true by default
      * @throws {Error} when objName is not a valid name, or when protocol is
      * given and is not http or https
      */

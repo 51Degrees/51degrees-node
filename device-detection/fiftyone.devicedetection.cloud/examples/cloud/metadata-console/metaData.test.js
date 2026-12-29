@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const example = require(path.join(__dirname, '/metaData.js'));
 
@@ -32,17 +33,12 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 // The cloud service can drop a connection, which is not what these tests check.
 jest.retryTimes(2);
 
+const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
+
 describe('Examples', () => {
-  test('cloud metadata', async () => {
+  needs.test(needsKey, 'cloud metadata', async () => {
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-
-    if (!resourceKey) {
-      // The message names the variable that was wanted, so whoever reads
-      // the run knows what to set.
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
 
     const output = new ExampleOutput();
 

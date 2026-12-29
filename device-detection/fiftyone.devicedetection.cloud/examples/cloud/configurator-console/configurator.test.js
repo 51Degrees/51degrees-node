@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const example = require(path.join(__dirname, '/configurator.js'));
 
@@ -41,17 +42,12 @@ const CREATE_LINE = 'Some of these properties need a paid Resource Key. A ' +
   '&utm_content=fiftyone.devicedetection.cloud-examples-cloud-' +
   'configurator-console-configurator.js&utm_term=paid-resource-key';
 
+const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
+
 describe('Examples', () => {
-  test('cloud configurator', async () => {
+  needs.test(needsKey, 'cloud configurator', async () => {
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-
-    if (!resourceKey) {
-      // The message names the variable that was wanted, so whoever reads
-      // the run knows what to set.
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
 
     const output = new ExampleOutput();
 

@@ -68,13 +68,13 @@ const get = (port, urlPath) => new Promise((resolve) => {
 
 // Starts a web example from its own folder, gets one page from it once it
 // answers, and stops it. What the example wrote is returned with the page,
-// so a failure shows why.
-const getFromExample = async (file, urlPath) => {
+// so a failure shows why. The options are given to Node.js.
+const getFromExample = async (file, urlPath, nodeOptions = []) => {
   const port = await freePort();
   const env = exampleEnvironment();
   env._51DEGREES_EXAMPLE_HTTP_PORTS = String(port);
   const child = childProcess.spawn(
-    process.execPath, [path.basename(file)], {
+    process.execPath, [...nodeOptions, path.basename(file)], {
       cwd: path.dirname(file),
       env,
       stdio: ['ignore', 'pipe', 'pipe']
@@ -167,3 +167,16 @@ test('on premise flow element example gives the star sign', async () => {
   expect(page.body).toMatch(/Your starsign is libra/i);
   expectPageEndsWithFindOutMore(page.body, 'Your starsign is');
 }, TIMEOUT_MS);
+
+// The first request can come as soon as the example listens. Its data is
+// then in place, even where a read that isn't waited for takes seconds.
+test('on premise flow element example has its data for the first request',
+  async () => {
+    const response = await getFromExample(
+      path.join(EXAMPLES, 'onPremiseFlowElement.js'),
+      '/?dateOfBirth=1990-05-05',
+      ['--require', path.join(__dirname, 'slowReadFile.js')]);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toContain('Your starsign is Taurus');
+  }, TIMEOUT_MS);

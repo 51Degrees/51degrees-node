@@ -274,14 +274,20 @@ class CloudEngine extends Engine {
           AspectPropertyValue, (key) => missingReason(engine, key));
       }
 
-      const data = new AspectDataDictionary(
-        {
-          flowElement: engine,
-          contents: result
-        });
-
-      flowData.setElementData(data);
+      flowData.setElementData(engine._newElementData(result));
     });
+  }
+
+  /**
+   * Makes the Element Data for a request. An engine whose data can be read in
+   * more ways gives a class of its own.
+   *
+   * @private
+   * @param {object} contents the values, by Property key
+   * @returns {AspectDataDictionary} the Element Data
+   */
+  _newElementData (contents) {
+    return new AspectDataDictionary({ flowElement: this, contents });
   }
 
   /**

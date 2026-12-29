@@ -84,6 +84,7 @@ const getStarSign = (month, day) => {
   } else if ((month === 11 && day >= 23) || (month === 12 && day <= 21)) {
     return 'sagittarius';
   }
+  return null;
 };
 
 //! [class]
@@ -222,6 +223,11 @@ const server = http.createServer((req, res) => {
       return false;
     }
     return flowData.process().then(() => true);
+  }, function () {
+    // The request's form body can't be read.
+    res.statusCode = 400;
+    res.end();
+    return false;
   }).then(function (processed) {
     if (processed === false) {
       return;

@@ -24,6 +24,7 @@ const path = require('path');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const RequestClient = require('../requestClient');
 const keys = require('./liveCloudKeys');
+const needs = require('../../fiftyone.pipeline.engines/tests/needs');
 
 // CloudEngine does not use relative path to import module so update the module
 // lookups path here via setting of NODE_PATH environment variable.
@@ -40,8 +41,8 @@ const CloudEngine = require(cloudEnginePath);
 // engine built on the installed copy.
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 
-// These tests call the live cloud service, so each fails rather than
-// skips when no resource key is set.
+// These tests call the live cloud service, so each is skipped
+// when no resource key is set.
 const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
 
 // These tests check what the service answers, not how fast, so they wait
@@ -101,18 +102,9 @@ afterAll(() => {
   }
 });
 
-/**
- * Fails with the message for a missing key when no key is set.
- *
- * @param {string} product the product the key has to carry
- * @param {string} asksFor what the test asks the cloud service for
- */
-const requireKey = function (product, asksFor) {
-  if (!myResourceKey) {
-    throw new Error(keys.noKeyMessage(keys.RESOURCE_KEY_NAME, product,
-      asksFor));
-  }
-};
+const needsDevice = needs.resourceKey(keys.RESOURCE_KEY_NAME, 'device');
+const needsDid = needs.resourceKey(keys.RESOURCE_KEY_NAME, 'FODid',
+  'CloudV5FODiD');
 
 /**
  * Verify that cloud engine returns isMobile property in response.
@@ -120,8 +112,7 @@ const requireKey = function (product, asksFor) {
  * so any problems with that service could affect the result
  * of this test.
  */
-test('valid response', async () => {
-  requireKey('device', 'the IsMobile property of a User-Agent');
+needs.test(needsDevice, 'valid response', async () => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
     timeoutSeconds: cloudTimeoutSeconds,
@@ -147,9 +138,7 @@ test('valid response', async () => {
  * so any problems with that service could affect the result
  * of this test.
  */
-test('post with sequence evidence', async () => {
-  requireKey('device', 'device detection with sequence evidence');
-
+needs.test(needsDevice, 'post with sequence evidence', async () => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
     timeoutSeconds: cloudTimeoutSeconds,
@@ -224,9 +213,7 @@ const serverCall = async (requestedProperties, pageValues) => {
  * as 51D_BTDone. This is an integration test that uses the live cloud
  * service.
  */
-test('51Did on the call that carries the browser test answers', async () => {
-  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
-    'also needs the CloudV5FODiD product');
+needs.test(needsDid, '51Did on the call that carries the browser test answers', async () => {
   const first = await serverCall(['FODiD.IdProbGlobal']);
   const sealed = first.derived && first.derived.humanconfidence;
   if (typeof sealed !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(sealed)) {
