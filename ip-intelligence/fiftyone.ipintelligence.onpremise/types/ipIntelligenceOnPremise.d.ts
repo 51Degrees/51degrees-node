@@ -42,7 +42,8 @@ declare class IpIntelligenceOnPremise extends IpIntelligenceOnPremise_base {
      * @param {string} options.performanceProfile options are:
      * LowMemory, MaxPerformance, Balanced, BalancedTemp, HighPerformance
      * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
-     * path for changes
+     * path for changes. A changed file is loaded where it was published on a
+     * later day, in UTC, than the data in use
      * @param {number} options.concurrency defaults to the number of cpus
      * in the machine
      * @param {boolean} options.reuseTempFile Indicates that an existing temp

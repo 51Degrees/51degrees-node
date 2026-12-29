@@ -23,13 +23,15 @@
 // A programmatic update checks the file at the configured location where
 // there is no data update URL, and the Distributor's own URL with no License
 // Key counts as none. The file is loaded where it was published on a later
-// day than the data in use. An application's own URL needs no key.
+// day than the data in use. An application's own URL needs no key. A watched
+// or downloaded file is loaded by the same rule.
 
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const DataUpdateStandIn = require(path.join(ROOT, 'pipeline',
@@ -83,7 +85,7 @@ describe('a programmatic update with no License Key', () => {
 
   // Builds an engine from the file, with nothing that checks for updates on
   // its own, and gives the data file it registers.
-  const build = (dataUpdateUrl) => {
+  const build = (dataUpdateUrl, fileSystemWatcher = false) => {
     service = new DataFileUpdateService();
     const register = jest.spyOn(service, 'registerDataFile');
     new IpIntelligenceOnPremisePipelineBuilder({
@@ -92,8 +94,10 @@ describe('a programmatic update with no License Key', () => {
       shareUsage: false,
       autoUpdate: false,
       updateOnStart: false,
-      fileSystemWatcher: false,
+      fileSystemWatcher,
       dataUpdateUrl,
+      dataUpdateVerifyMd5: false,
+      dataUpdateUseUrlFormatter: false,
       createTempDataCopy: true,
       tempDataDir: folder,
       dataFileUpdateService: service
@@ -175,4 +179,55 @@ describe('a programmatic update with no License Key', () => {
       server.close();
     }
   });
+  // The three routes by which new data arrives compare the same dates.
+  test.each([
+    ['a day later', 1, AutoUpdateStatus.AUTO_UPDATE_SUCCESS],
+    ['on the same day', 0, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED],
+    ['a day earlier', -1, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED]
+  ])('gives a watched file published %s the right status',
+    async (name, days, expected) => {
+      let changed;
+      jest.spyOn(fs, 'watch').mockImplementation(
+        (watched, options, listener) => {
+          changed = listener;
+          return { close: () => {} };
+        });
+      const dataFile = build(undefined, true);
+      putInPlace(later(days));
+      const reported = new Promise((resolve) =>
+        service.once('updateComplete', resolve));
+      changed('change');
+
+      expect(await reported).toBe(expected);
+
+      expect(dataFile.getDatePublished()).toEqual(later(Math.max(days, 0)));
+    });
+
+  test.each([
+    ['a day later', 1, AutoUpdateStatus.AUTO_UPDATE_SUCCESS],
+    ['on the same day', 0, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED],
+    ['a day earlier', -1, AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED]
+  ])('gives a download published %s the right status',
+    async (name, days, expected) => {
+      const served = path.join(folder, 'served');
+      fs.copyFileSync(DATA_FILE, served);
+      DataUpdateStandIn.writePublished(served, later(days));
+      const server = http.createServer((request, response) =>
+        fs.createReadStream(served).pipe(zlib.createGzip()).pipe(response));
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      try {
+        const dataFile = build(
+          'http://127.0.0.1:' + server.address().port + '/download');
+
+        expect(await update(dataFile)).toBe(expected);
+
+        // The file on disk is replaced only by a later one.
+        expect(dataFile.getDatePublished()).toEqual(later(Math.max(days, 0)));
+        expect(DataUpdateStandIn.readPublished(file))
+          .toEqual(later(Math.max(days, 0)));
+      } finally {
+        server.closeAllConnections();
+        server.close();
+      }
+    });
 });

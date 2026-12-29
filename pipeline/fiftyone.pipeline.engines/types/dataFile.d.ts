@@ -27,7 +27,10 @@ declare class DataFile {
      * update the datafile when required
      * @param {boolean} options.fileSystemWatcher
      * whether to check the datafile's path for changes and
-     * update the connected FlowElement's data automatically
+     * update the connected FlowElement's data automatically.
+     * Where getDatePublishedFromFile is given, a changed or downloaded
+     * file is loaded where it was published on a later day, in UTC,
+     * than the data in use
      * when the file is changed in the operating system
      * @param {number} options.pollingInterval How often to poll for
      * updates to the datafile (minutes)
