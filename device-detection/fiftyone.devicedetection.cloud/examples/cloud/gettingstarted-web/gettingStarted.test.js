@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const request = require('supertest');
 
@@ -37,21 +38,16 @@ const keyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetect
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));
 
+const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
+
 describe('Examples', () => {
-  test('cloud getting started web', async () => {
+  needs.test(needsKey, 'cloud getting started web', async () => {
     // Load configuration options
     const options = JSON.parse(fs.readFileSync(path.join(__dirname, '/51d.json')));
     // Update element path with a full path
     OptionsExtension.updateElementPath(options, __dirname);
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-
-    if (!resourceKey) {
-      // The message names the variable that was wanted, so whoever reads
-      // the run knows what to set.
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
 
     OptionsExtension.setResourceKey(options, resourceKey);
 
@@ -103,15 +99,11 @@ describe('Examples', () => {
   // integration specification, and the script endpoint answers a matching
   // If-None-Match with a 304. supertest listens on a new port for each
   // request and the host is evidence, so each request names the same host.
-  test('cloud getting started web caching headers', async () => {
+  needs.test(needsKey, 'cloud getting started web caching headers', async () => {
     const options = JSON.parse(fs.readFileSync(path.join(__dirname, '/51d.json')));
     OptionsExtension.updateElementPath(options, __dirname);
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
     OptionsExtension.setResourceKey(options, resourceKey);
     example.setPipeline(options);
 

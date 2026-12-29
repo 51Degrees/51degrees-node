@@ -31,6 +31,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const ROOT = path.join(__dirname, '..', '..', '..');
 const DataUpdateStandIn = require(path.join(ROOT, 'pipeline',
@@ -120,8 +121,7 @@ const removeFolder = (folder) => {
 };
 
 describe('the product read from the header of a data file', () => {
-  test.each(DATA_FILES)('is %s\'s own product', (name, file, product) => {
-    expect(fs.existsSync(file)).toBe(true);
+  needs.testEachFile(DATA_FILES)('is %s\'s own product', (name, file, product) => {
     const engine = registeredDataFile(file).flowElement;
 
     expect(engine.swigWrapper.EngineIpiSwig.getProductFromFile(file))
@@ -157,10 +157,9 @@ describe('the product the data update service asks for', () => {
   // ask for the product in its header. The stand-in serves a copy of the
   // file with its published date moved on a day, which the engine then
   // loads.
-  test.each(SERVED_FILES)(
+  needs.testEachFile(SERVED_FILES)(
     'with no engine is the product in the header of the %s data file ' +
     'on start-up', async (name, file, product) => {
-      expect(fs.existsSync(file)).toBe(true);
       const served = path.join(folder, 'served.ipi');
       fs.copyFileSync(file, served);
       const newer = new Date(
@@ -206,10 +205,9 @@ describe('the product the data update service asks for', () => {
     expect(dataFile.flowElement.engine).toBeUndefined();
   });
 
-  test.each(DATA_FILES)(
+  needs.testEachFile(DATA_FILES)(
     'is the product of the engine once it has loaded the %s data file',
     (name, file, product) => {
-      expect(fs.existsSync(file)).toBe(true);
       const dataFile = registeredDataFile(file);
       expect(dataFile.flowElement.engine).toBeDefined();
       dataFile.getProductFromFile = jest.fn(() => 'IPIV4Other');

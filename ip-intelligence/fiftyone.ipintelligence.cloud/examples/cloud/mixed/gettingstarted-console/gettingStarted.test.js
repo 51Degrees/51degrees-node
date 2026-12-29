@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../../../../node_modules/', requestedPackage));
@@ -47,14 +48,11 @@ const CloudRequestEngine =
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 
+const needsKey = needs.resourceKey(resourceKeyName, 'ip', 'device');
+
 describe('Examples', () => {
-  test('cloud mixed getting started', async () => {
+  needs.test(needsKey, 'cloud mixed getting started', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        ['ip', 'device'], 'IP Intelligence and device detection ' +
-        'properties of four requests'));
-    }
     const cloud = new CloudRequestEngine({ resourceKey });
     await keyUtils.requireProduct(cloud, 'ip');
     await keyUtils.requireProduct(cloud, 'device');
