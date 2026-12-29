@@ -25,6 +25,7 @@ const net = require('net');
 const dns = require('dns');
 
 const { addressRefused, isGloballyReachableAddress } = require('./addressSafety');
+const TimedOut = require('./timedOut');
 
 /**
  * The HTTP client the element uses where a host supplies none, so an element
@@ -192,14 +193,14 @@ function performGet (requestOptions, request, lookup, background) {
 
     clientRequest.on('error', (error) => settle(reject, error));
     clientRequest.on('timeout', () => {
-      clientRequest.destroy(new Error('the request timed out'));
+      clientRequest.destroy(new TimedOut('the request timed out'));
     });
     // The socket timeout above measures idleness only, so a response that
     // keeps the socket busy without ending would hold it open. A total
     // deadline destroys the request whatever it is doing, so a fetch cannot
     // outlast its timeout and hold its slot in the cache.
     deadlineTimer = setTimeout(() => {
-      clientRequest.destroy(new Error('the request timed out'));
+      clientRequest.destroy(new TimedOut('the request timed out'));
     }, requestOptions.timeout);
     if (background) {
       deadlineTimer.unref();

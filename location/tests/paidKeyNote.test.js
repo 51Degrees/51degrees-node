@@ -49,8 +49,9 @@ const {
 
 const EXAMPLES_DIR = path.join(__dirname, '..', 'examples');
 const ExampleUtils = require(path.join(EXAMPLES_DIR, 'exampleUtils.js'));
-const { nodeOptions, portVariables, portOf } = require(path.join(__dirname,
-  '../../pipeline/fiftyone.pipeline.core/tests/exampleProcess'));
+const { nodeOptions, portVariables, portOf, outputWith } = require(
+  path.join(__dirname,
+    '../../pipeline/fiftyone.pipeline.core/tests/exampleProcess'));
 
 // The stand-in runs an example from a folder given relative to the Device
 // Detection cloud examples.
@@ -295,11 +296,13 @@ const fetchPage = async (keyAnswers) => {
   Object.assign(env, portVariables);
   const child = childProcess.spawn(process.execPath,
     [...nodeOptions, 'webIntegration.js'],
-    { cwd: EXAMPLES_DIR, env, stdio: ['ignore', 'ignore', 'pipe', 'ipc'] });
+    { cwd: EXAMPLES_DIR, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   try {
-    return await get(`http://127.0.0.1:${await portOf(child)}/`);
+    const port = await portOf(child);
+    await outputWith(child, 'Server listening on port');
+    return await get(`http://127.0.0.1:${port}/`);
   } catch (error) {
     // What the example printed explains why the page did not come back.
     error.message += `\n${stderr}`;

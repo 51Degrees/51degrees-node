@@ -22,6 +22,7 @@
 
 const { EventEmitter } = require('events');
 const { createHttpsClient, checkedLookup } = require('../httpsClient');
+const TimedOut = require('../timedOut');
 
 // A stand-in for https.request that plays a scripted response, so the client's
 // own logic is tested with no network.
@@ -164,7 +165,7 @@ describe('The HTTPS client', () => {
     const client = createHttpsClient({
       request: fakeRequest({ emitTimeout: true })
     });
-    await expect(client.get(GET)).rejects.toThrow();
+    await expect(client.get(GET)).rejects.toBeInstanceOf(TimedOut);
   });
 
   test('abandons a response that never finishes, after the total deadline',
@@ -191,7 +192,8 @@ describe('The HTTPS client', () => {
         return request;
       };
       const client = createHttpsClient({ request: dripRequest });
-      await expect(client.get({ ...GET, timeout: 40 })).rejects.toThrow();
+      await expect(client.get({ ...GET, timeout: 40 }))
+        .rejects.toBeInstanceOf(TimedOut);
     });
 
   test('rejects a connection failure', async () => {
