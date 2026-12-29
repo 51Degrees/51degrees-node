@@ -72,7 +72,8 @@ const needs = {
   file: (...files) => ({
     missing: files.some((file) => fs.existsSync(file))
       ? ''
-      : `no ${path.basename(files[0])}`,
+      : `no ${[...new Set(files.map((file) => path.basename(file)))]
+        .join(' or ')}`,
     fix: `put the file at ${files.join(' or ')}`
   }),
 
