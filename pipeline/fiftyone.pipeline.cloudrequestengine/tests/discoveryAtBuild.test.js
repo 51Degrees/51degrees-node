@@ -239,6 +239,16 @@ describe('buildAsync', () => {
       expect(consoleError).not.toHaveBeenCalled();
     });
 
+  test('fails with the text of an error the request client throws itself',
+    async () => {
+      const client = new CountingClient();
+      client.get = () => { throw new Error('No client.'); };
+      const error = await builderFor(engineFor(client)).buildAsync()
+        .then(() => undefined, (e) => e);
+      expect(error.message).toContain('No client.');
+      error.errors.forEach((one) => expect(one).toBeInstanceOf(Error));
+    });
+
   test('fails on a 4xx answer that arrived before the build', async () => {
     const engine = engineFor(new CountingClient(2, REFUSED));
     await settle();

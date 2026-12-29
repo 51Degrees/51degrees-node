@@ -41,7 +41,14 @@ declare class DataFile {
      * @param {boolean} options.download should the datafile be
      * downloaded or stored in memory
      * @param {Function} options.getDatePublished function for getting
-     * the published date of the datafile
+     * the published date of the data in use, or undefined where none has been
+     * loaded yet
+     * @param {function(string): Date} [options.getDatePublishedFromFile]
+     * reads the published date in the header of the datafile at a path without
+     * loading the file, and throws where it cannot
+     * @param {boolean} [options.noKeyForUpdates] whether the update url is one
+     * that needs a license key and there is none. Nothing is then requested
+     * from it, as if there was no update url
      * @param {Function} options.getNextUpdate function for getting the
      * next available update from the datafile
      * @param {boolean} options.verifyIfModifiedSince whether to check
@@ -65,7 +72,7 @@ declare class DataFile {
      * worked or not
      *
      */
-    constructor({ flowElement, identifier, updateURLParams, tempDataDirectory, createTempDataCopy, data, path, autoUpdate, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, verifyMD5, decompress, download, getDatePublished, getNextUpdate, verifyIfModifiedSince, updateOnStart, isRegistered, refresh, refreshAsync, onUpdateComplete }: {
+    constructor({ flowElement, identifier, updateURLParams, tempDataDirectory, createTempDataCopy, data, path, autoUpdate, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, verifyMD5, decompress, download, getDatePublished, getDatePublishedFromFile, noKeyForUpdates, getNextUpdate, verifyIfModifiedSince, updateOnStart, isRegistered, refresh, refreshAsync, onUpdateComplete }: {
         flowElement: FlowElement;
         identifier: string;
         updateURLParams: object;
@@ -81,6 +88,8 @@ declare class DataFile {
         decompress: boolean;
         download: boolean;
         getDatePublished: Function;
+        getDatePublishedFromFile?: (arg0: string) => Date;
+        noKeyForUpdates?: boolean;
         getNextUpdate: Function;
         verifyIfModifiedSince: boolean;
         updateOnStart: boolean;
@@ -104,6 +113,8 @@ declare class DataFile {
     decompress: boolean;
     download: boolean;
     getDatePublished: Function;
+    getDatePublishedFromFile: (arg0: string) => Date;
+    noKeyForUpdates: boolean;
     getNextUpdate: Function;
     verifyIfModifiedSince: boolean;
     updateOnStart: boolean;

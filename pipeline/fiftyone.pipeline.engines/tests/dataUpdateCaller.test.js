@@ -110,6 +110,13 @@ const rejection = (promise) => promise.then(
   (value) => { throw new Error('Not rejected, but gave ' + value); },
   (error) => error);
 
+// The dates of a data file whose file at the path was published this many days
+// after the data in use.
+const dated = (days) => ({
+  getDatePublished: () => new Date(Date.UTC(2026, 0, 1)),
+  getDatePublishedFromFile: () => new Date(Date.UTC(2026, 0, 1 + days))
+});
+
 describe('checkForUpdate', () => {
   test('gives success once the new data is in place', async () => {
     const { service, errors, reported } = watchedService();
@@ -126,11 +133,43 @@ describe('checkForUpdate', () => {
     expect(await service.checkForUpdate(
       standIn({ updateUrl: await answerWith(304) })))
       .toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
-    expect(await service.checkForUpdate(standIn({})))
+    // With no update URL the file at the path is checked.
+    expect(await service.checkForUpdate(standIn(dated(0))))
       .toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
     expect(reported).toEqual([AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
       AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED]);
   });
+
+  test('loads a later file at the path where there is no update URL',
+    async () => {
+      const { service, reported } = watchedService();
+      const refresh = jest.fn();
+      expect(await service.checkForUpdate(
+        standIn({ ...dated(1), refresh })))
+        .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(reported).toEqual([AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+    });
+
+  test.each([
+    ['does not open', () => ({ path: path.join(folder, 'missing') }),
+      'AUTO_UPDATE_REFRESH_FAILED', /^An error occurred when applying a data /],
+    ['has no date to read', () => ({
+      getDatePublishedFromFile: () => { throw new Error('no header'); }
+    }), 'AUTO_UPDATE_UNKNOWN_ERROR',
+    /^An error occurred when reading the header of a new data file for /]
+  ])('rejects where the file at the path %s, and logs nothing',
+    async (name, options, status, message) => {
+      const { service, errors, reported } = watchedService();
+      const error = await rejection(service.checkForUpdate(
+        standIn({ ...dated(1), ...options() })));
+      expect(error).toBeInstanceOf(DataUpdateError);
+      expect(error.status).toBe(AutoUpdateStatus[status]);
+      expect(error.message).toMatch(message);
+      expect(error.cause.message).toEqual(expect.any(String));
+      expect(reported).toEqual([AutoUpdateStatus[status]]);
+      expect(errors).toEqual([]);
+    }, FAILED_REFRESH_TEST_MS);
 
   test('gives no configuration, and reports nothing, for a data file that ' +
     'is not registered', async () => {
@@ -328,7 +367,8 @@ describe('checkForUpdate', () => {
   test('gives in progress while another check runs, and a check a callback ' +
     'starts has its own result', async () => {
     const { service } = watchedService();
-    const dataFile = standIn({ updateUrl: await answerWith(403) });
+    const dataFile = standIn(
+      { ...dated(0), updateUrl: await answerWith(403) });
     let second;
     service.once('updateComplete', () => {
       dataFile.updateUrl = undefined;
@@ -670,6 +710,79 @@ describe('the update on start-up', () => {
         await builds[1].ended;
         clearTimeout(timer);
       });
+  });
+
+  // The build that fails sets the timer again for the running Pipeline.
+  test('goes on where a build fails while the shared data file is checked',
+    async () => {
+      // The first check is answered, and the second waits.
+      const notModified = (response) => {
+        response.statusCode = 304;
+        response.end();
+      };
+      let answer = notModified;
+      const engine = engineFor(
+        await serve((request, response) => answer(response)),
+        { autoUpdate: true });
+      const running = await builderFor(engine).buildAsync();
+      const { dataFile } = engine;
+      clearTimeout(dataFile.pollingTimer);
+      dataFile.pollingTimer = undefined;
+      const asked = new Promise((resolve) => { answer = resolve; });
+      const refused = engineFor(await answerWith(403));
+      refused.dataKey = 'refused';
+      await rejection(builderFor(engine).add(refused).buildAsync());
+
+      notModified(await asked);
+      while (dataFile.updating) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const checks = jest.spyOn(running.dataFileUpdateService,
+        'updateDataFile').mockImplementation(() => {});
+      const timer = dataFile.pollingTimer;
+      expect(timer).toBeDefined();
+      timer._onTimeout();
+      clearTimeout(timer);
+      expect(checks).toHaveBeenCalledTimes(1);
+    });
+
+  test('watches a data file once however often it is registered', async () => {
+    const watch = jest.spyOn(fs, 'watch');
+    const engine = engineFor('http://192.0.2.1/data',
+      { updateOnStart: false, fileSystemWatcher: true });
+    const service = new DataFileUpdateService();
+    const { dataFile } = engine;
+    service.registerDataFile(dataFile);
+    service.registerDataFile(dataFile);
+    expect(watch).toHaveBeenCalledTimes(1);
+    watch.mock.results.forEach(({ value }) => value.close());
+  });
+
+  test.each([
+    ['its path has changed', (dataFile) => {
+      dataFile.path = path.join(folder, 'other.dat');
+      fs.writeFileSync(dataFile.path, 'version 1');
+    }],
+    ['another file is at its path', (dataFile) => {
+      const other = path.join(folder, 'other.dat');
+      fs.writeFileSync(other, 'version 1');
+      fs.renameSync(other, dataFile.path);
+    }]
+  ])('watches a data file anew where %s', (name, change) => {
+    const watch = jest.spyOn(fs, 'watch');
+    const engine = engineFor('http://192.0.2.1/data',
+      { updateOnStart: false, fileSystemWatcher: true });
+    const service = new DataFileUpdateService();
+    const { dataFile } = engine;
+    service.registerDataFile(dataFile);
+    const [{ value: first }] = watch.mock.results;
+    const closed = jest.spyOn(first, 'close');
+    change(dataFile);
+    service.registerDataFile(dataFile);
+    expect(watch.mock.calls.map(([file]) => file).slice(1))
+      .toEqual([dataFile.path]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    watch.mock.results[1].value.close();
   });
 
   test('leaves no timer where the build itself throws', async () => {

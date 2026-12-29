@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 // Checks the data update service against the Data update page of the
-// pipeline specification, which sets the If-Modified-Since fallback, when
+// pipeline specification, which sets the If-Modified-Since header, when
 // the first check is made, programmatic update of a memory data file and
 // the log messages.
 
@@ -244,7 +244,7 @@ describe('If-Modified-Since', () => {
     expect(header).toBe('Mon, 01 Jun 2026 12:00:00 GMT');
   });
 
-  test('is the file last modified time when there is no published date',
+  test('is not sent when there is no published date',
     async () => {
       const header = await check(standInDataFile({
         path: file,
@@ -252,22 +252,55 @@ describe('If-Modified-Since', () => {
           throw new Error('The data file has no published date.');
         }
       }));
-      expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+      expect(header).toBeUndefined();
     });
 
-  test('is the file last modified time when the published date is not a ' +
-    'date', async () => {
+  test('is not sent when the published date is not a date', async () => {
     const header = await check(standInDataFile({
       path: file,
       getDatePublished: () => new Date(NaN)
     }));
-    expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+    expect(header).toBeUndefined();
   });
 
-  test('is the file last modified time when there is no way to get a ' +
-    'published date', async () => {
-    const header = await check(standInDataFile({ path: file }));
-    expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+  test('is not sent when there is no way to get a published date',
+    async () => {
+      const header = await check(standInDataFile({ path: file }));
+      expect(header).toBeUndefined();
+    });
+
+  test('is the date in the header of the file when no data is loaded',
+    async () => {
+      const read = jest.fn(() => new Date(Date.UTC(2026, 4, 2)));
+      const header = await check(standInDataFile({
+        path: file,
+        getDatePublished: () => undefined,
+        getDatePublishedFromFile: read
+      }));
+      expect(header).toBe('Sat, 02 May 2026 00:00:00 GMT');
+      expect(read).toHaveBeenCalledWith(file);
+    });
+
+  test('is not sent when no data is loaded and the header of the file ' +
+    'cannot be read', async () => {
+    const header = await check(standInDataFile({
+      path: file,
+      getDatePublished: () => undefined,
+      getDatePublishedFromFile: () => {
+        throw new Error('The file is not a data file.');
+      }
+    }));
+    expect(header).toBeUndefined();
+  });
+
+  // The date in the file at the path is not that of the data in use.
+  test('is not sent when the loaded data has no published date', async () => {
+    const header = await check(standInDataFile({
+      path: file,
+      getDatePublished: () => new Date(0),
+      getDatePublishedFromFile: () => new Date(Date.UTC(2026, 4, 2))
+    }));
+    expect(header).toBeUndefined();
   });
 
   test('is not sent when there is no published date and no file',
@@ -1577,7 +1610,8 @@ describe('every check is reported', () => {
         path: file,
         tempDataDirectory: folder,
         updateUrl: undefined,
-        getDatePublished: () => new Date(Date.now() + DayMilliseconds)
+        getDatePublished: () => new Date(Date.now() + DayMilliseconds),
+        getDatePublishedFromFile: () => new Date()
       });
       const done = completed(service);
       service.updateDataFile(dataFile);
@@ -1598,6 +1632,185 @@ describe('every check is reported', () => {
       service.updateDataFile(dataFile);
       expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
     });
+});
+
+// A programmatic update downloads where there is an update URL, and
+// otherwise checks the file at the path.
+describe('a programmatic update', () => {
+  const Loaded = Date.UTC(2026, 5, 10);
+  let folder;
+  let file;
+  let remote;
+
+  beforeEach(async () => {
+    folder = newFolder();
+    file = path.join(folder, 'data.dat');
+    fs.writeFileSync(file, 'version 1');
+    remote = await serve(304, '');
+  });
+
+  afterEach(() => {
+    stop(remote.server);
+    jest.restoreAllMocks();
+  });
+
+  // Checks a data file with the options given, and resolves with the
+  // status, the number of refreshes and the errors logged.
+  const check = async (options, automatic) => {
+    const { service, logs } = loggingService();
+    const refresh = jest.fn();
+    const dataFile = standInDataFile({
+      path: file,
+      tempDataDirectory: folder,
+      updateUrl: undefined,
+      getDatePublished: () => new Date(Loaded),
+      refresh,
+      ...options
+    });
+    const done = completed(service);
+    service.updateDataFile(dataFile, automatic);
+    const status = await done;
+    expect(dataFile.updating).toBe(false);
+    return {
+      status,
+      refreshes: refresh.mock.calls.length,
+      errors: logs.filter((log) => log.level === 'error')
+        .map((log) => log.message)
+    };
+  };
+
+  const published = (offset) => ({
+    getDatePublishedFromFile: () => new Date(Loaded + offset)
+  });
+
+  test('requests new data from the update URL with autoUpdate off',
+    async () => {
+      const result = await check({
+        updateUrl: remote.url, ...published(DayMilliseconds)
+      });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+      expect(result.refreshes).toBe(0);
+      expect(remote.requests.length).toBe(1);
+    });
+
+  test('loads a later file in place where there is no update URL',
+    async () => {
+      const read = jest.fn(() => new Date(Loaded + DayMilliseconds));
+      expect(await check({ getDatePublishedFromFile: read })).toEqual({
+        status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, refreshes: 1, errors: []
+      });
+      expect(read).toHaveBeenCalledWith(file);
+    });
+
+  test('loads a later file in place, and requests nothing, where the ' +
+    'update URL needs a License Key and there is none', async () => {
+    const result = await check({
+      updateUrl: remote.url,
+      noKeyForUpdates: true,
+      ...published(DayMilliseconds)
+    });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(result.refreshes).toBe(1);
+    expect(remote.requests.length).toBe(0);
+  });
+
+  test.each([
+    ['on the same day', DayMilliseconds - 1],
+    ['a day earlier', -DayMilliseconds]
+  ])('does not load a file published %s', async (name, offset) => {
+    expect(await check(published(offset))).toEqual({
+      status: AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+      refreshes: 0,
+      errors: []
+    });
+  });
+
+  test.each([
+    ['the engine has no way to read a date from a file', {}],
+    ['the loaded data has no published date', {
+      getDatePublished: () => {
+        throw new Error('The data file has no published date.');
+      },
+      ...published(0)
+    }],
+    ['the engine has loaded no data', {
+      getDatePublished: () => undefined, ...published(0)
+    }]
+  ])('loads the file where %s', async (name, options) => {
+    const result = await check(options);
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(result.refreshes).toBe(1);
+  });
+
+  test.each([
+    ['cannot be read', () => {
+      throw new Error('The file is not a data file.');
+    }, 'The file is not a data file.'],
+    ['has no date', () => new Date(0), 'has no published date.']
+  ])('reports a file whose header %s once, after 10 tries',
+    async (name, read, cause) => {
+      const tried = jest.fn(read);
+      const result = await check({ getDatePublishedFromFile: tried });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
+      expect(result.refreshes).toBe(0);
+      expect(tried).toHaveBeenCalledTimes(RefreshTries);
+      expect(result.errors.length).toBe(1);
+      expect(result.errors[0]).toContain('Error during check for data ' +
+        'update. Error detail: An error occurred when reading the header ' +
+        "of a new data file for engine 'TestEngine' after 10 tries.");
+      expect(result.errors[0]).toContain(cause);
+    }, FailedRefreshTestMilliseconds);
+
+  test('loads a file whose header is complete on a later try', async () => {
+    let tries = 0;
+    const result = await check({
+      getDatePublishedFromFile: () => {
+        if (++tries < 3) {
+          throw new Error('The file is shorter than its header.');
+        }
+        return new Date(Loaded + DayMilliseconds);
+      }
+    });
+    expect(result).toEqual({
+      status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, refreshes: 1, errors: []
+    });
+  });
+
+  test('reports a file that cannot be opened as a failed refresh',
+    async () => {
+      const read = jest.fn();
+      const result = await check({
+        path: path.join(folder, 'missing.dat'), getDatePublishedFromFile: read
+      });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+      expect(result.refreshes).toBe(0);
+      expect(read).not.toHaveBeenCalled();
+      expect(result.errors.length).toBe(1);
+      expect(result.errors[0]).toContain('An error occurred when applying a ' +
+        "data update to engine 'TestEngine' after 10 tries.");
+    }, FailedRefreshTestMilliseconds);
+
+  test('reports a refresh from the file that failed', async () => {
+    const result = await check({
+      refresh: () => { throw new Error('bad data'); },
+      ...published(DayMilliseconds)
+    });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+    expect(result.errors.length).toBe(1);
+  }, FailedRefreshTestMilliseconds);
+
+  test('has nothing to do where the data is held in memory', async () => {
+    const result = await check({ path: undefined });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+    expect(result.refreshes).toBe(0);
+  });
+
+  test('is the only check that looks at the file in place', async () => {
+    const read = jest.fn();
+    const result = await check({ getDatePublishedFromFile: read }, true);
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+    expect(read).not.toHaveBeenCalled();
+  });
 });
 
 // An unexpected error anywhere in a check is logged in the words .NET uses

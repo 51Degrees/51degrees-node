@@ -91,6 +91,27 @@ function startUpEnded (pipeline, succeeded) {
 }
 
 /**
+ * Makes the list that a builder collects start-up promises in. Each promise
+ * is handled as it is added, because one that nothing handles ends the
+ * process, and Flow Elements may add one at any time during the build.
+ *
+ * @returns {{tasks: Array<Promise>, failed: Promise}} the list, and a promise
+ * that is rejected with the first failure of any promise added to it
+ */
+function startUpList () {
+  const tasks = [];
+  let fail;
+  const failed = new Promise((resolve, reject) => { fail = reject; });
+  // Where the build itself throws, nothing waits for this one.
+  failed.catch(() => {});
+  tasks.push = (...added) => {
+    added.forEach((task) => Promise.resolve(task).catch(fail));
+    return Array.prototype.push.apply(tasks, added);
+  };
+  return { tasks, failed };
+}
+
+/**
  * Builds a Pipeline and waits for its Flow Elements to start.
  *
  * @param {PipelineBuilder} builder the builder
@@ -99,14 +120,12 @@ function startUpEnded (pipeline, succeeded) {
  * failed to start
  */
 async function whenStarted (builder, build) {
-  const tasks = [];
+  const { tasks, failed } = startUpList();
   let pipeline;
   startUpTasksOf.set(builder, tasks);
   try {
     pipeline = build();
   } catch (e) {
-    // The build has failed already, so what had started is not waited for.
-    tasks.forEach((task) => task.catch(() => {}));
     if (tasks.pipeline) {
       startUpEnded(tasks.pipeline, false);
     }
@@ -120,9 +139,12 @@ async function whenStarted (builder, build) {
     for (let from = 0; from < tasks.length;) {
       const waiting = tasks.slice(from);
       from = tasks.length;
-      await Promise.all(waiting);
+      await Promise.race([Promise.all(waiting), failed]);
     }
     succeeded = true;
+    // Nothing waits for a promise added from here on, so its failure is left
+    // to whoever adds it.
+    delete tasks.push;
   } finally {
     startUpEnded(pipeline, succeeded);
   }
