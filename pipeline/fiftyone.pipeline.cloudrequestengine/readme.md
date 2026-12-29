@@ -220,6 +220,16 @@ shows the whole flow. Its server reads a passive level through the same
 Pipeline, and only with a License Key, as a call with the Resource Key
 alone gets a sealed result.
 
+## When the request fails
+
+The error is in `flowData.errors` under `cloud`. A cloud engine such as `device`
+then has no Element Data, and reading it throws an error that says the cloud
+request failed. `flowData.tryGet('device')` gives `undefined`.
+
+If it was discovery that failed, the same error is under each cloud engine's own
+key too, such as `flowData.errors.device`. That copy is deprecated, so read
+`flowData.errors.cloud`.
+
 ## Installation
 
 ```

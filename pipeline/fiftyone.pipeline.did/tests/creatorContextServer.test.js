@@ -36,7 +36,7 @@ const { redeemRoute } = require('../examples/creator-context-web/server');
 const {
   FodId, RedeemResult, DidNotSupportedError, DidArgumentError, DidClientError
 } = require('../index');
-const { nodeOptions, portVariables, portOf } =
+const { nodeOptions, portVariables, portOf, outputWith } =
   require('../../fiftyone.pipeline.core/tests/exampleProcess');
 const { canonicalPayload, envelopeBase64 } = require('./envelope');
 
@@ -260,7 +260,7 @@ describe('creator context example endpoint', () => {
         _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
         ...portVariables
       }),
-      stdio: ['ignore', 'ignore', 'ignore', 'ipc']
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     try {
       return await get('http://127.0.0.1:' + await portOf(child) + '/');
@@ -278,21 +278,11 @@ describe('creator context example endpoint', () => {
         _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
         ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'pipe']
     });
-    let output = '';
+    let output;
     try {
-      await new Promise((resolve, reject) => {
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('51Did demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
+      output = await outputWith(child, '51Did demo on');
     } finally {
       child.kill();
     }

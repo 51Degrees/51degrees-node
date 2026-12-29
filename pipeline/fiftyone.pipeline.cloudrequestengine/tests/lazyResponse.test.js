@@ -176,8 +176,7 @@ describe('The Cloud Request Engine response', () => {
       await processing;
       expect(Object.keys(flowData.errors)).toEqual(['cloud']);
       expect(flowData.errors.cloud).toBe(engine.errors);
-      expect(() => flowData.device.get('ismobile'))
-        .toThrow('an upstream cloud request failed');
+      expect(() => flowData.device).toThrow();
     });
 
   test('that fails is not cached', async () => {

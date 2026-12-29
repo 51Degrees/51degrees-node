@@ -63,7 +63,7 @@ test('missing property service - invalid resource key', done => {
   pipeline.suppressProcessExceptions = true;
   flowData.process().then(function () {
     let errorFound = false;
-    const error = flowData.errors.cloud[0];
+    const error = flowData.errors.CloudEngineBase[0];
     errorFound = error.message.includes(testResourceKey) &&
     error.message.includes('could not be read as a valid resource key');
     expect(errorFound).toBe(true);

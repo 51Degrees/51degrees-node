@@ -352,8 +352,9 @@ describe('a server that never answers', () => {
     for (const run of runs) {
       expect(cloudError(run))
         .toContain('did not complete its answer within 2 seconds');
-      // The cloud engine adds no error of its own, without asking again.
-      expect(Object.keys(run.flowData.errors)).toEqual(['cloud']);
+      // The cloud engine gives the same failure, without asking again.
+      expect(run.flowData.errors.device)
+        .toBe(run.flowData.errors.cloud);
     }
     // Both of the attempt's requests are closed.
     await until(() => server.open() === 0);

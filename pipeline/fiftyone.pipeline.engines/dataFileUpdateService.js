@@ -656,7 +656,8 @@ const watchedPaths = function (file) {
 /**
  * Tells the files at some paths from any others. A watcher stays with the
  * file it was started on, so a file that has been put in the place of another
- * needs a new one, even though the path is the same.
+ * needs a new one, even though the path is the same. A file system can give a
+ * new file the number of one just deleted, so the time it was made counts too.
  *
  * @param {Array<string>} files the paths
  * @returns {string} the same text for as long as the files are the same
@@ -664,8 +665,8 @@ const watchedPaths = function (file) {
 const identityOf = function (files) {
   return JSON.stringify(files.map((file) => {
     try {
-      const { dev, ino } = fs.statSync(file, { bigint: true });
-      return [file, String(dev), String(ino)];
+      const { dev, ino, birthtimeNs } = fs.statSync(file, { bigint: true });
+      return [file, String(dev), String(ino), String(birthtimeNs)];
     } catch (e) {
       // fs.watch gives the error of a file that can't be watched.
       return [file];

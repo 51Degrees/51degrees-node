@@ -129,13 +129,15 @@ export class Fetcher {
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds of the monotonic clock.
      * @returns {Promise<{card: (object|null), reason: (string|null),
-     * tried: boolean}>} The card, or null and the reason it could not be read, and
-     * whether a fetch of it was tried.
+     * tried: boolean, thrown: (boolean|undefined)}>} The card, or null and the
+     * reason it could not be read, whether a fetch of it was tried, and whether
+     * the reason is the text of an error.
      */
     readCard(url: string, deadline: number): Promise<{
         card: (object | null);
         reason: (string | null);
         tried: boolean;
+        thrown: (boolean | undefined);
     }>;
     /**
      * Read the addresses of the agent cards a registry lists. A registry is a

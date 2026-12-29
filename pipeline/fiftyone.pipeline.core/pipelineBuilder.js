@@ -83,6 +83,11 @@ const startUpTasksOf = new WeakMap();
  * @param {boolean} succeeded true where the caller is given the Pipeline
  */
 function startUpEnded (pipeline, succeeded) {
+  if (!succeeded && pipeline.startUpTasks) {
+    // Nothing waits any more, and only push has handled what it added.
+    pipeline.startUpTasks.forEach(
+      (task) => Promise.resolve(task).catch(() => {}));
+  }
   pipeline.startUpTasks = undefined;
   const service = pipeline.dataFileUpdateService;
   if (service && typeof service.buildEnded === 'function') {

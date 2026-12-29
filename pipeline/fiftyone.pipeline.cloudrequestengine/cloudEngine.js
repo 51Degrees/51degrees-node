@@ -25,7 +25,6 @@ const engines = require('fiftyone.pipeline.engines');
 const core = require('fiftyone.pipeline.core');
 const errorMessages = require('./errorMessages');
 const humanConfidence = require('./humanConfidence');
-const FailedRequestPropertyService = require('./failedRequestPropertyService');
 const Engine = engines.Engine;
 const AspectDataDictionary = engines.AspectDataDictionary;
 const AspectPropertyValue = core.AspectPropertyValue;
@@ -35,9 +34,7 @@ const BasicListEvidenceKeyFilter = core.BasicListEvidenceKeyFilter;
  * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  * @typedef {import('fiftyone.pipeline.core').FlowElement} FlowElement
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
- * @typedef {import('fiftyone.pipeline.core').ElementData} ElementData
  * @typedef {import('./cloudRequestEngine')} CloudRequestEngine
- * @typedef {import('fiftyone.pipeline.engines').MissingPropertyService} MissingPropertyService
  */
 
 /**
@@ -169,7 +166,7 @@ class CloudEngine extends Engine {
   /**
    * Waits for the Cloud Request Engine's raw JSON response. A failed
    * request is recorded once, as the Cloud Request Engine's error, and
-   * gives undefined, so the cloud engine adds no values and no error of its
+   * gives undefined, so the cloud engine adds no data and no error of its
    * own.
    *
    * @param {FlowData} flowData the Flow Data being processed
@@ -211,6 +208,17 @@ class CloudEngine extends Engine {
    */
   processInternal (flowData) {
     const engine = this;
+
+    // Where the Cloud Request Engine failed before it added its data, such
+    // as when its discovery failed, that failure is this engine's too,
+    // rather than a reason to ask for discovery again. The copy of the
+    // failure under this engine's own key in flowData.errors is deprecated.
+    // Read it under the Cloud Request Engine's key, which is cloud.
+    const request = engine._cloudRequestEngine;
+    if (request && flowData.tryGet(request.dataKey) === undefined &&
+      flowData.errors && flowData.errors[request.dataKey] !== undefined) {
+      return Promise.reject(flowData.errors[request.dataKey]);
+    }
 
     return engine.ready().then(function () {
       return engine.readResponse(flowData);
@@ -273,100 +281,66 @@ class CloudEngine extends Engine {
   }
 
   /**
+   * Why there is no Element Data where the cloud request failed.
+   *
+   * @param {FlowData} flowData the Flow Data that was read
+   * @returns {string | undefined} the reason, or undefined where the request
+   * did not fail
+   */
+  missingDataReason (flowData) {
+    const request = this._cloudRequestEngine;
+    return request !== undefined && flowData.errors &&
+      flowData.errors[request.dataKey] !== undefined
+      ? errorMessages.noDataRequestFailed
+      : undefined;
+  }
+
+  /**
    * Makes the Element Data for a request. An engine whose data can be read in
    * more ways gives a class of its own.
    *
-   * @protected
+   * @private
    * @param {object} contents the values, by Property key
-   * @param {MissingPropertyService} [missingPropertyService] says why a
-   * Property is missing, where the default isn't right
-   * @returns {ElementData} the Element Data
+   * @returns {AspectDataDictionary} the Element Data
    */
-  _newElementData (contents, missingPropertyService) {
-    return new AspectDataDictionary(
-      { flowElement: this, contents, missingPropertyService });
+  _newElementData (contents) {
+    return new AspectDataDictionary({ flowElement: this, contents });
   }
 
   /**
    * Processes every request without a cache. A cache set on the engine
    * since it was made is dropped, with the warning logged to the Pipeline,
-   * and never read from or stored in. A failed request is recorded once, as
-   * the Cloud Request Engine's error, and this engine adds no error of its
-   * own. Its Element Data then holds no values, and a read of a Property says
-   * that the cloud request failed. For the derived element on a request that
-   * carries a sealed Human Confidence result, that data gives HumanConfidence
-   * Medium and HumanConfidenceSource no value, with a message that says why,
-   * as it does wherever there is no response to read.
+   * and never read from or stored in. For the derived element on a request
+   * that carries a sealed Human Confidence result, gives HumanConfidence
+   * Medium and HumanConfidenceSource no value, with a message that says
+   * why, wherever there is no response to read. A failed request is then
+   * recorded once, as the Cloud Request Engine's error, and this engine adds
+   * no error of its own.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise<void>} Completion promise
    */
   process (flowData) {
     this.ignoreCache((message) => flowData.pipeline.log('warn', message));
-
-    // Where the Cloud Request Engine failed before it added its data, such
-    // as when its discovery failed, there is no response to wait for, and
-    // discovery is not asked for again.
-    const request = this._cloudRequestEngine;
-    const failedBefore = request !== undefined &&
-      flowData.tryGet(request.dataKey) === undefined &&
-      requestFailed(flowData, request);
-
     if (this.dataKey !== humanConfidence.derivedKey ||
       humanConfidence.sealedResult(flowData.evidence) === undefined) {
-      if (failedBefore) {
-        this.addFailedRequestData(flowData);
-        return Promise.resolve();
-      }
-      return Promise.resolve(this.processInternal(flowData))
-        .then(() => this.addFailedRequestData(flowData));
+      return Promise.resolve(this.processInternal(flowData));
     }
     return Promise.resolve()
-      .then(() => failedBefore
-        ? Promise.reject(flowData.errors[request.dataKey])
-        : this.processInternal(flowData))
+      .then(() => this.processInternal(flowData))
       .catch(() => humanConfidence.noteNotRedeemed(flowData,
         humanConfidence.notRedeemedReasons.requestFailed))
       .then(() => {
         if (hasData(flowData, this.dataKey) === false) {
-          flowData.setElementData(this._newElementData(
-            humanConfidence.notRedeemedContents(
+          flowData.setElementData(new AspectDataDictionary({
+            flowElement: this,
+            contents: humanConfidence.notRedeemedContents(
               AspectPropertyValue,
-              humanConfidence.notRedeemedReason(flowData)),
-            request !== undefined && requestFailed(flowData, request)
-              ? new FailedRequestPropertyService()
-              : undefined));
+              humanConfidence.notRedeemedReason(flowData))
+          }));
         }
       });
   }
-
-  /**
-   * Adds Element Data that holds no values where the Cloud Request Engine's
-   * request failed and this engine has added none, so that a read of a
-   * Property says why there is no value.
-   *
-   * @param {FlowData} flowData the flow data being processed
-   */
-  addFailedRequestData (flowData) {
-    if (this._cloudRequestEngine !== undefined &&
-      requestFailed(flowData, this._cloudRequestEngine) &&
-      hasData(flowData, this.dataKey) === false) {
-      flowData.setElementData(
-        this._newElementData({}, new FailedRequestPropertyService()));
-    }
-  }
-}
-
-/**
- * Whether the Cloud Request Engine has recorded a failure for a Flow Data.
- *
- * @param {FlowData} flowData the flow data
- * @param {CloudRequestEngine} request the Cloud Request Engine
- * @returns {boolean} true when it has
- */
-function requestFailed (flowData, request) {
-  return Boolean(flowData.errors) &&
-    flowData.errors[request.dataKey] !== undefined;
 }
 
 /**

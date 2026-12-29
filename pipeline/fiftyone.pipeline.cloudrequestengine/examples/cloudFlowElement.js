@@ -73,6 +73,9 @@ const FIND_OUT_MORE = [
 // the same, though it checks nothing.
 const RESOURCE_KEY = 'StarSignExample';
 
+// The longest body the stand-in service reads, in characters.
+const MAX_BODY_LENGTH = 100000;
+
 //! [service]
 // Gets the star sign for a month and day, which is the work the remote
 // service does, or null for a month that isn't one.
@@ -127,9 +130,23 @@ const starSignService = http.createServer((req, res) => {
     });
   } else if (route === '/' + RESOURCE_KEY + '.json' && req.method === 'POST') {
     let body = '';
+    let tooLong = false;
     req.setEncoding('utf8');
-    req.on('data', (chunk) => { body += chunk; });
+    req.on('data', (chunk) => {
+      if (!tooLong && body.length + chunk.length > MAX_BODY_LENGTH) {
+        tooLong = true;
+        body = '';
+        res.writeHead(413, { Connection: 'close' });
+        res.end();
+      }
+      if (!tooLong) {
+        body += chunk;
+      }
+    });
     req.on('end', () => {
+      if (tooLong) {
+        return;
+      }
       // Each evidence value is sent under its name without the prefix.
       const dateOfBirth = new URLSearchParams(body).get('dateOfBirth');
       const parts = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateOfBirth || '');

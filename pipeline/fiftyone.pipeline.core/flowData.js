@@ -113,6 +113,28 @@ function changedByElements (text, error, flowData, failed) {
 }
 
 /**
+ * Why there is no Element Data under a data key, as the Flow Element with that
+ * key gives it.
+ *
+ * @param {FlowData} flowData the Flow Data that was read
+ * @param {string} key the data key asked for, in any case
+ * @returns {string | undefined} the reason, or undefined where the Pipeline
+ * has no such Flow Element or it gives none
+ */
+function missingDataReason (flowData, key) {
+  const lower = String(key).toLowerCase();
+  const elements = (flowData.pipeline.flowElementsChain || []).flat(Infinity);
+  // An element made with an earlier version of this package has no
+  // missingDataReason.
+  const element = elements.find((item) =>
+    String(item.dataKey).toLowerCase() === lower &&
+    typeof item.missingDataReason === 'function');
+  return element === undefined
+    ? undefined
+    : element.missingDataReason(flowData);
+}
+
+/**
  * Whether an object's property can be set. A frozen error's message can't be,
  * nor can a DOMException's.
  *
@@ -513,7 +535,8 @@ class FlowData {
       const message = util.format(errorMessages.noElementData,
         flowElementDataKey, orderedNodes(this)
           .map((node) => node.key).join(', '));
-      throw new Error(message);
+      const reason = missingDataReason(this, flowElementDataKey);
+      throw new Error(reason === undefined ? message : message + ' ' + reason);
     }
     return elementData;
   }

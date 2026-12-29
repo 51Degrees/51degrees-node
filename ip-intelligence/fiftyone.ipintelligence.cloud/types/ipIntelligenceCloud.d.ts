@@ -15,20 +15,16 @@ declare const IpIntelligenceCloud_base: typeof import("fiftyone.pipeline.cloudre
  **/
 declare class IpIntelligenceCloud extends IpIntelligenceCloud_base {
     /**
-     * Makes the Element Data, whose getWeighted gives any property as weighted
-     * values.
+     * Reads the IP Intelligence part of the cloud response as the
+     * CloudEngine does, then gives each value in the form the on-premise
+     * engine gives it.
      *
-     * @protected
-     * @param {object} contents the values, by property key
-     * @param {MissingPropertyService} [missingPropertyService] says why a
-     * property is missing, where the default isn't right
-     * @returns {IpIntelligenceCloudData} the Element Data
+     * @param {FlowData} flowData the flow data to process
+     * @returns {Promise<void>|void} resolves once the Element Data is set
      */
-    protected _newElementData(contents: object, missingPropertyService?: MissingPropertyService): IpIntelligenceCloudData;
+    processInternal(flowData: FlowData): Promise<void> | void;
 }
 declare namespace IpIntelligenceCloud {
-    export { FlowData, MissingPropertyService };
+    export { FlowData };
 }
-import IpIntelligenceCloudData = require("./ipIntelligenceCloudData");
 type FlowData = import("fiftyone.pipeline.core/types/flowData");
-type MissingPropertyService = import("fiftyone.pipeline.engines/types/missingPropertyService");

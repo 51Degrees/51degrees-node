@@ -42,7 +42,9 @@ const {
   asciiBytes
 } = require('./signatureBase');
 const { resolveAlgorithm, verify } = require('./verify');
-const { asItIs, format, loggable } = require('./format');
+const {
+  asItIs, configuredAddress, configuredReason, format, loggable
+} = require('./format');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
@@ -171,8 +173,8 @@ class Fetcher {
     this.userAgent = options.userAgent ||
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
-    // The kind of document and the address, cut as in a log line, of each fetch a
-    // warning has been written for, and when the first of them was, by the
+    // The kind of document and the address, cut to the longest a log line gives
+    // but with its query, of each fetch a warning has been written for, and when the first of them was, by the
     // monotonic clock. The agent cards a registry lists are held apart, so they
     // take no place from what a request names.
     this.warned = { keys: new Set(), since: 0 };
@@ -321,8 +323,12 @@ class Fetcher {
   async fetchCard (url, deadline, attempt = {}) {
     Object.assign(attempt, { url, agentType: AGENT_TYPE_CIMD });
     try {
-      const { card, reason, tried } = await this.readCard(url, deadline);
-      return card === null ? this.cardFailed(attempt, reason, tried) : card;
+      const { card, reason, tried, thrown } =
+        await this.readCard(url, deadline);
+      return card === null
+        ? this.cardFailed(attempt,
+          thrown ? configuredReason(reason, url) : reason, tried)
+        : card;
     } catch (error) {
       return this.cardFailed(attempt, 'the fetch did not complete');
     }
@@ -339,8 +345,9 @@ class Fetcher {
   cardFailed (attempt, reason, tried = true) {
     if (!attempt.stopped) {
       attempt.stopped = true;
-      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED, attempt, reason, tried,
-        this.warnedCards);
+      this.logUnread(C.MESSAGE_CARD_FETCH_FAILED,
+        { ...attempt, address: configuredAddress(attempt.url) },
+        reason, tried, this.warnedCards);
     }
     return null;
   }
@@ -353,15 +360,21 @@ class Fetcher {
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds of the monotonic clock.
    * @returns {Promise<{card: (object|null), reason: (string|null),
-   * tried: boolean}>} The card, or null and the reason it could not be read, and
-   * whether a fetch of it was tried.
+   * tried: boolean, thrown: (boolean|undefined)}>} The card, or null and the
+   * reason it could not be read, whether a fetch of it was tried, and whether
+   * the reason is the text of an error.
    */
   async readCard (url, deadline) {
     let response;
     try {
       response = await this.send(url, JSON_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return { card: null, reason: reasonText(reason), tried: wasTried(reason) };
+      return {
+        card: null,
+        reason: reasonText(reason),
+        tried: wasTried(reason),
+        thrown: true
+      };
     }
     const refused = refusal(response, url);
     if (refused !== null) {
@@ -402,7 +415,8 @@ class Fetcher {
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.registryFailed(attempt, reasonText(reason));
+      return this.registryFailed(attempt,
+        configuredReason(reasonText(reason), url));
     }
     try {
       const refused = refusal(response, url);
@@ -529,7 +543,8 @@ class Fetcher {
     if (!attempt.stopped) {
       attempt.stopped = true;
       this.log('warn', format(C.MESSAGE_REGISTRY_FETCH_FAILED,
-        loggable(attempt.url), loggable(reason)));
+        loggable(configuredAddress(attempt.url)),
+        loggable(reason)));
     }
     return [];
   }

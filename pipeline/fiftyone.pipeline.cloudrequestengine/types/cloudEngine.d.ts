@@ -4,9 +4,7 @@ declare const CloudEngine_base: typeof import("fiftyone.pipeline.engines/types/e
  * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  * @typedef {import('fiftyone.pipeline.core').FlowElement} FlowElement
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
- * @typedef {import('fiftyone.pipeline.core').ElementData} ElementData
  * @typedef {import('./cloudRequestEngine')} CloudRequestEngine
- * @typedef {import('fiftyone.pipeline.engines').MissingPropertyService} MissingPropertyService
  */
 /**
  * This is a template for all 51Degrees cloud engines.
@@ -34,13 +32,6 @@ declare class CloudEngine extends CloudEngine_base {
      * @type {boolean}
      */
     _missingElementReported: boolean;
-    /**
-     * Whether to log an answer that lacks this engine's element. Set it
-     * false in an engine whose element only comes with some requests.
-     *
-     * @type {boolean}
-     */
-    warnsOnMissingElement: boolean;
     /**
      * Handles the registration of the Cloud Engine in a pipeline.
      * This method is called when a pipeline is registered,
@@ -76,16 +67,6 @@ declare class CloudEngine extends CloudEngine_base {
      */
     ignoreCache(warn: Function): void;
     /**
-     * Waits for the Cloud Request Engine's raw JSON response. A failed
-     * request is recorded once, as the Cloud Request Engine's error, and
-     * gives undefined, so the cloud engine adds no values and no error of its
-     * own.
-     *
-     * @param {FlowData} flowData the Flow Data being processed
-     * @returns {Promise<string|undefined>} the response, or undefined
-     */
-    readResponse(flowData: FlowData): Promise<string | undefined>;
-    /**
      * A cloud response parsed from JSON, with the License Key left out of its
      * values, its reasons and any error, because the cloud's text can name the
      * key it was sent.
@@ -95,54 +76,44 @@ declare class CloudEngine extends CloudEngine_base {
      */
     parseAnswer(text: string): any;
     /**
-     * Internal process method for all cloud engines
-     *
-     * @param {FlowData} flowData FlowData to process
-     * @returns {Promise<void> | void} Completion promise
-     */
-    processInternal(flowData: FlowData): Promise<void> | void;
-    /**
-     * Makes the Element Data for a request. An engine whose data can be read in
-     * more ways gives a class of its own.
-     *
-     * @protected
-     * @param {object} contents the values, by Property key
-     * @param {MissingPropertyService} [missingPropertyService] says why a
-     * Property is missing, where the default isn't right
-     * @returns {ElementData} the Element Data
-     */
-    protected _newElementData(contents: object, missingPropertyService?: MissingPropertyService): ElementData;
-    /**
      * Processes every request without a cache. A cache set on the engine
      * since it was made is dropped, with the warning logged to the Pipeline,
-     * and never read from or stored in. A failed request is recorded once, as
-     * the Cloud Request Engine's error, and this engine adds no error of its
-     * own. Its Element Data then holds no values, and a read of a Property says
-     * that the cloud request failed. For the derived element on a request that
-     * carries a sealed Human Confidence result, that data gives HumanConfidence
-     * Medium and HumanConfidenceSource no value, with a message that says why,
-     * as it does wherever there is no response to read.
+     * and never read from or stored in.
      *
      * @param {FlowData} flowData FlowData to process
      * @returns {Promise<void>} Completion promise
      */
     process(flowData: FlowData): Promise<void>;
     /**
-     * Adds Element Data that holds no values where the Cloud Request Engine's
-     * request failed and this engine has added none, so that a read of a
-     * Property says why there is no value.
+     * Why there is no Element Data where the cloud request failed.
      *
-     * @param {FlowData} flowData the flow data being processed
+     * @param {FlowData} flowData the Flow Data that was read
+     * @returns {string | undefined} the reason, or undefined where the request
+     * did not fail
      */
-    addFailedRequestData(flowData: FlowData): void;
-    readonly readsLazyPropertiesAsync: boolean;
+    missingDataReason(flowData: FlowData): string | undefined;
+    /**
+     * Waits for the Cloud Request Engine's raw JSON response. A failed
+     * request is recorded once, as the Cloud Request Engine's error, and
+     * gives undefined, so the cloud engine adds no data and no error of its
+     * own.
+     *
+     * @param {FlowData} flowData the Flow Data being processed
+     * @returns {Promise<string|undefined>} the response, or undefined
+     */
+    readResponse(flowData: FlowData): Promise<string | undefined>;
+    /**
+     * Internal process method for all cloud engines
+     *
+     * @param {FlowData} flowData FlowData to process
+     * @returns {Promise<void> | void} Completion promise
+     */
+    processInternal(flowData: FlowData): Promise<void> | void;
 }
 declare namespace CloudEngine {
-    export { Pipeline, FlowElement, FlowData, ElementData, CloudRequestEngine, MissingPropertyService };
+    export { Pipeline, FlowElement, FlowData, CloudRequestEngine };
 }
 type Pipeline = import("fiftyone.pipeline.core/types/pipeline");
 type FlowElement = import("fiftyone.pipeline.core/types/flowElement");
 type FlowData = import("fiftyone.pipeline.core/types/flowData");
-type ElementData = import("fiftyone.pipeline.core/types/elementData");
 type CloudRequestEngine = import("./cloudRequestEngine");
-type MissingPropertyService = import("fiftyone.pipeline.engines/types/missingPropertyService");

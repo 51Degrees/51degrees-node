@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 const C = require('./constants');
-const { format, loggable } = require('./format');
+const { configuredAddress, format, loggable } = require('./format');
 
 const LIFETIME_MS = C.REGISTRY_LIFETIME_MINUTES * 60 * 1000;
 const TIMED_OUT = 'the fetch timed out';
@@ -219,11 +219,12 @@ class RegistryCards {
     }
     if (registry.fetching) {
       this.log('warn', format(
-        C.MESSAGE_REGISTRY_READ_ENDED, loggable(url), STILL_RUNNING));
+        C.MESSAGE_REGISTRY_READ_ENDED,
+        loggable(configuredAddress(url)), STILL_RUNNING));
     }
     if (unread > 0) {
       this.log('warn', format(C.MESSAGE_REGISTRY_CARDS_UNREAD,
-        unread, cardUrls.length, loggable(url)));
+        unread, cardUrls.length, loggable(configuredAddress(url))));
     }
   }
 
@@ -243,7 +244,8 @@ class RegistryCards {
     const first = registry.cards.get(card.jwksUri);
     if (first !== undefined) {
       this.log('debug', format(C.MESSAGE_CARD_IGNORED,
-        loggable(cardUrl), loggable(first.cardUrl)));
+        loggable(configuredAddress(cardUrl)),
+        loggable(configuredAddress(first.cardUrl))));
       return;
     }
     registry.cards.set(card.jwksUri,
