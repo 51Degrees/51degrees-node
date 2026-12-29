@@ -121,27 +121,6 @@ Describe 'ci/test-examples-against-published.ps1' {
             Should -BeTrue
     }
 
-    BeforeAll {
-        # Adds a package npm does not have, in a repository with a release
-        # tag for each name given.
-        function Add-NewPackage ([string[]]$Tagged) {
-            $repo = "$script:Work/repo"
-            $new = 'pipeline/fiftyone.pipeline.new'
-            New-Item -ItemType Directory -Path "$repo/$new/examples" | Out-Null
-            Set-Content "$repo/$new/examples/example.js" ''
-            ConvertTo-Json -Depth 5 @(
-                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
-                @{ Name = 'fiftyone.pipeline.new'; Path = $new; Publish = $true }
-            ) | Set-Content "$repo/ci/packages.json"
-            git init --quiet $repo
-            git -C $repo add --all
-            git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m release
-            foreach ($name in $Tagged) {
-                git -C $repo tag "$name/$script:Latest"
-            }
-        }
-    }
-
     It 'leaves out a package that has never been released' {
         Add-Assets $script:Work
         Add-NewPackage 'fiftyone.pipeline.core'
@@ -187,6 +166,25 @@ Describe 'ci/test-examples-against-published.ps1' {
     }
 
     BeforeAll {
+        # Adds a package npm does not have, in a repository with a release
+        # tag for each name given.
+        function Add-NewPackage ([string[]]$Tagged) {
+            $repo = "$script:Work/repo"
+            $new = 'pipeline/fiftyone.pipeline.new'
+            New-Item -ItemType Directory -Path "$repo/$new/examples" | Out-Null
+            Set-Content "$repo/$new/examples/example.js" ''
+            ConvertTo-Json -Depth 5 @(
+                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+                @{ Name = 'fiftyone.pipeline.new'; Path = $new; Publish = $true }
+            ) | Set-Content "$repo/ci/packages.json"
+            git init --quiet $repo
+            git -C $repo add --all
+            git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m release
+            foreach ($name in $Tagged) {
+                git -C $repo tag "$name/$script:Latest"
+            }
+        }
+
         # Puts device detection example tests in the checkout, in a folder the
         # script copies whole, each holding the text given.
         function Add-DeviceDetectionTests ([string[]]$Contents) {
