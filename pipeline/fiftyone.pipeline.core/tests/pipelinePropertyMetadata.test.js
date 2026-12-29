@@ -110,3 +110,38 @@ test('a Property is found at the Pipeline level by a metadata value',
       propertyName: 'javascript', flowElementKey: 'javascriptbuilder'
     });
   });
+
+test('one call gives the Properties of every element by its Data Key',
+  async () => {
+    const pipeline = build();
+    const all = await pipeline.getElementAvailableProperties();
+    expect(Object.keys(all)).toEqual(Object.keys(pipeline.flowElements));
+    for (const [dataKey, element] of Object.entries(pipeline.flowElements)) {
+      expect(all[dataKey]).toEqual(element.getProperties());
+    }
+    expect(all.extra.size.type).toBe('int');
+  });
+
+test('one call waits for an element that gives its Properties later',
+  async () => {
+    const late = extraElement();
+    const properties = late.properties;
+    late.getProperties = () => new Promise((resolve) =>
+      setImmediate(() => resolve(properties)));
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    }).add(late).build();
+    expect(await pipeline.getElementAvailableProperties())
+      .toEqual({ extra: properties });
+  });
+
+test('an element with no list yet has an empty one', async () => {
+  const none = extraElement();
+  none.getProperties = () => undefined;
+  const pipeline = new PipelineBuilder({
+    addJavaScriptBuilder: false,
+    useSetHeaderProperties: false
+  }).add(none).build();
+  expect(await pipeline.getElementAvailableProperties()).toEqual({ extra: {} });
+});
