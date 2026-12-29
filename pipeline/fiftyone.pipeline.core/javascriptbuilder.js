@@ -286,10 +286,16 @@ const acceptedEvidence = [
 
 /**
  * Accepts the four keys the element's specification lists, in any letter
- * case. It is a function rather than a list, so it adds no name to the
- * Vary header of a client-side response.
+ * case. It is a function rather than a list, so it gives the headers for the
+ * Vary header of a client-side response itself.
  */
 class JSEvidenceKeyFilter extends EvidenceKeyFilter {
+  constructor () {
+    super();
+    this.unlistedVary = acceptedEvidence.filter(
+      (key) => key.startsWith('header.'));
+  }
+
   filterEvidenceKey (key) {
     // Evidence keys ignore letter case.
     return acceptedEvidence.includes(String(key).toLowerCase());

@@ -26,6 +26,8 @@
  * This can be used to determine whether a request can be cached
  * Or to filter out evidence not needed by any element in a pipeline
  * This base class is always extended for a specific filter type
+ * A filter that accepts a header by function sets unlistedVary to the header
+ * keys the Vary header should name, such as ['header.accept-language']
  */
 class EvidenceKeyFilter {
   /**
