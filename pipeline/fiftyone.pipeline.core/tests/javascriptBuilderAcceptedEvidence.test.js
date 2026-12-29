@@ -60,6 +60,35 @@ test.each([
   expect(builder.evidenceKeyFilter.filterEvidenceKey(key)).toBeFalsy();
 });
 
+test.each([
+  ['with a callback URL', true,
+    { host: 'localhost', endPoint: '/json', minify: false }],
+  ['with no callback URL', false, { minify: false }]
+])('an element can read query evidence it does not accept, %s, and the ' +
+  'script does not carry it', async (_, callsBack, javascriptBuilderSettings) => {
+  let read;
+  const pipeline = new PipelineBuilder({ javascriptBuilderSettings })
+    .add(new FlowElement({
+      dataKey: 'reading',
+      processInternal: (flowData) => {
+        read = ['query.campaign', 'Query.Campaign', 'cookie.campaign']
+          .map((key) => flowData.evidence.get(key));
+      }
+    }))
+    .build();
+  const flowData = pipeline.createFlowData();
+  flowData.evidence.add('query.campaign', 'winter');
+  flowData.evidence.add('cookie.campaign', 'summer');
+  await flowData.process();
+
+  expect(read).toEqual(['winter', 'winter', undefined]);
+  expect(pipeline.evidenceKeyFilter.filterEvidenceKey('query.campaign'))
+    .toBeFalsy();
+  const script = flowData.javascriptbuilder.javascript;
+  expect(script.includes('localhost/json')).toBe(callsBack);
+  expect(script).not.toContain('winter');
+});
+
 test('the parameters carry only the query values the Pipeline accepts',
   async () => {
     const pipeline = new PipelineBuilder({

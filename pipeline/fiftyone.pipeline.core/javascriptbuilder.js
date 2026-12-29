@@ -304,6 +304,15 @@ class JSEvidenceKeyFilter extends EvidenceKeyFilter {
 }
 
 /**
+ * Matches every query evidence key, in any letter case.
+ */
+class QueryEvidenceKeyFilter extends EvidenceKeyFilter {
+  filterEvidenceKey (key) {
+    return String(key).toLowerCase().startsWith('query.');
+  }
+}
+
+/**
  * The JavaScriptBuilder aggregates JavaScript properties
  * from FlowElements in the pipeline. This JavaScript also
  * (when needed) generates a fetch request to retrieve additional properties
@@ -384,6 +393,11 @@ class JavaScriptBuilderElement extends FlowElement {
 
     this.dataKey = 'javascriptbuilder';
     this.evidenceKeyFilter = new JSEvidenceKeyFilter();
+
+    // Query evidence is kept, so an element that reads a parameter without
+    // accepting it still can. Being kept doesn't make it accepted, so it is
+    // not written to the script or sent on because of this element.
+    this.keptEvidenceKeyFilter = new QueryEvidenceKeyFilter();
 
     /**
      * The Evidence the element's specification lists as accepted, which
