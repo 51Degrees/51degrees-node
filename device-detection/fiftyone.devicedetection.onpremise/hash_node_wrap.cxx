@@ -18933,46 +18933,13 @@ static swig_cast_info *swig_cast_initial[] = {
 
 
 
-SWIGRUNTIME void
-SWIG_V8_SetModule(v8::Local<v8::Context> context, swig_module_info *module_info) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::External> mod = SWIGV8_EXTERNAL_NEW(module_info);
-  assert(!mod.IsEmpty());
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  global_obj->SetPrivate(context, privateKey, mod);
-}
-
-SWIGRUNTIME swig_module_info *
-SWIG_V8_GetModule(v8::Local<v8::Context> context) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  v8::Local<v8::Value> moduleinfo;
-  if (!global_obj->GetPrivate(context, privateKey).ToLocal(&moduleinfo))
-    return 0;
-
-  if (moduleinfo.IsEmpty() || moduleinfo->IsNull() || moduleinfo->IsUndefined())
-  {
-    // It's not yet loaded
-    return 0;
-  }
-
-  v8::Local<v8::External> moduleinfo_extern = v8::Local<v8::External>::Cast(moduleinfo);
-
-  if (moduleinfo_extern.IsEmpty() || moduleinfo_extern->IsNull() || moduleinfo_extern->IsUndefined())
-  {
-    // Something's not right
-    return 0;
-  }
-
-  void *ptr = SWIGV8_EXTERNAL_VALUE(moduleinfo_extern);
-  assert(ptr);
-  swig_module_info *retptr = static_cast<swig_module_info *>(ptr);
-  assert(retptr);
-  return retptr;
-}
-
-#define SWIG_GetModule(clientdata)                SWIG_V8_GetModule(clientdata)
-#define SWIG_SetModule(clientdata, pointer)       SWIG_V8_SetModule(clientdata, pointer)
+/* Each module keeps its types to itself. SWIG would otherwise share them with
+ * any other SWIG module in the process, such as another engine's or another
+ * version of this one, and use that module's base class code on this module's
+ * objects. The two can be built from different versions of the C++ library,
+ * whose classes differ in size and layout. */
+#define SWIG_GetModule(clientdata)                (static_cast<void>(clientdata), static_cast<swig_module_info *>(0))
+#define SWIG_SetModule(clientdata, pointer)       (static_cast<void>(clientdata), static_cast<void>(pointer))
 #define SWIG_INIT_CLIENT_DATA_TYPE                v8::Local<v8::Context>
 
 
