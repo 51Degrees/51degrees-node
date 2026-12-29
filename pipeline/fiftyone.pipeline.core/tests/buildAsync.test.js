@@ -22,6 +22,7 @@
 
 // A builder that waits for the Flow Elements of its Pipeline to start.
 
+const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -87,6 +88,73 @@ test('waits for what a Flow Element starts while the others start',
     });
     await expect(builderFor(element).buildAsync()).rejects.toBe(failure);
   });
+
+// One Flow Element fails while the other waits to start something that fails
+// too. Nothing waits for that any more, and it must not end the process.
+test('a failed build leaves no failure that ends the process', () => {
+  const script = `
+    const { FlowElement, PipelineBuilder } = require(${
+      JSON.stringify(path.join(__dirname, '..'))});
+    const starting = (dataKey, start) => {
+      const element = new FlowElement({ dataKey });
+      element.registrationCallbacks.push(({ startUpTasks }) =>
+        startUpTasks.push(start(startUpTasks)));
+      return element;
+    };
+    // The second is started once the builder waits, and fails after the first.
+    let failFirst;
+    let failSecond;
+    new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(starting('a', async (tasks) => {
+      await new Promise((resolve) => setImmediate(resolve));
+      tasks.push(new Promise((resolve, reject) => { failSecond = reject; }));
+      failFirst(new Error('first'));
+      await new Promise(() => {});
+    })).add(starting('b', () => new Promise((resolve, reject) => {
+      failFirst = reject;
+    }))).buildAsync().catch((error) => {
+      console.log(error.message);
+      failSecond(new Error('second'));
+    });`;
+  const { status, stdout } = spawnSync(process.execPath,
+    ['-e', script], { encoding: 'utf8' });
+  expect({ status, stdout }).toEqual({ status: 0, stdout: 'first\n' });
+});
+
+// What is added later fails while the first is still starting.
+test('gives the failure of what is started later without waiting for the rest',
+  () => {
+    const script = `
+    const { FlowElement, PipelineBuilder } = require(${
+      JSON.stringify(path.join(__dirname, '..'))});
+    const element = new FlowElement({ dataKey: 'a' });
+    element.registrationCallbacks.push(({ startUpTasks }) => {
+      startUpTasks.push(new Promise(() => {}));
+      setImmediate(() =>
+        startUpTasks.push(Promise.reject(new Error('later'))));
+    });
+    new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(element).buildAsync().catch((error) =>
+      console.log(error.message));`;
+    const { status, stdout } = spawnSync(process.execPath,
+      ['-e', script], { encoding: 'utf8' });
+    expect({ status, stdout }).toEqual({ status: 0, stdout: 'later\n' });
+  });
+
+test('leaves a failure added after the build to whoever adds it', async () => {
+  let list;
+  const element = new FlowElement({ dataKey: 'a' });
+  element.registrationCallbacks.push(({ startUpTasks }) => {
+    list = startUpTasks;
+  });
+  await builderFor(element).buildAsync();
+  const late = { then: jest.fn() };
+  list.push(late);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(late.then).not.toHaveBeenCalled();
+});
 
 test('gives a Pipeline that no longer waits for anything', async () => {
   const pipeline = await builderFor(new StartingElement()).buildAsync();

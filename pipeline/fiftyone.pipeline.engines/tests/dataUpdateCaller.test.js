@@ -668,6 +668,79 @@ describe('the update on start-up', () => {
       });
   });
 
+  // The build that fails sets the timer again for the running Pipeline.
+  test('goes on where a build fails while the shared data file is checked',
+    async () => {
+      // The first check is answered, and the second waits.
+      const notModified = (response) => {
+        response.statusCode = 304;
+        response.end();
+      };
+      let answer = notModified;
+      const engine = engineFor(
+        await serve((request, response) => answer(response)),
+        { autoUpdate: true });
+      const running = await builderFor(engine).buildAsync();
+      const { dataFile } = engine;
+      clearTimeout(dataFile.pollingTimer);
+      dataFile.pollingTimer = undefined;
+      const asked = new Promise((resolve) => { answer = resolve; });
+      const refused = engineFor(await answerWith(403));
+      refused.dataKey = 'refused';
+      await rejection(builderFor(engine).add(refused).buildAsync());
+
+      notModified(await asked);
+      while (dataFile.updating) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      const checks = jest.spyOn(running.dataFileUpdateService,
+        'updateDataFile').mockImplementation(() => {});
+      const timer = dataFile.pollingTimer;
+      expect(timer).toBeDefined();
+      timer._onTimeout();
+      clearTimeout(timer);
+      expect(checks).toHaveBeenCalledTimes(1);
+    });
+
+  test('watches a data file once however often it is registered', async () => {
+    const watch = jest.spyOn(fs, 'watch');
+    const engine = engineFor('http://192.0.2.1/data',
+      { updateOnStart: false, fileSystemWatcher: true });
+    const service = new DataFileUpdateService();
+    const { dataFile } = engine;
+    service.registerDataFile(dataFile);
+    service.registerDataFile(dataFile);
+    expect(watch).toHaveBeenCalledTimes(1);
+    watch.mock.results.forEach(({ value }) => value.close());
+  });
+
+  test.each([
+    ['its path has changed', (dataFile) => {
+      dataFile.path = path.join(folder, 'other.dat');
+      fs.writeFileSync(dataFile.path, 'version 1');
+    }],
+    ['another file is at its path', (dataFile) => {
+      const other = path.join(folder, 'other.dat');
+      fs.writeFileSync(other, 'version 1');
+      fs.renameSync(other, dataFile.path);
+    }]
+  ])('watches a data file anew where %s', (name, change) => {
+    const watch = jest.spyOn(fs, 'watch');
+    const engine = engineFor('http://192.0.2.1/data',
+      { updateOnStart: false, fileSystemWatcher: true });
+    const service = new DataFileUpdateService();
+    const { dataFile } = engine;
+    service.registerDataFile(dataFile);
+    const [{ value: first }] = watch.mock.results;
+    const closed = jest.spyOn(first, 'close');
+    change(dataFile);
+    service.registerDataFile(dataFile);
+    expect(watch.mock.calls.map(([file]) => file).slice(1))
+      .toEqual([dataFile.path]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    watch.mock.results[1].value.close();
+  });
+
   test('leaves no timer where the build itself throws', async () => {
     const engine = engineFor('http://192.0.2.1/data',
       { autoUpdate: true, updateOnStart: false });

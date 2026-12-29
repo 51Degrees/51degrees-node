@@ -461,9 +461,9 @@ const watchersToClose = new FinalizationRegistry(
   (watchers) => watchers.forEach((watcher) => watcher.close()));
 
 // What each update service keeps for its data files, by data file: the
-// watchers it started, so that they can be closed before then, the last
-// timer it set, and whether it has stopped, so that it schedules and watches
-// nothing more.
+// watchers it started, so that they can be closed before then, and the files
+// they watch, the last timer it set, and whether it has stopped, so that it
+// schedules and watches nothing more.
 const stateOf = new WeakMap();
 
 /**
@@ -471,8 +471,8 @@ const stateOf = new WeakMap();
  *
  * @param {DataFileUpdateService} service the update service
  * @param {DataFile} dataFile the data file
- * @returns {{stopped: boolean, watchers: Array, timer: object}} what it
- * keeps
+ * @returns {{stopped: boolean, watchers: Array, watchedFiles: string,
+ * timer: object}} what it keeps
  */
 const stateFor = function (service, dataFile) {
   if (!stateOf.has(service)) {
@@ -589,6 +589,26 @@ const watchedPaths = function (file) {
 };
 
 /**
+ * Tells the files at some paths from any others. A watcher stays with the
+ * file it was started on, so a file that has been put in the place of another
+ * needs a new one, even though the path is the same.
+ *
+ * @param {Array<string>} files the paths
+ * @returns {string} the same text for as long as the files are the same
+ */
+const identityOf = function (files) {
+  return JSON.stringify(files.map((file) => {
+    try {
+      const { dev, ino } = fs.statSync(file, { bigint: true });
+      return [file, String(dev), String(ino)];
+    } catch (e) {
+      // fs.watch gives the error of a file that can't be watched.
+      return [file];
+    }
+  }));
+};
+
+/**
  * Refreshes the data file whenever the file at its path changes, until the
  * update service or the data file has been collected. fs.watch goes on
  * watching after a change that failed, so a later file is picked up.
@@ -599,7 +619,19 @@ const watchedPaths = function (file) {
 const watchDataFile = function (serviceRef, dataFileRef) {
   const watched = dataFileRef.deref();
   const service = serviceRef.deref();
-  if (!watched || (service && stateFor(service, watched).stopped)) {
+  if (!watched) {
+    return;
+  }
+  const state = service && stateFor(service, watched);
+  if (state && state.stopped) {
+    return;
+  }
+  const files = watchedPaths(watched.path);
+  const watchedFiles = identityOf(files);
+  // A data file registered again is watched already, unless its path has
+  // changed or another file is there now.
+  if (state && state.watchers.length > 0 &&
+    state.watchedFiles === watchedFiles) {
     return;
   }
   const watchers = [];
@@ -629,7 +661,7 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       dataFile.heldWatcherEvents = (dataFile.heldWatcherEvents || 0) + 1;
     }
   };
-  watchedPaths(watched.path).forEach((file, index) => {
+  files.forEach((file, index) => {
     try {
       watchers.push(fs.watch(file, { persistent: false }, changed));
     } catch (e) {
@@ -641,7 +673,9 @@ const watchDataFile = function (serviceRef, dataFileRef) {
   });
   if (service) {
     service.log('info', 'Creating file system watcher');
-    stateFor(service, watched).watchers.push(...watchers);
+    state.watchers.splice(0, state.watchers.length, ...watchers)
+      .forEach((watcher) => watcher.close());
+    state.watchedFiles = watchedFiles;
   }
   watchersToClose.register(watched, watchers);
 };
