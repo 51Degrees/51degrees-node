@@ -122,6 +122,31 @@ test('one call gives the Properties of every element by its Data Key',
     expect(all.extra.size.type).toBe('int');
   });
 
+test('one call gives the Properties of all the elements that share a Data Key',
+  async () => {
+    // As two elements of one Data Key can be in a parallel step as well.
+    const sharing = (properties) => new FlowElement({ dataKey: 'same', properties });
+    const first = { type: 'int', category: 'First' };
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    })
+      .add(sharing({ one: { type: 'string' }, both: first }))
+      .addParallel([
+        extraElement(),
+        sharing({ two: { type: 'bool' }, both: { type: 'string' } })
+      ])
+      .build();
+    const all = await pipeline.getElementAvailableProperties();
+    expect(Object.keys(all).sort()).toEqual(['extra', 'same']);
+    expect(all.same).toEqual({
+      one: { type: 'string' }, two: { type: 'bool' }, both: first
+    });
+    // The elements' own lists are left as they were.
+    expect(Object.keys(pipeline.getElement('same').getProperties()).sort())
+      .toEqual(['both', 'two']);
+  });
+
 test('one call waits for an element that gives its Properties later',
   async () => {
     const late = extraElement();
