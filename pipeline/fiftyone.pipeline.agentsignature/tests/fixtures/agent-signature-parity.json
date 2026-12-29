@@ -248,8 +248,8 @@
         "query.session-id": "parity-agent-signature-query-string"
       },
       "expected": {
-        "status": "Absent",
-        "reason": "NoSignature",
+        "status": "Unverified",
+        "reason": "ForwardedNotTrusted",
         "isCrawler": false
       }
     }

@@ -66,7 +66,8 @@ const PIPELINE_VERSION =
  */
 const SHARE_USAGE_MAX_EVIDENCE_CODE_POINTS = 10000;
 
-const SHARE_USAGE_VERSION = '1.1';
+// The number of entries a message is started at.
+const PACKAGE_SIZE_DEFAULT = 50;
 
 /**
  * The default maximum number of entries waiting to be sent, unless ten times
@@ -121,7 +122,7 @@ class ShareUsage extends Engine {
    * @param {number} options.requestedPackageSize The usage element
    * will group data into single requests before sending it.
    * This setting controls the minimum number of entries before
-   * data is sent.
+   * data is sent. The default is 50, or maximumQueueSize if that is smaller.
    * If you are sharing large amounts of data, increasing this value
    * is recommended in order to reduce the overhead of sending HTTP
    * messages.
@@ -175,7 +176,7 @@ class ShareUsage extends Engine {
   constructor (
     {
       interval = 1200000,
-      requestedPackageSize = 10,
+      requestedPackageSize,
       cookie,
       shareAllQueryStringParameters = true,
       queryWhitelist,
@@ -227,6 +228,13 @@ class ShareUsage extends Engine {
 
     this.tracker = new ShareUsageTracker({ interval });
 
+    // A queue smaller than the default was enough for a message when the
+    // default was 10, so it is still allowed and a full queue is sent.
+    if (requestedPackageSize === undefined) {
+      requestedPackageSize = maximumQueueSize === undefined
+        ? PACKAGE_SIZE_DEFAULT
+        : Math.max(1, Math.min(PACKAGE_SIZE_DEFAULT, maximumQueueSize));
+    }
     this.requestedPackageSize = requestedPackageSize;
 
     this.sharePercentage = sharePercentage;
@@ -313,7 +321,10 @@ class ShareUsage extends Engine {
         const cacheKey = {};
         for (const key of Object.keys(found)) {
           if (this.shares(this.trackerEvidenceKeyFilter, key, flowData)) {
-            cacheKey[key] = found[key];
+            const passedOn = core.passedOnValue(key, found[key]);
+            if (passedOn !== undefined) {
+              cacheKey[key] = passedOn;
+            }
           }
         }
 
@@ -325,8 +336,9 @@ class ShareUsage extends Engine {
         }
       }
     } catch (err) {
-      this._log('error', 'Usage sharing could not record a request. ' +
-        (err && err.stack ? err.stack : err));
+      this._log('error', flowData.textToLog(
+        'Usage sharing could not record a request. ' +
+        (err && err.stack ? err.stack : err), err, this));
     }
   }
 
@@ -393,18 +405,25 @@ class ShareUsage extends Engine {
         data.sessionId = value;
       } else if (lowerKey === 'query.sequence') {
         // The Sequence is dealt with separately.
-        const sequence = parseInt(value);
+        // Text that only starts with digits is not a number.
+        const sequence = /^\s*[+-]?\d+\s*$/.test(value)
+          ? Number(value)
+          : NaN;
 
-        if (isNaN(sequence) === false) {
+        if (Number.isSafeInteger(sequence)) {
           data.sequence = sequence;
         } else {
-          this._log('error',
-            `The value '${value}' could not be parsed to an integer.`);
+          const text =
+            `The value '${value}' could not be parsed to an integer.`;
+          this._log('error', flowData.textToLog(text, undefined, this));
         }
       } else {
         // Check if we can send this piece of evidence
         if (this.shares(this.dataEvidenceKeyFilter, key, flowData)) {
-          data.tryAddToData(key, value);
+          const passedOn = core.passedOnValue(key, value);
+          if (passedOn !== undefined) {
+            data.tryAddToData(key, passedOn);
+          }
         }
       }
     });
@@ -540,8 +559,8 @@ class ShareUsage extends Engine {
     xml += '<ClientIP>' + new ReplacedString(data.clientIP).result +
       '</ClientIP>';
 
-    // The UTC date/time this entry was written
-    const date = new Date().toISOString();
+    // The UTC date and time this entry was written, to the second
+    const date = new Date().toISOString().substring(0, 19);
 
     xml += `<DateSent>${date}</DateSent>`;
 
@@ -632,7 +651,7 @@ class ShareUsage extends Engine {
    */
   sendNext () {
     const shareData = this.shareData.splice(0, 2 * this.requestedPackageSize);
-    const data = `<Devices version="${SHARE_USAGE_VERSION}">${shareData.join('')}</Devices>`;
+    const data = `<Devices>${shareData.join('')}</Devices>`;
     this.post(data, accepted => {
       let pause = 0;
       if (accepted) {
@@ -676,10 +695,10 @@ class ShareUsage extends Engine {
 
     const options = {
       hostname: this.endpoint.hostname,
-      path: this.endpoint.pathname,
+      path: this.endpoint.pathname + this.endpoint.search,
       port: this.endpoint.port,
       method: 'POST',
-      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml; charset=utf-8' },
+      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml' },
       timeout: this.requestTimeout
     };
 

@@ -40,7 +40,7 @@ const build = (...elements) => {
   elements.forEach((element) => builder.add(element));
   return builder
     .add(new core.JsonBundler())
-    .add(new core.JavascriptBuilder({}))
+    .add(new core.JavascriptBuilder({ minify: false }))
     .build();
 };
 

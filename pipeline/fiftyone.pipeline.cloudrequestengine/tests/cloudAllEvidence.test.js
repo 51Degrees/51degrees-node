@@ -237,3 +237,43 @@ test('two spellings of one set aside key are sent once', async () => {
     (name) => name.toLowerCase() === 'x-custom')).toEqual(['X-Custom']);
   expect(content['X-Custom']).toBe('second');
 });
+
+// The Processing section of cloud-request-engine.md has the engine leave
+// these four out unless its own list of accepted Evidence has them.
+describe('Evidence that says how the request reached the Pipeline', () => {
+  const values = {
+    'server.request-scheme': 'https',
+    'header.forwarded': 'for=192.0.2.1;proto=https',
+    'header.x-origin-proto': 'https',
+    'header.x-forwarded-proto': 'https'
+  };
+  const given = { ...values, 'header.user-agent': 'a browser' };
+  const nameOf = (key) => key.slice(key.indexOf('.') + 1);
+
+  test('is not sent where the cloud does not list it', async () => {
+    const content = await sendEvidence(given);
+    expect(content['user-agent']).toBe('a browser');
+    for (const key of Object.keys(values)) {
+      expect(content).not.toHaveProperty([nameOf(key)]);
+    }
+  });
+
+  test.each(Object.keys(values))(
+    'is sent where the cloud lists it as %s', async (key) => {
+      const content = await sendEvidence(given, {}, ['header.user-agent', key]);
+      for (const other of Object.keys(values)) {
+        expect([other, content[nameOf(other)]])
+          .toEqual([other, other === key ? values[key] : undefined]);
+      }
+    });
+
+  test('is not sent where only another element accepts it', () => {
+    const engine = new CloudRequestEngine({
+      resourceKey: testResourceKey, requestClient: new RecordingClient({})
+    });
+    for (const key of Object.keys(values)) {
+      expect(engine.isSent(key.toUpperCase(), { filterEvidenceKey: () => true }))
+        .toBe(false);
+    }
+  });
+});

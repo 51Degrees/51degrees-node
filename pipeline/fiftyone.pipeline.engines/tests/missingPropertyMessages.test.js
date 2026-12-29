@@ -66,6 +66,12 @@ describe('the missing property message', () => {
         'property name are correct.');
   });
 
+  test.each(['constructor', '__proto__', 'toString'])(
+    'is unknown for %s, which every object has', (name) => {
+      expect(thrown(name, { dataKey: 'test', properties: { one: {} } }))
+        .toContain('The reason for this is unknown.');
+    });
+
   test('is excluded for a Property the metadata lists, in any case', () => {
     expect(thrown('One', { dataKey: 'test', properties: { one: {} } }))
       .toBe("Property 'One' not found in data for element 'test'. This is " +

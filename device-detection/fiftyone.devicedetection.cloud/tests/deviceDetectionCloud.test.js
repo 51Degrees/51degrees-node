@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../node_modules/', requestedPackage));
@@ -54,11 +55,9 @@ const MobileUserAgent =
 const myResourceKey = process.env._51DEGREES_RESOURCE_KEY_BESPOKE ||
   '!!YOUR_RESOURCE_KEY!!';
 
-describe('deviceDetectionCloud', () => {
-  beforeAll(() => {
-    expect(fs.existsSync(CSVDataFile)).toBe(true);
-  });
+const needsKey = needs.resourceKey('_51DEGREES_RESOURCE_KEY_BESPOKE', 'device');
 
+describe('deviceDetectionCloud', () => {
   // Check that if no evidence is provided for device
   // detection engine, accessing a valid property will
   // return HasValue=false and a correct error message
@@ -92,7 +91,7 @@ describe('deviceDetectionCloud', () => {
   // lists must be in the results, with a value or the reason it has none. A
   // Property the key does not include is not listed, so it is not expected,
   // as in Java's ValueTests.availableProperties.
-  test('Available Properties', async () => {
+  needs.test(needsKey, 'Available Properties', async () => {
     const requestEngine = new RequestEngineBuilder({
       resourceKey: myResourceKey
     });
@@ -134,7 +133,8 @@ describe('deviceDetectionCloud', () => {
     });
   });
 
-  test('Value Types', async () => {
+  const needsKeyAndCsv = needs.all(needsKey, needs.file(CSVDataFile));
+  needs.test(needsKeyAndCsv, 'Value Types', async () => {
     const line = await readFirstLine(CSVDataFile).catch(e => {});
 
     const properties = line

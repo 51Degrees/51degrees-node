@@ -24,7 +24,9 @@ const util = require('util');
 const { AspectPropertyValue } = require('fiftyone.pipeline.core');
 const { AspectDataDictionary } = require('fiftyone.pipeline.engines');
 const CloudEngine = require('./cloudEngine');
+const CloudRequestEngine = require('./cloudRequestEngine');
 const errorMessages = require('./errorMessages');
+const hiding = require('./hiding');
 const humanConfidence = require('./humanConfidence');
 
 /**
@@ -160,6 +162,25 @@ class DerivedCloudEngine extends CloudEngine {
       flowElement: this, contents
     }));
     return Promise.resolve();
+  }
+
+  /**
+   * The text of a log entry about an error of any element, with the value of
+   * every License Key parameter left out first, and then each sealed Human
+   * Confidence result, transaction, and challenge in the Evidence. In a
+   * Pipeline with a Cloud Request Engine, that engine does this.
+   *
+   * @param {string} text the text of the error
+   * @param {FlowData} flowData the FlowData the error is recorded on
+   * @returns {string} the text to log
+   */
+  errorLogText (text, flowData) {
+    if (flatten(flowData.pipeline.flowElementsChain).some(
+      (element) => element instanceof CloudRequestEngine)) {
+      return text;
+    }
+    return hiding.hiderOf([], humanConfidence.secretsIn(flowData.evidence),
+      humanConfidence.hidden)(text);
   }
 }
 

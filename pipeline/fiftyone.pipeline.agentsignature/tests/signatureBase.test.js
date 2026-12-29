@@ -51,7 +51,6 @@ const EXPECTED_BASE =
 
 const PARITY_EVIDENCE = {
   'header.host': 'example.com',
-  'header.protocol': 'https',
   'server.request-method': 'GET',
   'server.request-path': '/articles/rust',
   'server.request-query': '',
@@ -64,8 +63,8 @@ const candidate = (input, signature) => {
   return tryBuildCandidates(inputDict, signatureDict).value[0];
 };
 
-const resolverFor = (evidence) =>
-  componentResolver((key) => evidence[key], HEADER_SOURCE);
+const resolverFor = (evidence, scheme = 'https') =>
+  componentResolver((key) => evidence[key], HEADER_SOURCE, scheme);
 
 // The text of the base, or null where it cannot be built.
 const baseText = (...args) => buildSignatureBase(...args).text;
@@ -84,7 +83,6 @@ describe('RFC 9421 signature base', () => {
       candidate('sig1=("@authority" "@method" "@path" "@query");created=1', SIGNATURE),
       resolverFor({
         'header.host': 'Example.COM:443',
-        'header.protocol': 'https',
         'server.request-method': 'POST',
         'server.request-path': '/a/b',
         'server.request-query': 'x=1&y=2'
@@ -131,7 +129,6 @@ describe('RFC 9421 signature base', () => {
       candidate('sig1=("@target-uri");created=1', SIGNATURE),
       resolverFor({
         'header.host': 'example.com',
-        'header.protocol': 'https',
         'server.request-query': ''
       })
     );
@@ -178,7 +175,6 @@ describe('RFC 9421 signature base', () => {
       // type, and reading it must not fail the request.
       for (const input of [
         'sig1=("@authority");created=1',
-        'sig1=("@scheme");created=1',
         'sig1=("@method");created=1',
         'sig1=("@path");created=1',
         'sig1=("@query");created=1',
@@ -188,7 +184,6 @@ describe('RFC 9421 signature base', () => {
           candidate(input, SIGNATURE),
           resolverFor({
             'header.host': 12345,
-            'header.protocol': { scheme: 'https' },
             'server.request-method': 7,
             'server.request-path': ['/a'],
             'server.request-query': 9
@@ -207,7 +202,6 @@ describe('RFC 9421 signature base', () => {
     'a value holding %j cannot be rebuilt', (character) => {
       const evidence = {
         'header.host': 'agent.example',
-        'header.protocol': 'https',
         'server.request-method': 'GET',
         'server.request-path': '/a',
         'server.request-query': 'b',
@@ -215,7 +209,6 @@ describe('RFC 9421 signature base', () => {
       };
       for (const [name, key] of [
         ['@authority', 'header.host'],
-        ['@scheme', 'header.protocol'],
         ['@method', 'server.request-method'],
         ['@path', 'server.request-path'],
         ['@query', 'server.request-query'],
@@ -320,7 +313,7 @@ describe('The size of a signature base', () => {
 describe('The case of a component name', () => {
   test('is exact for a derived component, and ignored for a header', () => {
     const resolve = resolverFor({
-      'header.host': 'agent.example', 'header.protocol': 'https'
+      'header.host': 'agent.example'
     });
     const valueOf = (name) => resolve({ value: name, parameters: [] });
     expect(valueOf('@authority')).toBe('agent.example');
@@ -344,18 +337,17 @@ describe('The white space trimmed from a covered value', () => {
     const around = (value) => space + value + space;
     const resolve = resolverFor({
       'header.host': around('agent.example'),
-      'header.protocol': around('https'),
       'server.request-path': '/',
       'server.request-query': '',
       'header.signature-agent': around('"https://agent.example"')
     });
-    return ['@authority', '@scheme', '@target-uri', 'signature-agent']
+    return ['@authority', '@target-uri', 'signature-agent']
       .map((value) => resolve({ value, parameters: [] }));
   };
 
   test('is spaces and tabs', () => {
     expect(valuesWith(' \t ')).toEqual([
-      'agent.example', 'https', 'https://agent.example/', '"https://agent.example"'
+      'agent.example', 'https://agent.example/', '"https://agent.example"'
     ]);
   });
 
@@ -363,8 +355,7 @@ describe('The white space trimmed from a covered value', () => {
     const around = (value) => space + value + space;
     expect(valuesWith(space)).toEqual([
       around('agent.example'),
-      around('https'),
-      around('https') + '://' + around('agent.example') + '/',
+      'https://' + around('agent.example') + '/',
       around('"https://agent.example"')
     ]);
   });

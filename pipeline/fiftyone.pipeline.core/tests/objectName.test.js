@@ -59,7 +59,7 @@ const deviceElement = new core.FlowElement({
  */
 async function render (builderSettings, evidence) {
   const pipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: builderSettings
+    javascriptBuilderSettings: { minify: false, ...builderSettings }
   })
     .add(deviceElement)
     .build();

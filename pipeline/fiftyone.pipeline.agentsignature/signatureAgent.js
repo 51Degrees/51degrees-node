@@ -22,7 +22,8 @@
 
 const net = require('net');
 
-const { tryParseDictionary, tryParseItem } = require('./structuredFieldParser');
+const { dictionaryReader } = require('./dictionaryReader');
+const { tryParseItem } = require('./structuredFieldParser');
 
 // The three member types the Signature-Agent header may name. A member with no
 // type parameter is a directory, which is the common form.
@@ -68,12 +69,14 @@ const MAXIMUM_PORT = 65535;
  *
  * @param {string} header The header value.
  * @param {boolean} allowLegacyForm Whether to read the bare quoted string form.
+ * @param {Function} [readDictionary] The request's dictionary reader.
  * @returns {Array<{label: string, value: string, agentType: string,
  * keyUrl: (string|null), inlineDirectory: (Buffer|null)}>|null} The members, or
  * null where the header, or any member of it, cannot be read, which the element
  * reports as the Malformed reason.
  */
-function parseSignatureAgents (header, allowLegacyForm) {
+function parseSignatureAgents (
+  header, allowLegacyForm, readDictionary = dictionaryReader()) {
   if (header === null || header === undefined) {
     return null;
   }
@@ -91,7 +94,7 @@ function parseSignatureAgents (header, allowLegacyForm) {
     return entry === null ? null : [entry];
   }
 
-  const dictionary = tryParseDictionary(header);
+  const dictionary = readDictionary(header);
   if (dictionary.found === false) {
     return null;
   }

@@ -464,7 +464,14 @@ function main () {
   const routes = demoRoutes({ resource, license, api });
 
   createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (error) {
+      response.writeHead(400);
+      response.end();
+      return;
+    }
     if (url.pathname === '/') {
       // The page must never come from a cache, as each load runs the
       // tests.

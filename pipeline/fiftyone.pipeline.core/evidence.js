@@ -23,6 +23,11 @@
 const url = require('url');
 const Constants = require('./constants');
 
+// The evidence keys of the request line.
+const requestLineKeys = [
+  'server.request-method', 'server.request-path', 'server.request-query'
+];
+
 const formContentType = 'application/x-www-form-urlencoded';
 
 /**
@@ -270,9 +275,10 @@ class Evidence {
   /**
    * Add evidence to flowData from an HTTP request
    * This helper automatically adds evidence:
-   * headers, cookies, session values, protocol, IP, query params and, for a
-   * POST with a form body, the form values. The pseudo-headers of an HTTP/2
-   * request, such as :path, are not headers, so they are not added.
+   * headers, cookies, session values, protocol, the scheme of the connection,
+   * IP, query params and, for a POST with a form body, the form values. The
+   * pseudo-headers of an HTTP/2 request, such as :path, are not headers, so
+   * they are not added.
    *
    * Form values are added as query evidence after the query string, so a
    * form value replaces a query string value of the same name. They are
@@ -288,12 +294,12 @@ class Evidence {
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
-   * server.request-method, server.request-path and server.request-query.
-   * It is there
-   * for elements that read the request without accepting evidence, such as
-   * the usage sharing element, and so that what the request carried can be
-   * used once processing is done, when the request's socket may have
-   * closed.
+   * server.request-method, server.request-path and server.request-query, and
+   * the scheme of the connection as server.request-scheme. Each of these four
+   * is evidence as well where an element accepts it. The object is there for
+   * elements that read the request without accepting evidence, such as the
+   * usage sharing element, and so that what the request carried can be used
+   * once processing is done, when the request's socket may have closed.
    *
    * @param {object} request an HTTP request object
    * @returns {Evidence} return updated evidence
@@ -448,6 +454,19 @@ class Evidence {
       typeof request.method === 'string' ? request.method : '';
     httpRequest['server.request-path'] = requestLine.path;
     httpRequest['server.request-query'] = requestLine.query;
+
+    // The scheme of the connection this server took the request on, and
+    // never what a header or the request target says.
+    httpRequest['server.request-scheme'] =
+      request.connection.encrypted ? 'https' : 'http';
+
+    // A Flow Element that accepts one of the four gets it as evidence too.
+    // One that no element accepts isn't set aside, so it isn't passed on.
+    for (const key of [...requestLineKeys, 'server.request-scheme']) {
+      if (this.flowData.pipeline.evidenceKeyFilter.filterEvidenceKey(key)) {
+        this.add(key, httpRequest[key]);
+      }
+    }
     this.add(Constants.evidenceHttpRequest, Object.freeze(httpRequest));
 
     return this;
