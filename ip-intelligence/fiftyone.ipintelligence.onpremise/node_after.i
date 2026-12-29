@@ -25,6 +25,7 @@
  */
 
 %include std_string.i
+%include "refreshDataAsync.i"
 
 /*
  * Override the methods inherited from map<string, string>. This is required

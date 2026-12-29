@@ -60,12 +60,19 @@ declare class DataFile {
      *  been registered with a datafile update service (defaults to false)
      * @param {Function} options.refresh callback to call when datafile
      * has been updated. Defaults to a refresh method on the attached FlowElement
+     * @param {Function} [options.refreshAsync] callback the data file update
+     * service calls in place of refresh once a new file is at the path, where
+     * the refresh can go on while the Pipeline processes Flow Data. It returns
+     * a promise that settles as the refresh ends, or nothing where the refresh
+     * has ended already. An application can call it as well, and awaits it. The
+     * on-premise engines supply it. Their refresh processes nothing until it
+     * ends
      * @param {Function} options.onUpdateComplete callback to call with the
      * AutoUpdateStatus every time an update of the datafile ends, whether it
      * worked or not
      *
      */
-    constructor({ flowElement, identifier, updateURLParams, tempDataDirectory, createTempDataCopy, data, path, autoUpdate, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, verifyMD5, decompress, download, getDatePublished, getDatePublishedFromFile, noKeyForUpdates, getNextUpdate, verifyIfModifiedSince, updateOnStart, isRegistered, refresh, onUpdateComplete }: {
+    constructor({ flowElement, identifier, updateURLParams, tempDataDirectory, createTempDataCopy, data, path, autoUpdate, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, verifyMD5, decompress, download, getDatePublished, getDatePublishedFromFile, noKeyForUpdates, getNextUpdate, verifyIfModifiedSince, updateOnStart, isRegistered, refresh, refreshAsync, onUpdateComplete }: {
         flowElement: FlowElement;
         identifier: string;
         updateURLParams: object;
@@ -88,6 +95,7 @@ declare class DataFile {
         updateOnStart: boolean;
         isRegistered: boolean;
         refresh: Function;
+        refreshAsync?: Function;
         onUpdateComplete: Function;
     });
     flowElement: import("fiftyone.pipeline.core/types/flowElement");
@@ -121,6 +129,7 @@ declare class DataFile {
      * @param {string} identifier the identifier of the datafile
      */
     refresh(identifier: string): void;
+    refreshAsync: Function;
     onUpdateComplete: Function;
     updating: boolean;
     /**

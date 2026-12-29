@@ -480,6 +480,21 @@ class IpIntelligenceOnPremise extends Engine {
       }
     };
 
+    // The refresh the data update service makes, and the one for an
+    // application to await. The new data is loaded on another thread, so the Pipeline goes on processing Flow Data with the
+    // data it has until then. An engine started without its data file has
+    // none, and a native module can be without the function.
+    dataFileSettings.refreshAsync = function () {
+      if (!current.engine ||
+        typeof swigWrapper.refreshDataAsync !== 'function') {
+        this.refresh();
+        return undefined;
+      }
+      return swigWrapper.refreshDataAsync(current.engine).then(function () {
+        current.evidenceKeyFilter = readEvidenceKeyFilter(current.engine);
+      });
+    };
+
     // An engine with no data file at all has nothing to process with if the
     // download fails.
     dataFileSettings.onUpdateComplete = function (status) {
