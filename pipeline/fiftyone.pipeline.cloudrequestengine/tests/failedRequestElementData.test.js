@@ -24,29 +24,12 @@
 // Data. It holds no values, and a read of a Property says why.
 
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const { AgentSignatureElement } = require('../../fiftyone.pipeline.agentsignature');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const CloudEngine = require('../cloudEngine');
-const MockRequestClient = require('./classes/mockRequestClient');
-
-const FAILURE = { statusCode: 500, headers: {}, content: '' };
-
-// Answers discovery, or fails it, and fails or answers each request for a
-// result.
-class FailingClient extends MockRequestClient {
-  constructor ({ discovery = true, result = false } = {}) {
-    super();
-    this.discovery = discovery;
-    this.result = result;
-  }
-
-  get (...args) {
-    return this.discovery ? super.get(...args) : Promise.reject(FAILURE);
-  }
-
-  post (...args) {
-    return this.result ? super.post(...args) : Promise.reject(FAILURE);
-  }
-}
+const errorMessages = require('../errorMessages');
+const { FailingClient, processed, reason } =
+  require('./classes/failingClient');
 
 const cloudEngine = (dataKey, Type = CloudEngine) => {
   const engine = new Type();
@@ -54,25 +37,11 @@ const cloudEngine = (dataKey, Type = CloudEngine) => {
   return engine;
 };
 
-const processed = async (client, ...engines) => {
-  const builder = new PipelineBuilder({ addJavaScriptBuilder: false })
-    .add(new CloudRequestEngine({
-      resourceKey: 'AAAAAAAAAAAA',
-      requestClient: client
-    }));
-  engines.forEach((engine) => builder.add(engine));
-  const pipeline = builder.build();
-  pipeline.suppressProcessExceptions = true;
-  pipeline.on('error', () => {});
-  const flowData = pipeline.createFlowData();
-  flowData.evidence.add('header.user-agent', 'iPhone');
-  await flowData.process();
-  return flowData;
-};
-
-const reason = (name, dataKey) => `Property '${name}' not found in data ` +
-  `for element '${dataKey}'. This is because an upstream cloud request ` +
-  'failed, so no data was available to populate the property.';
+test('the message is the one the missing property service gives', () => {
+  expect(errorMessages.missingPropertyRequestFailed).toBe(
+    require('../../fiftyone.pipeline.engines/errorMessages')
+      .missingPropertyCloudRequestFailed);
+});
 
 describe('A cloud engine whose cloud request failed', () => {
   test.each([
@@ -81,7 +50,7 @@ describe('A cloud engine whose cloud request failed', () => {
   ])('gives the reason for each Property, where %s failed',
     async (what, options) => {
       const flowData = await processed(new FailingClient(options),
-        cloudEngine('device'), cloudEngine('location'));
+        [cloudEngine('device'), cloudEngine('location')]);
 
       // The metadata lists ismobile and not the other name.
       for (const name of ['ismobile', 'anothername']) {
@@ -102,8 +71,34 @@ describe('A cloud engine whose cloud request failed', () => {
       }
     }
     const flowData = await processed(new FailingClient(),
-      cloudEngine('device', OwnEngine));
+      [cloudEngine('device', OwnEngine)]);
     expect(() => flowData.device.get('ismobile'))
+      .toThrow(new Error(reason('ismobile', 'device')));
+  });
+
+  test('gives it where process rejects with the failure', async () => {
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new CloudRequestEngine({
+        resourceKey: 'AAAAAAAAAAAA',
+        requestClient: new FailingClient()
+      }))
+      .add(cloudEngine('device'))
+      .build();
+    pipeline.on('error', () => {});
+    const flowData = pipeline.createFlowData();
+    await expect(flowData.process()).rejects.toThrow();
+    expect(() => flowData.device.ismobile)
+      .toThrow(new Error(reason('ismobile', 'device')));
+  });
+
+  test('keeps a value that another Flow Element writes', async () => {
+    const flowData = await processed(new FailingClient(),
+      [cloudEngine('device'), new AgentSignatureElement()], {
+        'header.signature': 'a=:AAAA:',
+        'header.signature-input': 'a=("@authority");tag="web-bot-auth"'
+      });
+    expect(flowData.device.iscrawler.value).toBe(true);
+    expect(() => flowData.device.ismobile)
       .toThrow(new Error(reason('ismobile', 'device')));
   });
 
@@ -113,7 +108,7 @@ describe('A cloud engine whose cloud request failed', () => {
         processInternal () {}
       }
       const flowData = await processed(new FailingClient({ result: true }),
-        cloudEngine('device', QuietEngine));
+        [cloudEngine('device', QuietEngine)]);
       expect(flowData.tryGet('device')).toBeUndefined();
     });
 });

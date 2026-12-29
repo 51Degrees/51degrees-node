@@ -604,7 +604,7 @@ test.each([
       licenseKey: ESCAPED_KEY,
       requestClient: { get: refuse, post: refuse }
     });
-    // A second engine fails with the error of the first.
+    // A second engine, which adds no error of its own for the first's.
     const device = new CloudEngine();
     device.dataKey = 'device';
     const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
@@ -620,8 +620,10 @@ test.each([
       expect(typeof text).toBe('string');
       expect(text).toContain(`Refused ${HIDDEN}`);
     }
-    expect(entries.filter((entry) => /processing of device/.test(entry)))
+    expect(entries.filter((entry) => /processing of cloud/.test(entry)))
       .toHaveLength(1);
+    expect(entries.filter((entry) => /processing of device/.test(entry)))
+      .toEqual([]);
     expect(shown(entries)).not.toMatch(/Tz7W|m4Rb/);
   });
 

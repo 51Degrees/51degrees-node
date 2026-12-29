@@ -35,7 +35,9 @@ const BasicListEvidenceKeyFilter = core.BasicListEvidenceKeyFilter;
  * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  * @typedef {import('fiftyone.pipeline.core').FlowElement} FlowElement
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
+ * @typedef {import('fiftyone.pipeline.core').ElementData} ElementData
  * @typedef {import('./cloudRequestEngine')} CloudRequestEngine
+ * @typedef {import('fiftyone.pipeline.engines').MissingPropertyService} MissingPropertyService
  */
 
 /**
@@ -167,7 +169,7 @@ class CloudEngine extends Engine {
   /**
    * Waits for the Cloud Request Engine's raw JSON response. A failed
    * request is recorded once, as the Cloud Request Engine's error, and
-   * gives undefined, so the cloud engine adds no data and no error of its
+   * gives undefined, so the cloud engine adds no values and no error of its
    * own.
    *
    * @param {FlowData} flowData the Flow Data being processed
@@ -274,24 +276,27 @@ class CloudEngine extends Engine {
    * Makes the Element Data for a request. An engine whose data can be read in
    * more ways gives a class of its own.
    *
-   * @private
+   * @protected
    * @param {object} contents the values, by Property key
-   * @returns {AspectDataDictionary} the Element Data
+   * @param {MissingPropertyService} [missingPropertyService] says why a
+   * Property is missing, where the default isn't right
+   * @returns {ElementData} the Element Data
    */
-  _newElementData (contents) {
-    return new AspectDataDictionary({ flowElement: this, contents });
+  _newElementData (contents, missingPropertyService) {
+    return new AspectDataDictionary(
+      { flowElement: this, contents, missingPropertyService });
   }
 
   /**
    * Processes every request without a cache. A cache set on the engine
    * since it was made is dropped, with the warning logged to the Pipeline,
-   * and never read from or stored in. For the derived element on a request
-   * that carries a sealed Human Confidence result, gives HumanConfidence
-   * Medium and HumanConfidenceSource no value, with a message that says
-   * why, wherever there is no response to read. A failed request is then
-   * recorded once, as the Cloud Request Engine's error, and this engine adds
-   * no error of its own. Its Element Data then holds no values, and a read
-   * of a Property says that the cloud request failed.
+   * and never read from or stored in. A failed request is recorded once, as
+   * the Cloud Request Engine's error, and this engine adds no error of its
+   * own. Its Element Data then holds no values, and a read of a Property says
+   * that the cloud request failed. For the derived element on a request that
+   * carries a sealed Human Confidence result, that data gives HumanConfidence
+   * Medium and HumanConfidenceSource no value, with a message that says why,
+   * as it does wherever there is no response to read.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise<void>} Completion promise
@@ -324,12 +329,13 @@ class CloudEngine extends Engine {
         humanConfidence.notRedeemedReasons.requestFailed))
       .then(() => {
         if (hasData(flowData, this.dataKey) === false) {
-          flowData.setElementData(new AspectDataDictionary({
-            flowElement: this,
-            contents: humanConfidence.notRedeemedContents(
+          flowData.setElementData(this._newElementData(
+            humanConfidence.notRedeemedContents(
               AspectPropertyValue,
-              humanConfidence.notRedeemedReason(flowData))
-          }));
+              humanConfidence.notRedeemedReason(flowData)),
+            request !== undefined && requestFailed(flowData, request)
+              ? new FailedRequestPropertyService()
+              : undefined));
         }
       });
   }
@@ -345,11 +351,8 @@ class CloudEngine extends Engine {
     if (this._cloudRequestEngine !== undefined &&
       requestFailed(flowData, this._cloudRequestEngine) &&
       hasData(flowData, this.dataKey) === false) {
-      flowData.setElementData(new AspectDataDictionary({
-        flowElement: this,
-        contents: {},
-        missingPropertyService: new FailedRequestPropertyService()
-      }));
+      flowData.setElementData(
+        this._newElementData({}, new FailedRequestPropertyService()));
     }
   }
 }

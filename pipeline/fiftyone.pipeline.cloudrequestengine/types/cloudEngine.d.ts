@@ -4,7 +4,9 @@ declare const CloudEngine_base: typeof import("fiftyone.pipeline.engines/types/e
  * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
  * @typedef {import('fiftyone.pipeline.core').FlowElement} FlowElement
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
+ * @typedef {import('fiftyone.pipeline.core').ElementData} ElementData
  * @typedef {import('./cloudRequestEngine')} CloudRequestEngine
+ * @typedef {import('fiftyone.pipeline.engines').MissingPropertyService} MissingPropertyService
  */
 /**
  * This is a template for all 51Degrees cloud engines.
@@ -76,7 +78,7 @@ declare class CloudEngine extends CloudEngine_base {
     /**
      * Waits for the Cloud Request Engine's raw JSON response. A failed
      * request is recorded once, as the Cloud Request Engine's error, and
-     * gives undefined, so the cloud engine adds no data and no error of its
+     * gives undefined, so the cloud engine adds no values and no error of its
      * own.
      *
      * @param {FlowData} flowData the Flow Data being processed
@@ -100,15 +102,26 @@ declare class CloudEngine extends CloudEngine_base {
      */
     processInternal(flowData: FlowData): Promise<void> | void;
     /**
+     * Makes the Element Data for a request. An engine whose data can be read in
+     * more ways gives a class of its own.
+     *
+     * @protected
+     * @param {object} contents the values, by Property key
+     * @param {MissingPropertyService} [missingPropertyService] says why a
+     * Property is missing, where the default isn't right
+     * @returns {ElementData} the Element Data
+     */
+    protected _newElementData(contents: object, missingPropertyService?: MissingPropertyService): ElementData;
+    /**
      * Processes every request without a cache. A cache set on the engine
      * since it was made is dropped, with the warning logged to the Pipeline,
-     * and never read from or stored in. For the derived element on a request
-     * that carries a sealed Human Confidence result, gives HumanConfidence
-     * Medium and HumanConfidenceSource no value, with a message that says
-     * why, wherever there is no response to read. A failed request is then
-     * recorded once, as the Cloud Request Engine's error, and this engine adds
-     * no error of its own. Its Element Data then holds no values, and a read
-     * of a Property says that the cloud request failed.
+     * and never read from or stored in. A failed request is recorded once, as
+     * the Cloud Request Engine's error, and this engine adds no error of its
+     * own. Its Element Data then holds no values, and a read of a Property says
+     * that the cloud request failed. For the derived element on a request that
+     * carries a sealed Human Confidence result, that data gives HumanConfidence
+     * Medium and HumanConfidenceSource no value, with a message that says why,
+     * as it does wherever there is no response to read.
      *
      * @param {FlowData} flowData FlowData to process
      * @returns {Promise<void>} Completion promise
@@ -125,9 +138,11 @@ declare class CloudEngine extends CloudEngine_base {
     readonly readsLazyPropertiesAsync: boolean;
 }
 declare namespace CloudEngine {
-    export { Pipeline, FlowElement, FlowData, CloudRequestEngine };
+    export { Pipeline, FlowElement, FlowData, ElementData, CloudRequestEngine, MissingPropertyService };
 }
 type Pipeline = import("fiftyone.pipeline.core/types/pipeline");
 type FlowElement = import("fiftyone.pipeline.core/types/flowElement");
 type FlowData = import("fiftyone.pipeline.core/types/flowData");
+type ElementData = import("fiftyone.pipeline.core/types/elementData");
 type CloudRequestEngine = import("./cloudRequestEngine");
+type MissingPropertyService = import("fiftyone.pipeline.engines/types/missingPropertyService");

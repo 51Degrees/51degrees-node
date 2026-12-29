@@ -818,6 +818,9 @@ describe('a sealed Human Confidence result not redeemed', () => {
 
       expectNotRedeemed(flowData, REASONS.requestFailed);
       expect(cloud.posts).toHaveLength(0);
+      // Any other Property is missing because the request failed.
+      expect(() => flowData.derived.get('another')).toThrow(
+        'This is because an upstream cloud request failed');
     });
 
   test('where discovery failed and the engine has no License Key',

@@ -22,6 +22,7 @@
 
 /**
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
+ * @typedef {import('fiftyone.pipeline.engines').MissingPropertyService} MissingPropertyService
  */
 
 const CloudEngine = require('fiftyone.pipeline.cloudrequestengine').CloudEngine;
@@ -113,12 +114,15 @@ class IpIntelligenceCloud extends CloudEngine {
    * Makes the Element Data, whose getWeighted gives any property as weighted
    * values.
    *
-   * @private
+   * @protected
    * @param {object} contents the values, by property key
+   * @param {MissingPropertyService} [missingPropertyService] says why a
+   * property is missing, where the default isn't right
    * @returns {IpIntelligenceCloudData} the Element Data
    */
-  _newElementData (contents) {
-    return new IpIntelligenceCloudData({ flowElement: this, contents });
+  _newElementData (contents, missingPropertyService) {
+    return new IpIntelligenceCloudData(
+      { flowElement: this, contents, missingPropertyService });
   }
 
   /**
@@ -133,7 +137,8 @@ class IpIntelligenceCloud extends CloudEngine {
     const engine = this;
     return super.processInternal(flowData).then(function () {
       // The CloudEngine has set the Element Data, empty where the response
-      // held no IP Intelligence part, and none where the request failed.
+      // held no IP Intelligence part. Where the request failed there is
+      // none yet, and process adds it.
       if (!(engine.dataKey in flowData.data)) {
         return;
       }
