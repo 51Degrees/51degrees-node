@@ -1179,6 +1179,9 @@ SWIGRUNTIME void SWIGV8_AddStaticVariable(SWIGV8_OBJECT obj, const char* symbol,
 
 
 
+#include <uv.h>
+
+
 /* -------- TYPES TABLE (BEGIN) -------- */
 
 #define SWIGTYPE_p_CollectionConfig swig_types[0]
@@ -1757,8 +1760,6 @@ SWIGINTERN void std_vector_Sl_uint32_t_Sg__set(std::vector< uint32_t > *self,int
                 else
                     throw std::out_of_range("vector index out of range");
             }
-
-#include <uv.h>
 
 /*
  * One refresh. It is created and deleted on the JavaScript thread. The pool's
@@ -20197,8 +20198,12 @@ SWIGV8_MAYBE_CHECK(exports_obj->Set(context, SWIGV8_SYMBOL_NEW("Transform"), _ex
 NODE_MODULE(DeviceDetectionHashEngineModule, DeviceDetectionHashEngineModule_initialize)
 #else
 /* Node finds this function by its name, so a thread can load the module after
- * every thread that used it has ended. */
-NODE_MODULE_INIT() {
+ * every thread that used it has ended. NODE_MODULE_INIT would register it as
+ * well, with a cast to another function type that newer Clang warns about. */
+extern "C" NODE_MODULE_EXPORT void NODE_MODULE_INITIALIZER(
+    v8::Local<v8::Object> exports,
+    v8::Local<v8::Value> module,
+    v8::Local<v8::Context> context) {
   DeviceDetectionHashEngineModule_initialize(exports, module, context, 0);
 }
 #endif

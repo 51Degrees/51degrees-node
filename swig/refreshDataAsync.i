@@ -27,9 +27,16 @@
  * loads (data-updates.md lines 43 to 45). It is the same for every engine.
  */
 
-%{
+/*
+ * This goes in the runtime section, so that it comes before the headers of
+ * the C++ library. On Windows uv.h includes winsock2.h, which has to come
+ * before windows.h, and the library's headers include windows.h.
+ */
+%runtime %{
 #include <uv.h>
+%}
 
+%{
 /*
  * One refresh. It is created and deleted on the JavaScript thread. The pool's
  * thread uses only the engine and the error.

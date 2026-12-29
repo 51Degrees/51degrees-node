@@ -2,7 +2,7 @@
  * SWIG 4.5.0's javascriptinit.swg for V8, without SWIG_V8_SetModule and
  * SWIG_V8_GetModule, so a module does not share its types with another, and
  * with a lock, so two threads can load a module at the same time. The module
- * is defined with NODE_MODULE_INIT.
+ * is defined with NODE_MODULE_INITIALIZER.
  * ----------------------------------------------------------------------------- */
 
 %insert(header) %{
@@ -99,8 +99,12 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
 NODE_MODULE($jsname, $jsname_initialize)
 #else
 /* Node finds this function by its name, so a thread can load the module after
- * every thread that used it has ended. */
-NODE_MODULE_INIT() {
+ * every thread that used it has ended. NODE_MODULE_INIT would register it as
+ * well, with a cast to another function type that newer Clang warns about. */
+extern "C" NODE_MODULE_EXPORT void NODE_MODULE_INITIALIZER(
+    v8::Local<v8::Object> exports,
+    v8::Local<v8::Value> module,
+    v8::Local<v8::Context> context) {
   $jsname_initialize(exports, module, context, 0);
 }
 #endif
