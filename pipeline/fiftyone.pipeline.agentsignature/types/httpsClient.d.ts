@@ -54,6 +54,8 @@ export function checkedLookup(resolve: Function): Function;
  * @param {string[]} target.addresses The addresses, at least one.
  * @param {number} target.port The port.
  * @param {number} target.deadline When the time is up, by the clock.
+ * @param {boolean} [target.background] Whether unref is called on each
+ * connection and timer.
  * @param {Function} connect Opens a TCP connection, as net.connect does.
  * @param {Function} done Called once with the error of the last address, or
  * with null and the connected socket.
@@ -65,4 +67,5 @@ export function connectToAddresses(target: {
     addresses: string[];
     port: number;
     deadline: number;
+    background?: boolean;
 }, connect: Function, done: Function, clock?: Function): Function;
