@@ -47,15 +47,21 @@ const server = http.createServer(async (req, res) => {
   // A Flow Data must not be used by two threads at once, so each request
   // creates its own.
   const flowData = pipeline.createFlowData();
-  await flowData.evidence.addFromRequestAsync(req);
-  await flowData.process();
+  try {
+    await flowData.evidence.addFromRequestAsync(req);
+    await flowData.process();
 
-  // A value handed to other work is read from the Flow Data first.
-  const hardwareVendor = flowData.device.hardwarevendor;
-  const vendor = hardwareVendor.hasValue ? hardwareVendor.value : 'Unknown';
-  setImmediate(() => recordVisit(vendor));
+    // A value handed to other work is read from the Flow Data first.
+    const hardwareVendor = flowData.device.hardwarevendor;
+    const vendor = hardwareVendor.hasValue ? hardwareVendor.value : 'Unknown';
+    setImmediate(() => recordVisit(vendor));
 
-  res.end(vendor);
+    res.end(vendor);
+  } catch (error) {
+    console.error(error);
+    res.statusCode = 500;
+    res.end();
+  }
 });
 ```
 

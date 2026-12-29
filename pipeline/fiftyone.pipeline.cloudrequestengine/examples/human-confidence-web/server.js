@@ -417,11 +417,16 @@ function demoRoutes ({
 function readForm (request) {
   return new Promise((resolve) => {
     let body = '';
+    let tooLong = false;
     request.setEncoding('utf8');
     request.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > MAX_FORM_LENGTH) {
+      // A form that is too long isn't kept.
+      tooLong = tooLong || body.length + chunk.length > MAX_FORM_LENGTH;
+      if (tooLong) {
+        body = '';
         resolve(null);
+      } else {
+        body += chunk;
       }
     });
     request.on('end', () => resolve(new URLSearchParams(body)));
@@ -461,7 +466,8 @@ function main () {
     .replace(/\/+$/, '') + '/';
   const routes = demoRoutes({ resource, license, api });
 
-  createServer(async (request, response) => {
+  // Answers one request.
+  const answer = async (request, response) => {
     let url;
     try {
       url = new URL(request.url, `http://${request.headers.host}`);
@@ -471,6 +477,7 @@ function main () {
       return;
     }
     if (url.pathname === '/') {
+      const html = readPage();
       // The page must never come from a cache, as each load runs the
       // tests.
       response.writeHead(200, {
@@ -479,14 +486,15 @@ function main () {
       });
       // Each load is a new page, with its own page id and transaction.
       const { page, script } = routes.page();
-      response.end(readPage()
+      response.end(html
         .replaceAll('__SCRIPT__', script)
         .replaceAll('__PAGE__', page));
       return;
     }
     if (url.pathname === '/examples-main.min.css') {
+      const css = readCss();
       response.writeHead(200, { 'Content-Type': 'text/css' });
-      response.end(readCss());
+      response.end(css);
       return;
     }
     if (url.pathname === '/check') {
@@ -510,6 +518,16 @@ function main () {
     }
     response.writeHead(404);
     response.end();
+  };
+
+  createServer((request, response) => {
+    answer(request, response).catch((error) => {
+      console.error(error);
+      if (!response.headersSent) {
+        response.statusCode = 500;
+      }
+      response.end();
+    });
   // Only the machine the example runs on, at 127.0.0.1 rather than
   // localhost, which can resolve to the IPv6 loopback alone.
   }).listen(port, '127.0.0.1', () =>
