@@ -22,7 +22,7 @@
 
 const { dictionaryReader } = require('./dictionaryReader');
 const { tryBuildCandidates } = require('./signatureInput');
-const { parseSignatureAgents } = require('./signatureAgent');
+const { AGENT_TYPE_CIMD, parseSignatureAgents } = require('./signatureAgent');
 const { findKey, isValidAt, keyToJwk } = require('./keyDirectory');
 const { resolveAlgorithm, verify } = require('./verify');
 const {
@@ -78,6 +78,8 @@ function remainingBudget (context) {
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.startRegistryReads] Starts the reads of the
+ * registries that are due.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
  * @param {function(string): string} [context.textToLog] Gives the text to log
@@ -229,6 +231,13 @@ async function evaluateCandidate (
       C.NO_VALUE_DETAIL_NO_AGENT);
   }
   outcome.agent = agent.value;
+
+  // A card in a registry could describe an agent whose keys are published, so
+  // the registries that are due are read from here on, in the background.
+  if (agent.inlineDirectory === null && agent.agentType !== AGENT_TYPE_CIMD &&
+      typeof context.startRegistryReads === 'function') {
+    context.startRegistryReads();
+  }
 
   // 9. A key set carried in the header is chosen by whoever sent the request,
   // so it is accepted only where the element is set to.

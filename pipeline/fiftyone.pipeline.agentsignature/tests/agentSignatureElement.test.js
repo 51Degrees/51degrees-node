@@ -1102,7 +1102,10 @@ describe('Agent signature element with a client that uses AbortSignal.timeout', 
     await flowData.process();
     // The keys are read, and the signature covers another Signature-Agent.
     expect(reasonOf(flowData)).toBe('SignatureMismatch');
-    expect((await element.loadCards()).size).toBe(1);
+    element.registryCards.startDue();
+    const [registry] = element.registryCards.registries;
+    await registry.read;
+    expect(registry.cards.size).toBe(1);
     // The element reads its registries for the request too, where it wants one.
     expect(new Set(asked)).toEqual(new Set(Object.keys(ANSWERS)));
     expect(warnings).toEqual([]);

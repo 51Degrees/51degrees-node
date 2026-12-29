@@ -26,6 +26,8 @@
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.startRegistryReads] Starts the reads of the
+ * registries that are due.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
  * @param {function(string): string} [context.textToLog] Gives the text to log
@@ -50,6 +52,7 @@ export function evaluate(context: {
     maxLifetime: number;
     allowLegacySignatureAgent: boolean;
     allowInlineDirectory: boolean;
+    startRegistryReads?: Function;
     findCardInRegistries?: Function;
     textToLog?: (arg0: string) => string;
     reportUnsupportedAlgorithm?: Function;
