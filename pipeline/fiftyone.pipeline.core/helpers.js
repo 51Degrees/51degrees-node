@@ -22,6 +22,7 @@
 
 const crypto = require('crypto');
 const Constants = require('./constants');
+const varyHeaders = require('./varyHeaders');
 
 /**
  * @typedef {import('./flowData')} FlowData
@@ -86,30 +87,6 @@ const clientSideETag = function (flowData) {
 };
 
 /**
- * The HTTP headers the pipeline's elements read evidence from, for the Vary
- * header, whether or not the request has them. An element names the ones in
- * its filter's list, and those its filter gives as unlistedVary, which is the
- * only way for a filter without a list to name any.
- *
- * @param {FlowData} flowData the flow data
- * @returns {string} the header names, comma separated
- */
-const clientSideVary = function (flowData) {
-  const names = [];
-  for (const element of Object.values(flowData.pipeline.flowElements)) {
-    const { list, unlistedVary } = element.evidenceKeyFilter || {};
-    for (const key of [list, unlistedVary].filter(Array.isArray).flat()) {
-      const lower = String(key).toLowerCase();
-      if (lower.startsWith('header.') && lower.length > 'header.'.length &&
-        names.includes(lower.substring('header.'.length)) === false) {
-        names.push(lower.substring('header.'.length));
-      }
-    }
-  }
-  return names.sort().join(', ');
-};
-
-/**
  * Sets the Vary header, keeping what the response has in it already, such as
  * the Origin a CORS handler put there.
  *
@@ -117,15 +94,15 @@ const clientSideVary = function (flowData) {
  * @param {FlowData} flowData the flow data
  */
 const setVary = function (response, flowData) {
-  const names = clientSideVary(flowData);
-  if (names === '') {
+  const names = varyHeaders(flowData.pipeline);
+  if (names.length === 0) {
     return;
   }
   const earlier = typeof response.getHeader === 'function'
     ? String(response.getHeader('Vary') || '')
     : '';
   const has = earlier.split(',').map((name) => name.trim().toLowerCase());
-  const missing = names.split(', ').filter((name) => !has.includes(name));
+  const missing = names.filter((name) => !has.includes(name));
   if (has.includes('*') || missing.length === 0) {
     return;
   }

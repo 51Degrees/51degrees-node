@@ -27,6 +27,7 @@ const { hasMember } = require('./elementDataMembers');
 const FlowData = require('./flowData');
 const EventEmitter = require('events');
 const EvidenceKeyFilter = require('./evidenceKeyFilter');
+const varyHeaders = require('./varyHeaders');
 const errorMessages = require('./errorMessages');
 
 /**
@@ -464,6 +465,19 @@ class Pipeline {
    */
   getElement (key) {
     return this.flowElements[key];
+  }
+
+  /**
+   * The names of the HTTP headers the Pipeline's elements read, for the Vary
+   * header of a response that depends on its results. The response helpers
+   * set Vary themselves, so this is for a web integration that writes its
+   * own responses. The names can change once an element's data or the cloud
+   * service's answer arrives, so ask for them with each response.
+   *
+   * @returns {string[]} the names in lower case, sorted, each once
+   */
+  getVaryHeaders () {
+    return varyHeaders(this);
   }
 
   /**

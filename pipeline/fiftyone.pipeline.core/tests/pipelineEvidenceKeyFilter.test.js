@@ -66,6 +66,34 @@ test('Flow Data gives the Evidence its Pipeline accepts', () => {
     .toEqual({ 'header.user-agent': 'a browser' });
 });
 
+describe('the names for Vary the Pipeline gives', () => {
+  test('are every element\'s headers, sorted and once each', () => {
+    const own = element('own', []);
+    own.evidenceKeyFilter = new core.BasicListEvidenceKeyFilter(
+      ['header.user-agent'],
+      { unlisted: ['header.origin'], unlistedVary: ['header.origin'] });
+    const pipeline = build(own, element('two',
+      ['Header.User-Agent', 'header.accept', 'query.mark', 'header.']));
+    expect(pipeline.getVaryHeaders())
+      .toEqual(['accept', 'origin', 'user-agent']);
+  });
+
+  test('are none where no element reads a header', () => {
+    expect(build(element('one', ['query.mark'])).getVaryHeaders())
+      .toEqual([]);
+  });
+
+  test('follow a filter that changes, and are a new list each time', () => {
+    const later = element('later', []);
+    const pipeline = build(later);
+    pipeline.getVaryHeaders().push('mine');
+    expect(pipeline.getVaryHeaders()).toEqual([]);
+    later.evidenceKeyFilter = new core.BasicListEvidenceKeyFilter(
+      ['header.x-later']);
+    expect(pipeline.getVaryHeaders()).toEqual(['x-later']);
+  });
+});
+
 describe('keys a filter accepts and does not list', () => {
   const filterOf = (list, options) =>
     new core.BasicListEvidenceKeyFilter(list, options);

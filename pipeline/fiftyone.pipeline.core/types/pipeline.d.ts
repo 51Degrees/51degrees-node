@@ -60,6 +60,16 @@ declare class Pipeline {
      */
     getElement(key: string): FlowElement;
     /**
+     * The names of the HTTP headers the Pipeline's elements read, for the Vary
+     * header of a response that depends on its results. The response helpers
+     * set Vary themselves, so this is for a web integration that writes its
+     * own responses. The names can change once an element's data or the cloud
+     * service's answer arrives, so ask for them with each response.
+     *
+     * @returns {string[]} the names in lower case, sorted, each once
+     */
+    getVaryHeaders(): string[];
+    /**
      * Method to attach listeners to the logger
      * Shorthand access to the enclosed event emitter
      *
