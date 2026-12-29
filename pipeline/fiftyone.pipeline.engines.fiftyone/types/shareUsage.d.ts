@@ -76,6 +76,8 @@ declare class ShareUsage extends ShareUsage_base {
      * be, in seconds. 300 by default.
      * @param {number} options.recoveryMultiplier What the pause is multiplied
      * by each time the send tried when a pause ends fails. 2 by default.
+     * @throws {RangeError} when maximumQueueSize is smaller than
+     * requestedPackageSize, or a setting of the back off is out of range
      */
     constructor({ interval, requestedPackageSize, cookie, shareAllQueryStringParameters, queryWhitelist, headerBlacklist, sharePercentage, endpoint, shareAll, trackSession, maximumQueueSize, requestTimeout, failuresToEnterRecovery, failuresWindowSeconds, initialRecoveryDelaySeconds, maxRecoveryDelaySeconds, recoveryMultiplier }?: {
         interval: number;

@@ -60,6 +60,8 @@ declare class IpIntelligenceOnPremisePipelineBuilder extends IpIntelligenceOnPre
      * @param {DataFileUpdateService} [options.dataFileUpdateService] Set
      * DataFileUpdateService so the datafiles can receive
      * automatic updates
+     * @throws {Error} when a cache size is given, as the on-premise engine has no
+     * cache
      */
     constructor({ dataFileUpdateService, licenceKeys, dataFile, dataUpdateVerifyMd5, dataUpdateUseUrlFormatter, dataUpdateProduct, autoUpdate, dataUpdateUrl, pollingInterval, updateTimeMaximumRandomisation, shareUsage, fileSystemWatcher, updateOnStart, cacheSize, restrictedProperties, performanceProfile, concurrency, createTempDataCopy, tempDataDir }: {
         licenceKeys?: string;

@@ -7,6 +7,13 @@ declare const AgentSignatureElement_base: typeof import("fiftyone.pipeline.core/
  * It gives its own properties, and changes no other element's data.
  */
 declare class AgentSignatureElement extends AgentSignatureElement_base {
+    /**
+     * Makes the element. readme.md describes each option.
+     *
+     * @param {object} [options] the options
+     * @throws {Error} when the options need a fiftyone.pipeline.core package newer
+     * than the one installed
+     */
     constructor(options?: {}, ...args: any[]);
     clock: any;
     monotonicClock: any;

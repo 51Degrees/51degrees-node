@@ -30,6 +30,7 @@ declare class ShareUsageBackOff {
      * be, in seconds
      * @param {number} options.recoveryMultiplier what the pause is multiplied
      * by each time the send tried when a pause ends fails
+     * @throws {RangeError} when a setting is out of range
      */
     constructor({ failuresToEnterRecovery, failuresWindowSeconds, initialRecoveryDelaySeconds, maxRecoveryDelaySeconds, recoveryMultiplier }?: {
         failuresToEnterRecovery: number;

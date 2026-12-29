@@ -66,6 +66,7 @@ class DerivedPropertyElementBuilder {
    *   script's own Name must equal.
    * @param {string} text the script.
    * @returns {DerivedPropertyElementBuilder} this builder.
+   * @throws {TypeError} when the name is blank or the text is not a string
    */
   addScript (name, text) {
     if (typeof name !== 'string' || name.trim() === '') {

@@ -1356,6 +1356,7 @@ class CloudRequestEngine extends Engine {
    *
    * @returns {{page: string, script: string}} the page, and the address of
    * the client script for it
+   * @throws {Error} when the engine has no Resource Key
    */
   newHumanConfidencePage () {
     if (this.resourceKey === '') {

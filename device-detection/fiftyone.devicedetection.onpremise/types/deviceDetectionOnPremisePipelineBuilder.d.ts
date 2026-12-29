@@ -90,6 +90,8 @@ declare class DeviceDetectionOnPremisePipelineBuilder extends DeviceDetectionOnP
      * emitted via the pipeline 'error' event instead, and process() resolves
      * normally. Recommended true for web apps so a device-detection failure
      * degrades gracefully instead of failing the request.
+     * @throws {Error} when a cache size is given, as the on-premise engine has no
+     * cache
      */
     constructor({ dataFileUpdateService, licenceKeys, dataFile, dataUpdateVerifyMd5, dataUpdateUseUrlFormatter, dataUpdateProduct, autoUpdate, dataUpdateUrl, pollingInterval, updateTimeMaximumRandomisation, shareUsage, fileSystemWatcher, updateOnStart, cacheSize, restrictedProperties, indexedProperties, performanceProfile, concurrency, updateMatchedUserAgent, maxMatchedUserAgentLength, drift, difference, allowUnmatched, createTempDataCopy, tempDataDir }: {
         licenceKeys?: string;

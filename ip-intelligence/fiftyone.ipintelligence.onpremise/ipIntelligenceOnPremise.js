@@ -171,6 +171,12 @@ class IpIntelligenceOnPremise extends Engine {
    * @param {boolean} options.updateOnStart whether to download / update
    * the datafile on initialisation. If there is no file at dataFilePath it
    * is downloaded, and processing fails if the download does not work.
+   * @throws {Error} when a cache is given, because the engine has none, or no
+   * data file path is given
+   * @throws {Error} when the data file isn't there and won't be downloaded, or
+   * its name has the wrong ending
+   * @throws {Error} when there is no native module for this platform and version
+   * of Node.js, or the engine has no such performance profile
    */
   constructor (
     {
@@ -537,6 +543,12 @@ class IpIntelligenceOnPremise extends Engine {
     this.registerDataFile(ipiDatafile);
   }
 
+  /**
+   * The profiles of the data file, one at a time.
+   *
+   * @yields {Profile} the next profile
+   * @throws {Error} when a profile can't be read
+   */
   * profiles () {
     const engineMetadata = this.engine.getMetaData();
     const profilesInternal = engineMetadata.getProfiles();

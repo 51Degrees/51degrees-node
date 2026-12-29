@@ -84,6 +84,12 @@ declare class DeviceDetectionOnPremise extends DeviceDetectionOnPremise_base {
      * @param {boolean} options.updateOnStart whether to download / update
      * the datafile on initialisation. If there is no file at dataFilePath it
      * is downloaded, and processing fails if the download does not work.
+     * @throws {Error} when a cache is given, because the engine has none, or no
+     * data file path is given
+     * @throws {Error} when the data file isn't there and won't be downloaded, or
+     * its name has the wrong ending
+     * @throws {Error} when there is no native module for this platform and version
+     * of Node.js, or the engine has no such performance profile
      */
     constructor({ dataFilePath, autoUpdate, cache, dataUpdateUrl, dataUpdateVerifyMd5, dataUpdateUseUrlFormatter, dataUpdateProduct, restrictedProperties, indexedProperties, licenceKeys, download, performanceProfile, reuseTempFile, updateMatchedUserAgent, maxMatchedUserAgentLength, drift, difference, concurrency, allowUnmatched, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, createTempDataCopy, tempDataDir, updateOnStart }: {
         dataFilePath: string;
@@ -120,6 +126,12 @@ declare class DeviceDetectionOnPremise extends DeviceDetectionOnPremise_base {
      * @returns {void}
      */
     initEngine: () => void;
+    /**
+     * The profiles of the data file, one at a time.
+     *
+     * @yields {Profile} the next profile
+     * @throws {Error} when a profile can't be read
+     */
     profiles(): Generator<Profile, void, unknown>;
     /**
      * The ids of the profiles that hold a value of a Property, from the

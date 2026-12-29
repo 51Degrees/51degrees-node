@@ -215,6 +215,9 @@ export class DidClient {
      * @param {DidClientOptions} options the resource key, where the cloud
      * takes one, and optionally the licence key, endpoint, transport and
      * clock
+     * @throws {TypeError} when there are no options, the Resource Key is not
+     * text, or is missing where the public cloud is used, or there is no
+     * fetch function
      */
     constructor(options: DidClientOptions);
     _endpoint: string;
@@ -614,6 +617,7 @@ export class HumanConfidenceClient {
      *
      * @param {HumanConfidenceClientOptions} [options] the License Key, and
      * optionally the endpoint and transport
+     * @throws {TypeError} when there is no fetch function
      */
     constructor(options?: HumanConfidenceClientOptions);
     /** @returns {string} the API base the request is built on */
