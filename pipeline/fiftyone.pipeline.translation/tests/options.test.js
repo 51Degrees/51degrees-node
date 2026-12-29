@@ -177,7 +177,10 @@ describe('Translation Engine options', () => {
  *
  * @see https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/advertize-accepted-evidence.md
  */
-test.each([[null, true], ['fr_FR', false]])(
+test.each([
+  [null, true], ['', true], [' ', true],
+  ['fr_FR', false], ['fr', false], ['de', false]
+])(
   'With the fixed language %s, the language keys are accepted: %s',
   (fixedLanguage, accepted) => {
     const engine = new TranslationEngine({
@@ -189,3 +192,41 @@ test.each([[null, true], ['fr_FR', false]])(
         .toBe(accepted);
     }
   });
+
+describe('A fixed language', () => {
+  // Translates Germany for a request that asks for German, with a file for
+  // French and one for German.
+  const translated = async (fixedLanguage) => {
+    const pipeline = new core.PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new CountrySourceElement())
+      .add(new TranslationEngine({
+        ...shared(),
+        sources: {
+          'countries.fr_FR.yml': '{Germany: Allemagne}',
+          'countries.de_DE.yml': '{Germany: Deutschland}'
+        },
+        sourceElementDataKey: 'ip',
+        fixedLanguage
+      }))
+      .build();
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.accept-language', 'de-DE');
+    await flowData.process();
+    return flowData.translation.knowntranslated;
+  };
+
+  test.each(['fr_FR', 'fr-FR', 'fr', 'FR', 'fr-fr', ' fr '])(
+    '%j gives French, whatever the request asks for', async (language) => {
+      expect(await translated(language)).toBe('Allemagne');
+    });
+
+  test.each(['es', 'es_ES', 'en', 'not a language'])(
+    '%j, which has no file, leaves the text as it is', async (language) => {
+      expect(await translated(language)).toBe('Germany');
+    });
+
+  test.each([null, undefined, '', ' '])(
+    '%j is none, so the request decides', async (language) => {
+      expect(await translated(language)).toBe('Deutschland');
+    });
+});
