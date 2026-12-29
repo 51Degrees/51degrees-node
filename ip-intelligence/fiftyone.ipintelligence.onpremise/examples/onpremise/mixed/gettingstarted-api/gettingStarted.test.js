@@ -20,42 +20,26 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const fs = require('fs');
 const path = require('path');
 
 const request = require('supertest');
 
 const {
-  getTestDataFile, dataFileDirectories
+  deviceDetectionDataFiles, getDeviceDetectionDataFile, getTestDataFile
 } = require(path.join(__dirname, '/../../../../tests/testHelper'));
+const needs = require(path.join(__dirname, '..', '..', '..', '..', '..',
+  '..', 'pipeline', 'fiftyone.pipeline.engines', 'tests', 'needs'));
 
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));
 
-// The mixed examples also need a device detection data file which is not
-// included in this repository. The test is skipped where one cannot be
-// found.
-const HASH_FILE_NAMES = [
-  'TAC-HashV41.hash',
-  '51Degrees-EnterpriseV4.1.hash',
-  '51Degrees-LiteV4.1.hash'
-];
-
-let deviceDataFile;
-for (const fileName of HASH_FILE_NAMES) {
-  for (const fileDir of dataFileDirectories) {
-    const fullPath = path.join(fileDir, fileName);
-    if (fs.existsSync(fullPath)) {
-      deviceDataFile = fullPath;
-      break;
-    }
-  }
-  if (deviceDataFile !== undefined) break;
-}
+// The mixed examples also need a device detection data file. The free Lite one
+// does.
+const deviceDataFile = getDeviceDetectionDataFile();
 
 describe('Examples', () => {
-  const testFunc = deviceDataFile ? test : test.skip;
-  testFunc('onpremise mixed getting started api', async () => {
+  const needsFile = needs.file(...deviceDetectionDataFiles);
+  needs.test(needsFile, 'onpremise mixed getting started api', async () => {
     example.setPipeline(deviceDataFile, getTestDataFile());
 
     // The json endpoint returns results for both engines.
