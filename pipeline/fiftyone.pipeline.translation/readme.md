@@ -31,6 +31,8 @@ const engine = new TranslationEngine({
 });
 ```
 
+`fixedLanguage` is a locale, such as `fr_FR` or `fr-FR`, or a language alone, such as `fr`, which uses the file you have for that language. A language with no file leaves the text as it is, or gives an error with `FlowError`. Leave `fixedLanguage` out to take the language from the request.
+
 `missingTranslationBehavior` takes the `MissingTranslationBehavior` enum or text naming one of its values in any case, being `Original` (the default), `EmptyString` or `FlowError`, so a configuration file can give it as text. Any other value is refused when the engine is built. The older names `sourceDataKey` and `behavior` still work but are deprecated, and where both names are given the specification's name wins.
 
 ## Installation
