@@ -28,6 +28,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const example = require(path.join(__dirname, 'updatedatafile.js'));
 
@@ -114,7 +115,6 @@ describe('the product the update example asks for', () => {
 // engine that has loaded the file, such as 'IPIV4Enterprise' for the
 // Enterprise data file.
 const dataFileProduct = () => {
-  expect(fs.existsSync(DATA_FILE)).toBe(true);
   const registered = [];
   const service = new DataFileUpdateService();
   service.registerDataFile = (dataFile) => registered.push(dataFile);
@@ -133,7 +133,7 @@ const dataFileProduct = () => {
   return product;
 };
 
-describe('the update example against a stand-in for the Distributor', () => {
+needs.describe(needs.file(DATA_FILE), 'the update example against a stand-in for the Distributor', () => {
   // The example copies the data file beside itself before it starts.
   const copy = DATA_FILE + '.bak';
   let folder;

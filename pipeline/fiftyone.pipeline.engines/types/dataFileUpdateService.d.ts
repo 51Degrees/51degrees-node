@@ -21,6 +21,14 @@ declare class DataFileUpdateService {
      */
     eventEmitter: EventEmitter;
     /**
+     * How long a check waits, in milliseconds, for the data update service
+     * to send something before the check ends as one that failed.
+     *
+     * @type {number}
+     */
+    responseIdleMilliseconds: number;
+    _startingDataFiles: any[];
+    /**
      * Method to register a pipeline with the update service
      *
      * @param {Pipeline} [pipeline] Pipeline to register
@@ -28,7 +36,10 @@ declare class DataFileUpdateService {
     registerPipeline(pipeline?: Pipeline): void;
     pipeline: import("fiftyone.pipeline.core/types/pipeline");
     /**
-     * EventEmitter's 'on' delegation
+     * EventEmitter's 'on' delegation. An 'updateComplete' listener is given
+     * the status, the data file, and the status the specification gives. The
+     * two are the same but for a download that could not be read or saved, whose
+     * specified status is AUTO_UPDATE_UNKNOWN_ERROR.
      *
      * @param {string | symbol}  listener listener
      * @param {Function} callback callback
@@ -63,8 +74,19 @@ declare class DataFileUpdateService {
      *
      * @param {DataFile} dataFile the data file the update was for
      * @param {string} status one of the AutoUpdateStatus values
+     * @param {string} [specified] the status the specification gives, where it
+     * is another one
      */
-    complete(dataFile: DataFile, status: string): void;
+    complete(dataFile: DataFile, status: string, specified?: string): void;
+    /**
+     * Gives an error of a check to the caller waiting for it, or logs it where
+     * nobody waits.
+     *
+     * @param {DataFile} dataFile the data file being updated
+     * @param {string} text the error's message
+     * @param {*} [cause] the error behind it, where there is one
+     */
+    raise(dataFile: DataFile, text: string, cause?: any): void;
     /**
      * The message for a data update service that could not be reached.
      *
@@ -106,8 +128,53 @@ declare class DataFileUpdateService {
      *
      * @param {DataFile} dataFile the data file being updated
      * @param {string} status the AutoUpdateStatus to report
+     * @param {string} [specified] the status the specification gives, where it
+     * is another one
      */
-    fail(dataFile: DataFile, status: string): void;
+    fail(dataFile: DataFile, status: string, specified?: string): void;
+    /**
+     * Checks for an update to a data file and applies it. The status is
+     * reported to the 'updateComplete' listeners, as it is for every check. An
+     * error is given to the caller and is not logged.
+     *
+     * @param {DataFile} dataFile the data file to update
+     * @returns {Promise<string>} the AutoUpdateStatus the check ended with,
+     * being updated, not needed, in progress where another check of the data
+     * file is running, or no configuration, which is not reported, where the
+     * data file is not registered with an update service
+     * @throws {DataUpdateError} when the check failed, with its status
+     */
+    checkForUpdate(dataFile: DataFile): Promise<string>;
+    /**
+     * Makes a check whose errors go to the caller.
+     *
+     * @private
+     * @param {DataFile} dataFile the data file to update
+     * @param {boolean} automatic true for the update on start-up
+     * @returns {Promise<string>} the status the check ended with
+     */
+    private _checkForCaller;
+    /**
+     * Makes the update on start-up of a data file for a Pipeline whose builder
+     * waits for it.
+     *
+     * @private
+     * @param {DataFile} dataFile the data file to update
+     * @returns {Promise<void>} resolved once the data file is up to date, and
+     * rejected with the error where the update failed
+     */
+    private _updateOnStart;
+    /**
+     * Called for a Pipeline whose builder waited for it to start. Where the
+     * build failed there is no Pipeline to keep up to date, so the timers and
+     * the watchers this service started for it are stopped. A check still
+     * running ends by itself, and no other follows it. A data file that
+     * another Pipeline already had goes on being checked for that one.
+     *
+     * @param {Pipeline} pipeline the Pipeline
+     * @param {boolean} succeeded true where the caller is given the Pipeline
+     */
+    buildEnded(pipeline: Pipeline, succeeded: boolean): void;
     /**
      * Method that updates a datafile when it is due an update. New data is
      * requested from the update URL, whatever the autoUpdate setting. Where
@@ -123,6 +190,8 @@ declare class DataFileUpdateService {
      * one the service started does not check the file at the path.
      * @returns {boolean | void} returns false if already updating
      * or request failed
+     * @deprecated An application calls checkForUpdate, which gives it the
+     * status or the error. The errors of this method are only logged.
      */
     updateDataFile(dataFile: DataFile, automatic?: boolean): boolean | void;
     /**
@@ -146,8 +215,8 @@ declare class DataFileUpdateService {
      *
      * @param {DataFile} dataFile the data file being updated
      * @param {string} updateUrl the URL to ask
-     * @param {{modifiedSince: (string | undefined), chooseProduct: (boolean |
-     * undefined), redirects: (number | undefined)}} [repeat] given where the
+     * @param {{modifiedSince: (string | undefined), chooseProduct?: (boolean |
+     * undefined), redirects?: (number | undefined)}} [repeat] given where the
      * request is not the first of the check, with the If-Modified-Since
      * header of the first request, whether a product may still be chosen,
      * which is not the case once the request names the product chosen, and
@@ -160,15 +229,16 @@ declare class DataFileUpdateService {
         redirects?: (number | undefined);
     }): boolean | void;
     /**
-     * Logs an error that has no message of its own, with its cause.
+     * Gives the caller waiting for the check an error that has no message of
+     * its own, with its cause, or logs it where nobody waits.
      *
      * @param {DataFile} dataFile the data file being updated
      * @param {*} error the error, or whatever was thrown
      */
     unhandled(dataFile: DataFile, error: any): void;
     /**
-     * Logs a download whose MD5 hash does not match the one the response
-     * carried.
+     * Raises the error of a download whose MD5 hash does not match the one the
+     * response carried.
      *
      * @param {DataFile} dataFile the data file being updated
      * @param {string} serverHash the hash the response carried
@@ -202,8 +272,34 @@ declare class DataFileUpdateService {
      * @returns {boolean} false if the data file is already updating or the
      * refresh failed, which is also logged and reported through the
      * 'updateComplete' event
+     * @deprecated Use refreshFromMemory, which throws the error of a refresh
+     * that failed.
      */
     updateFromMemory(dataFile: DataFile, buffer: Buffer | Uint8Array): boolean;
+    /**
+     * Refreshes a data file that is held in memory with the bytes given. The
+     * data file keeps the data it has if the refresh fails. Nothing is
+     * downloaded and no file is written. The result is for the caller alone,
+     * so nothing is reported through the 'updateComplete' event and a failure
+     * is not logged.
+     *
+     * @param {DataFile} dataFile the memory data file to refresh
+     * @param {Buffer | Uint8Array} buffer the new data
+     * @returns {string} AUTO_UPDATE_SUCCESS
+     * @throws {DataUpdateError} when the data file is already updating or the
+     * refresh failed
+     */
+    refreshFromMemory(dataFile: DataFile, buffer: Buffer | Uint8Array): string;
+    /**
+     * Refuses new data that is not bytes, or a data file that is not held in
+     * memory.
+     *
+     * @private
+     * @param {DataFile} dataFile the data file to refresh
+     * @param {*} buffer the new data
+     * @param {string} instead the method for a data file read from a path
+     */
+    private _requireMemory;
     /**
      * Internal method to check the next update of a
      * datafile at a polling interval set on the datafile

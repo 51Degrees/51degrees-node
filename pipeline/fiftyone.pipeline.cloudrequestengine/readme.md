@@ -137,9 +137,40 @@ a cookie or any other Evidence. A failed call is recorded once
 as the `CloudRequestEngine`'s error, and reading either Property never
 throws for it.
 
-A request that carries a sealed result is never served from or stored in
-the engine's cache. No log entry or error message holds the sealed result,
-the transaction or any part of the License Key. The JavaScript Builder
+A request with a value named `humanconfidence`, `transaction`, or `challenge`,
+under any prefix, is not cached. It is neither served from the engine's cache nor
+stored in it. The same goes for a request with the page id of a transaction the
+engine keeps. The sealed result, the transaction, and the whole License Key are
+left out of each log entry and error message the engine writes. A
+`transaction` or `challenge` the request came with is left out too. A null reason
+leaves out the same values, whether the call sent them or not. Where the request
+has a sealed result, a `transaction`, or a `challenge`, the value of any License
+Key parameter in a null reason, such as `license=`, is left out too.
+
+All of these values are also left out of the log entry about any other element's
+error. Where the Pipeline has more than one `CloudRequestEngine`, the License Key
+of each, and the transaction each keeps for the request's page, are left out of
+that entry, and of every error and warning an engine writes about its call.
+
+They are also left out of the message and the stack, where those can be set, of an
+error that a request client of your own throws before it returns its promise. That
+error is changed in place, and stays the same object. Where your client's promise
+rejects, you get an error the engine writes.
+
+The value of any License Key parameter, such as `license=`, is left out of all of
+these log entries and errors too, whether or not it is the engine's License Key.
+
+The Flow Data records a copy of an `Error`, a plain object, or an array with the
+value of a License Key parameter in it, and of an `Error` or a plain object with
+one of these values in a message or a stack that can't be set. They are left out
+of the copy's message and stack. Otherwise the Flow Data records the error itself.
+
+In a Pipeline with a `DerivedCloudEngine` and no `CloudRequestEngine`, each
+sealed result, `transaction`, and `challenge` in the Evidence is left out of the
+log entry about any element's error, and of the message and stack of such a copy.
+So is the value of any License Key parameter.
+
+The JavaScript Builder
 leaves `query.humanconfidence` and `query.humanconfidencepage` out of its
 script.
 

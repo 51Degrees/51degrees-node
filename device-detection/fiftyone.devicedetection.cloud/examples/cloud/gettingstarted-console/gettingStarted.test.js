@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const fs = require('fs');
 
@@ -33,17 +34,12 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
 const OptionsExtension = shared.optionsExtension;
 
+const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
+
 describe('Examples', () => {
-  test('cloud getting started', async () => {
+  needs.test(needsKey, 'cloud getting started', async () => {
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-
-    if (!resourceKey) {
-      // The message names the variable that was wanted, so whoever reads
-      // the run knows what to set.
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
 
     // Load the configuration from a config file to a JSON object.
     const options = JSON.parse(fs.readFileSync(path.join(__dirname, '/51d.json')), 'utf8');

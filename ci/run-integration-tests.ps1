@@ -20,6 +20,29 @@ if (Test-Path $unitTestsFailed) {
     $failed += 'the unit tests'
 }
 
+# The tests that need one of these keys or data files are skipped where it is
+# missing, as in a fresh clone. CI has all of them, so here a missing one fails
+# the run. The stand-in in the example configuration files is not a key.
+foreach ($name in '_51DEGREES_RESOURCE_KEY_BESPOKE', '_51DEGREES_RESOURCE_KEY_51DID') {
+    $value = "$([Environment]::GetEnvironmentVariable($name))".Trim()
+    if ($value -in '', '!!YOUR_RESOURCE_KEY!!') {
+        Write-Host "::error title=Missing key::$name is not set, so the tests that need it were skipped."
+        $failed += "the check that $name is set"
+    }
+}
+foreach ($file in 'cxx/data/device-detection/TAC-HashV41.hash',
+    'cxx/data/ip-intelligence/51Degrees-EnterpriseIpiV41.ipi',
+    'cxx/data/ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi',
+    'device-detection/fiftyone.devicedetection.cloud/tests/51Degrees.csv') {
+    # Opened, because Test-Path is true for a link to a file that is gone.
+    try {
+        [System.IO.File]::OpenRead((Join-Path $PWD $RepoName $file)).Dispose()
+    } catch {
+        Write-Host "::error title=Missing data file::$file is missing, so the tests that need it were skipped."
+        $failed += "the check that $file is there"
+    }
+}
+
 Push-Location $RepoName
 try {
     Write-Host 'Running integration tests'

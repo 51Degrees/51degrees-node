@@ -35,15 +35,10 @@ require('module').Module._initPaths();
 
 const noCheck = function () {};
 
-let GET_PORT = 3000;
-let POST_PORT = 4000;
-
 let server;
 
 afterEach(() => {
   if (server) {
-    GET_PORT++;
-    POST_PORT++;
     server.close();
     server = undefined;
   }
@@ -53,37 +48,48 @@ beforeEach(() => {
   if (!server) server = http.createServer();
 });
 
-const getTest = function (origin, writeResponse, checkRequest, checkResponse, done) {
-  const client = new RequestClient();
-  const requestListener = function (req, res) {
-    checkRequest(req);
-    writeResponse(res);
-  };
-  server.addListener('request', requestListener);
-  server.listen(GET_PORT, () => {
-    const response = client.get(`http://localhost:${GET_PORT}`, origin);
-    checkResponse(response)
-      .finally(() => {
-        done();
-      });
+/**
+ * Starts the server on a port the system says is free.
+ *
+ * @returns {Promise<string>} the address to send requests to
+ */
+const listen = async function () {
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, resolve);
   });
+  return `http://localhost:${server.address().port}`;
 };
 
-const postTest = function (data, origin, writeResponse, checkRequest, checkResponse, done) {
-  const client = new RequestClient();
-  const requestListener = function (req, res) {
-    checkRequest(req);
+/**
+ * Checks a request and its response. The response is always sent, so that a
+ * check that fails ends the test it belongs to.
+ *
+ * @param {Function} send sends a request to an address
+ * @param {Function} writeResponse writes the server's response
+ * @param {Function} checkRequest checks the request the server gets
+ * @param {Function} checkResponse checks the response the client gets
+ * @param {Function} done called at the end, with the error if a check fails
+ */
+const requestTest = function (send, writeResponse, checkRequest, checkResponse, done) {
+  let requestChecked;
+  server.addListener('request', (req, res) => {
+    requestChecked = new Promise(resolve => resolve(checkRequest(req)));
+    requestChecked.catch(noCheck);
     writeResponse(res);
-  };
-
-  server.addListener('request', requestListener);
-  server.listen(POST_PORT, () => {
-    const response = client.post(`http://localhost:${POST_PORT}`, data, origin);
-    checkResponse(response)
-      .finally(() => {
-        done();
-      });
   });
+  listen()
+    .then(url => checkResponse(send(url)))
+    .then(() => requestChecked)
+    .then(() => done(), done);
+};
+
+const getTest = function (origin, ...checks) {
+  requestTest(url => new RequestClient().get(url, origin), ...checks);
+};
+
+const postTest = function (data, origin, ...checks) {
+  requestTest(url => new RequestClient().post(url, data, origin), ...checks);
 };
 
 test('get - success', done => {
@@ -198,16 +204,14 @@ test('post - data', done => {
       res.writeHead(200);
       res.end(expectedResponse);
     },
-    req => {
+    async req => {
       let recieved = '';
-      req.on('data', chunk => {
+      for await (const chunk of req) {
         recieved += chunk;
-      });
-      req.on('end', () => {
-        expect(req.headers['content-type']).toBe('application/x-www-form-urlencoded');
-        expect(req.headers['content-length']).toBe(encodedData.length.toString());
-        expect(recieved).toBe(encodedData);
-      });
+      }
+      expect(req.headers['content-type']).toBe('application/x-www-form-urlencoded');
+      expect(req.headers['content-length']).toBe(encodedData.length.toString());
+      expect(recieved).toBe(encodedData);
     },
     res => {
       return expect(res).resolves.toBe(expectedResponse);
@@ -227,24 +231,22 @@ each([
     const browserUserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
       'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 ' +
       'Safari/537.36';
-    const port = POST_PORT;
     let header;
     server.addListener('request', (req, res) => {
       header = req.headers['user-agent'];
       res.writeHead(200);
       res.end('{}');
     });
-    server.listen(port, () => {
-      send(
+    listen()
+      .then(url => send(
         new RequestClient(),
-        `http://localhost:${port}`,
-        { 'user-agent': browserUserAgent })
-        .then(() => {
-          expect(header === undefined || !header.includes('Mozilla'))
-            .toBe(true);
-        })
-        .then(() => done(), done);
-    });
+        url,
+        { 'user-agent': browserUserAgent }))
+      .then(() => {
+        expect(header === undefined || !header.includes('Mozilla'))
+          .toBe(true);
+      })
+      .then(() => done(), done);
   });
 
 /**
@@ -271,8 +273,7 @@ each([['get'], ['post']])
       res.writeHead(503, { 'x-reason': 'down' });
       res.end('service down');
     });
-    await new Promise((resolve) => server.listen(GET_PORT, resolve));
-    const error = await rejection(method, `http://localhost:${GET_PORT}`);
+    const error = await rejection(method, await listen());
     expect(error).toBeInstanceOf(RequestClientError);
     expect(error).toBeInstanceOf(Error);
     expect(error.statusCode).toBe(503);

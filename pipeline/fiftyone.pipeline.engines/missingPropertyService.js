@@ -37,7 +37,9 @@ const listed = function (properties, key) {
   if (!properties || typeof key !== 'string') {
     return undefined;
   }
-  if (properties[key] !== undefined) {
+  // A name every object has, such as constructor, is not a Property.
+  if (Object.prototype.hasOwnProperty.call(properties, key) &&
+    properties[key] !== undefined) {
     return properties[key];
   }
   const lower = key.toLowerCase();

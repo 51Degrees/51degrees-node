@@ -9,3 +9,4 @@ export let elementDataDisposed: string;
 export let usageSharingMoved: string;
 export let elementDataNotShared: string;
 export let cacheOnSharedData: string;
+export let errorWithoutText: string;

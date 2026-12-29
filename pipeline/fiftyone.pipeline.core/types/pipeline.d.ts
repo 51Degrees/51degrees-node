@@ -13,12 +13,24 @@ declare class Pipeline {
      * @param {boolean} suppressProcessExceptions If true then pipeline
      * will suppress exceptions added to FlowData.
      * @param {DataFileUpdateService} dataFileUpdateService Service that registers FlowElements
+     * @param {Promise[]} [startUpTasks] given by a builder that waits for the
+     * Flow Elements to start. Each Flow Element that starts something adds its
+     * promise as it is registered, and rejects it where the build must fail.
+     * It is given the Pipeline as its pipeline property
      */
-    constructor(flowElements?: FlowElement[], suppressProcessExceptions?: boolean, dataFileUpdateService?: DataFileUpdateService);
+    constructor(flowElements?: FlowElement[], suppressProcessExceptions?: boolean, dataFileUpdateService?: DataFileUpdateService, startUpTasks?: Promise<any>[]);
+    /**
+     * What the Flow Elements have started, where a builder waits for it, and
+     * undefined where none does, so that each reports its own failure.
+     *
+     * @type {Promise[] | undefined}
+     */
+    startUpTasks: Promise<any>[] | undefined;
     flowElementsChain: import("./flowElement")[];
     suppressProcessExceptions: boolean;
     /**
      * A logger for emitting messages
+     *
      * @type {EventEmitter}
      */
     eventEmitter: EventEmitter;

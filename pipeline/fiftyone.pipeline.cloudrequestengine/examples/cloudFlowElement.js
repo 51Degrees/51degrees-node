@@ -75,7 +75,7 @@ const RESOURCE_KEY = 'StarSignExample';
 
 //! [service]
 // Gets the star sign for a month and day, which is the work the remote
-// service does.
+// service does, or null for a month that isn't one.
 const getStarSign = (month, day) => {
   const signs = [
     [1, 20, 'capricorn'], [2, 18, 'aquarius'], [3, 20, 'pisces'],
@@ -83,6 +83,9 @@ const getStarSign = (month, day) => {
     [7, 22, 'cancer'], [8, 23, 'leo'], [9, 23, 'virgo'],
     [10, 23, 'libra'], [11, 22, 'scorpio'], [12, 21, 'sagittarius']
   ];
+  if (month < 1 || month > 12) {
+    return null;
+  }
   const [, lastDay, sign] = signs[month - 1];
   return day <= lastDay ? sign : signs[month % 12][2];
 };
@@ -98,7 +101,14 @@ const sendJson = (res, value) => {
 // give the evidence keys it accepts, the properties it gives for each
 // product, and the results for the evidence posted as a form.
 const starSignService = http.createServer((req, res) => {
-  const route = new URL(req.url, 'http://localhost').pathname;
+  let route;
+  try {
+    route = new URL(req.url, 'http://localhost').pathname;
+  } catch (e) {
+    res.statusCode = 400;
+    res.end();
+    return;
+  }
   if (route === '/evidencekeys') {
     sendJson(res, ['query.dateOfBirth']);
   } else if (route === '/accessibleproperties') {

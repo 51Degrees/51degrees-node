@@ -44,7 +44,8 @@ const getEvidenceFilePath = function () {
 
 describe('Examples', () => {
   test('onpremise compare', async () => {
-    const outputFile = path.join(os.tmpdir(), 'compare-output.csv');
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
+    const outputFile = path.join(folder, 'compare-output.csv');
     const output = fs.createWriteStream(outputFile);
     try {
       // CI holds the whole file in memory, and LowMemory is about 3x slower.
@@ -55,8 +56,9 @@ describe('Examples', () => {
         process.stdout,
         'MaxPerformance');
     } finally {
-      output.end();
-      fs.rmSync(outputFile, { force: true });
+      // The stream still has the file open until it finishes.
+      await new Promise((resolve) => output.end(resolve));
+      fs.rmSync(folder, { recursive: true, force: true });
     }
     expect(true);
   }, 120000);

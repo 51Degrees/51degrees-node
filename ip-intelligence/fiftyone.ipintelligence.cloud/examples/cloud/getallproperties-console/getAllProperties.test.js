@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
@@ -43,13 +44,11 @@ const CloudRequestEngine =
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 
+const needsKey = needs.resourceKey(resourceKeyName, 'ip');
+
 describe('Examples', () => {
-  test('cloud get all properties', async () => {
+  needs.test(needsKey, 'cloud get all properties', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        'ip', 'every IP Intelligence property of 8.8.8.8'));
-    }
     await keyUtils.requireProduct(
       new CloudRequestEngine({ resourceKey }), 'ip');
 

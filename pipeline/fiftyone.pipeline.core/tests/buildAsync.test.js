@@ -1,0 +1,142 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+// A builder that waits for the Flow Elements of its Pipeline to start.
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { FlowElement, PipelineBuilder } = require('..');
+
+// A Flow Element that starts something when it is registered, as an Engine
+// does whose data file is updated on start-up.
+class StartingElement extends FlowElement {
+  constructor ({ dataKey = 'starting', start } = {}) {
+    super({ dataKey });
+    this.registrationCallbacks.push((pipeline) => {
+      this.waitedFor = pipeline.startUpTasks !== undefined;
+      if (this.waitedFor && start) {
+        pipeline.startUpTasks.push(start());
+      }
+    });
+  }
+
+  processInternal () {}
+}
+
+const builderFor = (...elements) => {
+  const builder = new PipelineBuilder({
+    addJavaScriptBuilder: false, useSetHeaderProperties: false
+  });
+  elements.forEach((element) => builder.add(element));
+  return builder;
+};
+
+test('waits for every Flow Element to start', async () => {
+  const started = [];
+  const element = (dataKey, wait) => new StartingElement({
+    dataKey,
+    start: () => new Promise((resolve) => setTimeout(() => {
+      started.push(dataKey);
+      resolve();
+    }, wait))
+  });
+  const pipeline = await builderFor(element('a', 40), element('b', 5))
+    .buildAsync();
+  expect(started).toEqual(['b', 'a']);
+  expect(Object.keys(pipeline.flowElements)).toEqual(['a', 'b']);
+});
+
+test('fails with the error of a Flow Element that did not start', async () => {
+  const failure = new Error('did not start');
+  await expect(builderFor(
+    new StartingElement({ dataKey: 'a', start: () => Promise.resolve() }),
+    new StartingElement({ dataKey: 'b', start: () => Promise.reject(failure) }))
+    .buildAsync()).rejects.toBe(failure);
+});
+
+test('waits for what a Flow Element starts while the others start',
+  async () => {
+    const failure = new Error('did not start');
+    const element = new FlowElement({ dataKey: 'a' });
+    element.registrationCallbacks.push((pipeline) => {
+      pipeline.startUpTasks.push(Promise.resolve().then(() => {
+        const next = Promise.reject(failure);
+        next.catch(() => {});
+        pipeline.startUpTasks.push(next);
+      }));
+    });
+    await expect(builderFor(element).buildAsync()).rejects.toBe(failure);
+  });
+
+test('gives a Pipeline that no longer waits for anything', async () => {
+  const pipeline = await builderFor(new StartingElement()).buildAsync();
+  expect(pipeline.startUpTasks).toBeUndefined();
+});
+
+test('rejects with an error the build itself throws', async () => {
+  const start = () => Promise.reject(new Error('did not start'));
+  const refuses = new FlowElement({ dataKey: 'refuses' });
+  refuses.registrationCallbacks.push(() => { throw new Error('refused'); });
+  await expect(builderFor(new StartingElement({ start }), refuses)
+    .buildAsync()).rejects.toThrow('refused');
+});
+
+test('build does not wait, and tells the Flow Elements so', async () => {
+  const element = new StartingElement();
+  const builder = builderFor(element);
+  builder.build();
+  expect(element.waitedFor).toBe(false);
+  await builder.buildAsync();
+  expect(element.waitedFor).toBe(true);
+  builder.build();
+  expect(element.waitedFor).toBe(false);
+});
+
+test('waits for a Pipeline built from a configuration or its file',
+  async () => {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'build-async-'));
+    try {
+      const element = path.join(folder, 'element.js');
+      fs.writeFileSync(element, `
+        const { FlowElement } = require(${JSON.stringify(path.resolve(__dirname, '..'))});
+        module.exports = class extends FlowElement {
+          constructor () {
+            super({ dataKey: 'configured' });
+            this.registrationCallbacks.push((pipeline) =>
+              pipeline.startUpTasks.push(Promise.reject(new Error('not started'))));
+          }
+        };`);
+      const config = { PipelineOptions: { Elements: [{ elementName: element }] } };
+      const file = path.join(folder, 'config.json');
+      fs.writeFileSync(file, JSON.stringify(config));
+      await expect(builderFor().buildFromConfigurationAsync(config))
+        .rejects.toThrow('not started');
+      await expect(builderFor().buildFromConfigurationFileAsync(file))
+        .rejects.toThrow('not started');
+      await expect(builderFor()
+        .buildFromConfigurationFileAsync(path.join(folder, 'missing.json')))
+        .rejects.toThrow('ENOENT');
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
+  });

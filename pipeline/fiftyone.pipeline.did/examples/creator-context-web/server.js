@@ -277,7 +277,14 @@ function main () {
   const redeem = redeemRoute(client);
 
   createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (error) {
+      response.writeHead(400);
+      response.end();
+      return;
+    }
     if (url.pathname === '/') {
       response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       response.end(readPage()
