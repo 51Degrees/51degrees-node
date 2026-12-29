@@ -140,7 +140,7 @@ const holdWatcher = () => {
   const spy = jest.spyOn(fs, 'watch').mockImplementation(
     (watchedPath, options, listener) => {
       listeners.push(listener);
-      return { close: () => {} };
+      return { on: () => {}, close: () => {} };
     });
   return {
     changed: () => listeners.forEach((listener) => listener('change')),

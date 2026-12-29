@@ -101,7 +101,7 @@ const check = async (route, getDatePublishedFromFile) => {
     const watch = jest.spyOn(fs, 'watch').mockImplementation(
       (watchedPath, options, listener) => {
         changed = listener;
-        return { close: () => {} };
+        return { on: () => {}, close: () => {} };
       });
     try {
       service.registerDataFile(dataFile);
