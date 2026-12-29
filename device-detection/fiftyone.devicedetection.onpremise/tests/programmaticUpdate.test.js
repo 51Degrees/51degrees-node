@@ -190,7 +190,7 @@ describe('a programmatic update with no License Key', () => {
       jest.spyOn(fs, 'watch').mockImplementation(
         (watched, options, listener) => {
           changed = listener;
-          return { close: () => {} };
+          return { on: () => {}, close: () => {} };
         });
       const dataFile = build(undefined, true);
       putInPlace(later(days));

@@ -822,9 +822,27 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       dataFile.heldWatcherEvents = (dataFile.heldWatcherEvents || 0) + 1;
     }
   };
+  // The operating system can stop watching a file, as Windows does where the
+  // folder that holds it is removed. Node throws an 'error' event nothing
+  // listens for, which would end the process.
+  const failed = function (watcher, error) {
+    watcher.close();
+    const service = serviceRef.deref();
+    const dataFile = dataFileRef.deref();
+    if (!service || !dataFile) {
+      return;
+    }
+    // The next time the data file is registered it is watched again.
+    stateFor(service, dataFile).watchedFiles = undefined;
+    service.log('error', "The data file of '" + dataFile.flowElement.dataKey +
+      "' is no longer watched for changes, because watching it failed. " +
+      error);
+  };
   files.forEach((file, index) => {
     try {
-      watchers.push(fs.watch(file, { persistent: false }, changed));
+      const watcher = fs.watch(file, { persistent: false }, changed);
+      watcher.on('error', (error) => failed(watcher, error));
+      watchers.push(watcher);
     } catch (e) {
       // The link itself is only watched where the file it points to is.
       if (index === 0) {
