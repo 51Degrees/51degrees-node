@@ -282,15 +282,15 @@ each([['get'], ['post']])
     expect(error.message).toBe('The request failed with status 503');
   });
 
+// The discard port, which nothing normally listens on. A free port that a
+// test closes can be taken by another process before the request.
+const CLOSED_PORT = 9;
+
 // A request that gets no answer has no status or headers, and its content
 // is the reason it failed.
 each([['get'], ['post']])
   .test('%s - a request with no answer rejects with an Error', async (method) => {
-    await new Promise((resolve) => server.listen(0, resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    server = undefined;
-    const error = await rejection(method, `http://localhost:${port}`);
+    const error = await rejection(method, `http://localhost:${CLOSED_PORT}`);
     expect(error).toBeInstanceOf(RequestClientError);
     expect(error.statusCode).toBeUndefined();
     expect(error.headers).toBeUndefined();
@@ -304,10 +304,6 @@ each([['get'], ['post']])
 // still the reason, taken from the error for each address.
 each([['get'], ['post']])
   .test('%s - a request refused at every address gives the reasons', async (method) => {
-    await new Promise((resolve) => server.listen(0, resolve));
-    const port = server.address().port;
-    await new Promise((resolve) => server.close(resolve));
-    server = undefined;
     const addresses = [
       { address: '::1', family: 6 },
       { address: '127.0.0.1', family: 4 }
@@ -321,7 +317,7 @@ each([['get'], ['post']])
         }
       });
     try {
-      const error = await rejection(method, `http://two-addresses.test:${port}`);
+      const error = await rejection(method, `http://two-addresses.test:${CLOSED_PORT}`);
       expect(error).toBeInstanceOf(RequestClientError);
       expect(error.content).toContain('ECONNREFUSED');
       expect(error.content).toContain('127.0.0.1');

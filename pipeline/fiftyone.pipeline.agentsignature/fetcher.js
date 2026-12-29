@@ -45,6 +45,7 @@ const { resolveAlgorithm, verify } = require('./verify');
 const {
   asItIs, configuredAddress, configuredReason, format, loggable
 } = require('./format');
+const TimedOut = require('./timedOut');
 const C = require('./constants');
 const packageVersion = require('./package.json').version;
 
@@ -174,9 +175,10 @@ class Fetcher {
       `fiftyone.pipeline.agentsignature/${packageVersion}`;
     this.log = options.log || (() => {});
     // The kind of document and the address, cut to the longest a log line gives
-    // but with its query, of each fetch a warning has been written for, and when the first of them was, by the
-    // monotonic clock. The agent cards a registry lists are held apart, so they
-    // take no place from what a request names.
+    // but with its query, of each fetch a warning has been written for, and
+    // when the first of them was, by the monotonic clock. The agent cards a
+    // registry lists are held apart, so they take no place from what a request
+    // names.
     this.warned = { keys: new Set(), since: 0 };
     this.warnedCards = { keys: new Set(), since: 0 };
   }
@@ -323,12 +325,8 @@ class Fetcher {
   async fetchCard (url, deadline, attempt = {}) {
     Object.assign(attempt, { url, agentType: AGENT_TYPE_CIMD });
     try {
-      const { card, reason, tried, thrown } =
-        await this.readCard(url, deadline);
-      return card === null
-        ? this.cardFailed(attempt,
-          thrown ? configuredReason(reason, url) : reason, tried)
-        : card;
+      const { card, reason, tried } = await this.readCard(url, deadline);
+      return card === null ? this.cardFailed(attempt, reason, tried) : card;
     } catch (error) {
       return this.cardFailed(attempt, 'the fetch did not complete');
     }
@@ -360,9 +358,8 @@ class Fetcher {
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds of the monotonic clock.
    * @returns {Promise<{card: (object|null), reason: (string|null),
-   * tried: boolean, thrown: (boolean|undefined)}>} The card, or null and the
-   * reason it could not be read, whether a fetch of it was tried, and whether
-   * the reason is the text of an error.
+   * tried: boolean}>} The card, or null and the reason it could not be read, and
+   * whether a fetch of it was tried.
    */
   async readCard (url, deadline) {
     let response;
@@ -371,9 +368,8 @@ class Fetcher {
     } catch (reason) {
       return {
         card: null,
-        reason: reasonText(reason),
-        tried: wasTried(reason),
-        thrown: true
+        reason: configuredText(reason, url),
+        tried: wasTried(reason)
       };
     }
     const refused = refusal(response, url);
@@ -415,8 +411,7 @@ class Fetcher {
     try {
       response = await this.send(url, TEXT_MEDIA_TYPE, deadline);
     } catch (reason) {
-      return this.registryFailed(attempt,
-        configuredReason(reasonText(reason), url));
+      return this.registryFailed(attempt, configuredText(reason, url));
     }
     try {
       const refused = refusal(response, url);
@@ -452,7 +447,7 @@ class Fetcher {
     // A client that holds the thread answers before the timer that ends the
     // fetch can run, so the time is checked here as well.
     if (this.monotonicClock() >= deadline) {
-      throw new Error('the fetch timed out');
+      throw new TimedOut('the fetch timed out');
     }
     return response;
   }
@@ -604,7 +599,7 @@ function addressToLog (attempt) {
 /**
  * The error for a fetch whose time was up before its request was sent.
  */
-class OutOfTime extends Error {}
+class OutOfTime extends TimedOut {}
 
 /**
  * Whether a fetch that failed was tried, which it was unless the client refused
@@ -728,6 +723,19 @@ function reasonText (reason) {
     return reason.message;
   }
   return typeof reason === 'string' ? reason : 'the fetch did not complete';
+}
+
+/**
+ * The text of the reason a fetch of a registry, or of a card one lists, was
+ * rejected with, as the log gives it.
+ *
+ * @param {*} reason What the fetch was rejected with.
+ * @param {string} url The address that was asked for.
+ * @returns {string} The text, which still has to be made loggable.
+ */
+function configuredText (reason, url) {
+  const text = reasonText(reason);
+  return reason instanceof TimedOut ? text : configuredReason(text, url);
 }
 
 /**

@@ -24,6 +24,7 @@ const { spawn } = require('child_process');
 const http = require('http');
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const AgentSignatureElement = require('../agentSignatureElement');
+const { createHttpsClient } = require('../httpsClient');
 
 const ONE = 'https://registry.example/one';
 const TWO = 'https://registry.example/two';
@@ -613,14 +614,18 @@ describe('A log line gives an address without its query and fragment', () => {
       'the fetch did not complete'],
     ['a value of the query', () => 'first-list was refused',
       'the fetch did not complete'],
+    ['the name of a short value', () => 'list was refused',
+      'the fetch did not complete', `${ONE}?list=1`],
+    ['the pairs of the query in another order', () => 'bb=2&aa=1 was refused',
+      'the fetch did not complete', `${ONE}?aa=1&bb=2`],
     ['a value of the query with a "%" beside it', () => '100% of FIRST%2Dlist',
       'the fetch did not complete'],
     ['the start of the address', (url) => `no answer from ${url.slice(0, -20)}`,
       'the fetch did not complete'],
     ['none of it', () => 'the network is down', 'the network is down']
-  ])('where the error of a client gives %s', async (_, message, reason) => {
-    const lines = await read(rejecting([LIST],
-      { [LIST]: (url) => new Error(message(url)) }));
+  ])('where the error of a client gives %s', async (_, message, reason, registry = LIST) => {
+    const lines = await read(rejecting([registry],
+      { [registry]: (url) => new Error(message(url)) }));
     expect(lines).toEqual([['warn',
       `The agent card registry at '${ONE}' could not be read because ` +
       `${reason}. The signature status is unaffected.`]]);
@@ -629,6 +634,40 @@ describe('A log line gives an address without its query and fragment', () => {
   test('and the reason, whatever the query is', async () => {
     const [[, line]] = await read(new Site([`${ONE}?404&a&status`]));
     expect(line).toContain('because the response status was 404.');
+  });
+
+  test("and the element's own reason, whatever the query is", async () => {
+    const late = `${ONE}?time=1`;
+    const site = new Site([late], { fetchTimeout: 1000 });
+    const answer = site.get.bind(site);
+    site.get = async (url) => {
+      const response = await answer(url);
+      site.now += 1000;
+      return response;
+    };
+    expect(await read(site)).toEqual([['warn',
+      `The agent card registry at '${ONE}' could not be read because the ` +
+      'fetch timed out. The signature status is unaffected.']]);
+  });
+
+  test("and the reason of the element's own client, from a server that never answers", async () => {
+    const server = http.createServer(() => {});
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+    // The request goes to the server here in place of the registry, with a
+    // timeout of its own that is up long before the element's.
+    const request = ({ method, path, headers }, callback) => http.request(
+      { host: '127.0.0.1', port, method, path, headers, agent: false, timeout: 50 },
+      callback);
+    try {
+      expect(await read(new Site([`${ONE}?time=1`],
+        { httpClient: createHttpsClient({ request }) }))).toEqual([['warn',
+        `The agent card registry at '${ONE}' could not be read because the ` +
+        'request timed out. The signature status is unaffected.']]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   test('where the error of a client for a card gives the address', async () => {
