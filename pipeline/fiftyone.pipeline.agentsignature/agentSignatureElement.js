@@ -34,6 +34,7 @@ const { Fetcher } = require('./fetcher');
 const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
 const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
+const { RegistryCards } = require('./registries');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const { SCHEME_KEYS, GATEWAY_KEYS, requestScheme } = require('./scheme');
@@ -176,8 +177,7 @@ class AgentSignatureElement extends FlowElement {
 
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
-    // an element built from a configuration works. The fetcher is kept so any
-    // configured registry can use it directly.
+    // an element built from a configuration works.
     const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
@@ -218,8 +218,7 @@ class AgentSignatureElement extends FlowElement {
 
     // A registry of agent cards may be configured, each read only from an
     // address that may be fetched, so an address that is not is dropped with a
-    // warning. The cards are loaded once, in the background, the first time one
-    // is wanted, because a card never changes whether a signature is valid.
+    // warning.
     const configured = Array.isArray(options.registries)
       ? options.registries
       : (typeof options.registries === 'string'
@@ -234,7 +233,19 @@ class AgentSignatureElement extends FlowElement {
         this.ignoredRegistries.push(registry);
       }
     }
-    this._cardsByKeyUrl = null;
+    // A list can take long to read, so with the built-in client a process that
+    // has nothing else to do waits for no more than the fetch in hand.
+    this.registryCards = new RegistryCards({
+      registries: this.registries,
+      fetcher: new Fetcher({
+        ...fetching,
+        client: options.httpClient || createHttpsClient({ background: true }),
+        log: (level, message) => this._log(level, message)
+      }),
+      monotonicClock: this.monotonicClock,
+      fetchTimeout: this.fetchTimeout,
+      log: (level, message) => this._log(level, message)
+    });
 
     // The key ids a shared secret warning has been written for, each cut as in a
     // log line, and when the first of them was, by the monotonic clock.
@@ -381,6 +392,7 @@ class AgentSignatureElement extends FlowElement {
       maxLifetime: this.maxLifetime,
       allowLegacySignatureAgent: this.allowLegacySignatureAgent,
       allowInlineDirectory: this.allowInlineDirectory,
+      startRegistryReads: () => this.registryCards.startDue(),
       findCardInRegistries: (keyUrl, budget) =>
         this.findCardInRegistries(keyUrl, budget),
       textToLog,
@@ -457,10 +469,10 @@ class AgentSignatureElement extends FlowElement {
 
   /**
    * A card describing the agent whose keys are at `keyUrl`, from a configured
-   * registry, or null where there is none. The registries are read once, in
-   * the background; a request that arrives before that finishes waits at most
-   * the wait budget and then gets no card, because a card never changes whether
-   * a signature is valid.
+   * registry, or null where there is none. The registries are read in the
+   * background, and a request that arrives before its card was read waits at
+   * most the wait budget and then gets no card, because a card never changes
+   * whether a signature is valid.
    *
    * @param {string} keyUrl The address the agent's keys are at.
    * @param {number} [budget] The time left to the request's shared wait budget,
@@ -468,15 +480,10 @@ class AgentSignatureElement extends FlowElement {
    * @returns {Promise<object|null>} The card, or null where there is none.
    */
   async findCardInRegistries (keyUrl, budget) {
-    if (this.registries.length === 0 || !keyUrl) {
-      return null;
-    }
-    if (this._cardsByKeyUrl === null) {
-      this._cardsByKeyUrl = this.loadCards();
-    }
-    const wait = budget === undefined ? this.waitBudget : budget;
-    const cards = await waitForCards(this._cardsByKeyUrl, wait);
-    return cards === null ? null : (cards.get(keyUrl) || null);
+    return keyUrl
+      ? this.registryCards.find(
+        keyUrl, budget === undefined ? this.waitBudget : budget)
+      : null;
   }
 
   /**
@@ -525,112 +532,6 @@ class AgentSignatureElement extends FlowElement {
     }
     this._log(warns ? 'warn' : 'debug', format(
       C.MESSAGE_SHARED_SECRET, algorithm, loggable(textToLog(keyId))));
-  }
-
-  /**
-   * Read every configured registry and the cards it lists, one after another,
-   * sharing one time limit, into a map from the address a card's keys are at to
-   * the card. A registry or card that cannot be read is logged and skipped,
-   * because a card only adds description to a result that is already decided.
-   * The time limit holds for a client that never answers as well. The read of
-   * a registry ends with a warning that says how many of its cards could not be
-   * read, if any, and each registry the time limit left unread has a warning.
-   *
-   * @returns {Promise<Map<string, object>>} The cards, by key address.
-   */
-  async loadCards () {
-    const cards = new Map();
-    const deadline = this.monotonicClock() + this.fetchTimeout;
-    const reading = {
-      left: [...this.registries],
-      registry: null,
-      count: null,
-      attempt: null,
-      stopped: false
-    };
-    await settlesWithin(
-      this.readRegistries(cards, deadline, reading), this.fetchTimeout);
-    reading.stopped = true;
-    if (reading.attempt !== null) {
-      this.fetcher.cardFailed(reading.attempt, 'the fetch timed out');
-    }
-    if (reading.count !== null) {
-      this.logUnreadCards(reading.count);
-    }
-    if (reading.registry !== null) {
-      this.fetcher.registryFailed(reading.registry, 'the fetch timed out');
-    }
-    for (const url of reading.left) {
-      this.fetcher.registryFailed(
-        { url }, 'the fetch timeout ran out before it was read');
-    }
-    return cards;
-  }
-
-  /**
-   * Log how many of the cards a registry lists could not be read, if any, once
-   * its read has ended.
-   *
-   * @param {{url: string, listed: number, unread: number}} count The registry's
-   * address, how many cards it lists, and how many of them are unread.
-   */
-  logUnreadCards ({ url, listed, unread }) {
-    if (unread > 0) {
-      this._log('warn', format(
-        C.MESSAGE_REGISTRY_CARDS_UNREAD, unread, listed, loggable(url)));
-    }
-  }
-
-  /**
-   * Read the registries and their cards into `cards` until the deadline.
-   *
-   * @param {Map<string, object>} cards The cards read, by key address.
-   * @param {number} deadline The time the reading is abandoned at, in
-   * milliseconds of the monotonic clock.
-   * @param {object} reading Holds the registries left to read, and is given the
-   * registry being fetched, or the count of the one whose cards are being read
-   * and the card being fetched. The caller sets `stopped` to end the reading,
-   * and logs what it was on.
-   * @returns {Promise<void>} Settles once the reading has ended.
-   */
-  async readRegistries (cards, deadline, reading) {
-    const ended = () => this.monotonicClock() >= deadline;
-    while (reading.left.length > 0 && !ended()) {
-      const url = reading.left.shift();
-      reading.registry = {};
-      const cardUrls = await this.fetcher.fetchRegistry(
-        url, deadline, reading.registry);
-      if (reading.stopped) {
-        // The registry was logged as unread when the time was up.
-        return;
-      }
-      reading.registry = null;
-      const count = { url, listed: cardUrls.length, unread: cardUrls.length };
-      reading.count = count;
-      for (const cardUrl of cardUrls) {
-        if (ended()) {
-          // The cards left are counted as unread.
-          break;
-        }
-        reading.attempt = {};
-        const card = await this.fetcher.fetchCard(
-          cardUrl, deadline, reading.attempt);
-        if (reading.stopped) {
-          // The card was logged as unread when the time was up, so one that
-          // answers after that is left out.
-          return;
-        }
-        reading.attempt = null;
-        if (card !== null) {
-          count.unread--;
-          if (card.jwksUri) {
-            cards.set(card.jwksUri, card);
-          }
-        }
-      }
-      reading.count = null;
-      this.logUnreadCards(count);
-    }
   }
 
   /**
@@ -880,55 +781,6 @@ function readsIsCrawler (flowData) {
   } catch (error) {
     return false;
   }
-}
-
-/**
- * Wait for the reading of the registries to end or fail, for no longer than the
- * limit.
- *
- * @param {Promise<void>} promise The reading of the registries.
- * @param {number} limitMs The longest to wait, in milliseconds.
- * @returns {Promise<void>} Settles once the wait is over.
- */
-function settlesWithin (promise, limitMs) {
-  return new Promise((resolve) => {
-    const timer = setTimeout(resolve, limitMs);
-    const finish = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    promise.then(finish, finish);
-  });
-}
-
-/**
- * The cards the promise resolves to, or null where the wait budget runs out
- * first. The load is not canceled, so a later request reads the cards it goes
- * on to produce. The load never rejects, but a rejection is treated as no
- * cards all the same.
- *
- * @param {Promise<Map>} promise The load of the cards.
- * @param {number} budgetMs The longest to wait, in milliseconds.
- * @returns {Promise<Map|null>} The cards, or null where the wait ran out.
- */
-function waitForCards (promise, budgetMs) {
-  return new Promise((resolve) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        resolve(null);
-      }
-    }, budgetMs);
-    const finish = (value) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        resolve(value);
-      }
-    };
-    promise.then((cards) => finish(cards), () => finish(null));
-  });
 }
 
 // Exported as the class itself, so a configuration can name the element by its

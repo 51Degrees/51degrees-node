@@ -622,3 +622,26 @@ describe('A key whose type or curve is not named as registered', () => {
     expect([outcome.status, outcome.reason]).toEqual(['Invalid', 'SignatureMismatch']);
   });
 });
+
+describe('The registry reads that are due are started', () => {
+  const agentIs = (value) => ({ agentHeader: `agent1=${value}` });
+
+  test.each([
+    ['by a directory', 1, 'Verified', {}],
+    ['by a jwks_uri', 1, 'Verified',
+      agentIs('"https://agent.parity.test/keys";type=jwks_uri')],
+    ['before the signature is found not to cover the request', 1, 'UnboundSignature',
+      { inputText: input('"signature-agent";key="agent1"', VALID_PARAMS) }],
+    ['but not by a cimd card', 0, 'Verified',
+      agentIs('"https://agent.parity.test/card";type=cimd')],
+    ['but not by an inline directory', 0, 'InlineDirectory', agentIs(
+      '"data:application/http-message-signatures-directory+json;base64,e30="')],
+    ['but not by a signature that has expired', 0, 'Expired',
+      { clock: () => 4889289600000 + 3600000 }]
+  ])('%s', async (_, starts, reason, given) => {
+    const startRegistryReads = jest.fn();
+    const outcome = await evaluate(ctx({ ...given, startRegistryReads }));
+    expect(outcome.reason).toBe(reason);
+    expect(startRegistryReads).toHaveBeenCalledTimes(starts);
+  });
+});

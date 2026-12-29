@@ -41,6 +41,8 @@ const { addressRefused, isGloballyReachableAddress } = require('./addressSafety'
  * does.
  * @param {Function} [options.resolve] Resolves a host name to one address,
  * calling back with an error, or the address and its family.
+ * @param {boolean} [options.background] Whether a fetch leaves the process free
+ * to end before it does, for one that nothing may be waiting for.
  * @returns {{get: Function}} The client.
  */
 function createHttpsClient (options = {}) {
@@ -51,7 +53,8 @@ function createHttpsClient (options = {}) {
   const lookup = checkedLookup(resolve);
   return {
     get (requestOptions) {
-      return performGet(requestOptions, request, lookup);
+      return performGet(
+        requestOptions, request, lookup, options.background === true);
     }
   };
 }
@@ -104,9 +107,10 @@ function checkedLookup (resolve) {
  * @param {object} requestOptions The request, as the fetcher builds it.
  * @param {Function} request Makes the HTTPS request.
  * @param {Function} lookup The checked DNS lookup.
+ * @param {boolean} background Whether the process may end before the fetch.
  * @returns {Promise<object>} The response, with status, url, headers and body.
  */
-function performGet (requestOptions, request, lookup) {
+function performGet (requestOptions, request, lookup, background) {
   return new Promise((resolve, reject) => {
     let url;
     try {
@@ -197,6 +201,16 @@ function performGet (requestOptions, request, lookup) {
     deadlineTimer = setTimeout(() => {
       clientRequest.destroy(new Error('the request timed out'));
     }, requestOptions.timeout);
+    if (background) {
+      deadlineTimer.unref();
+      clientRequest.on('socket', (socket) => {
+        socket.unref();
+        if (socket.connecting) {
+          // Where a name has several addresses, each try has its own handle.
+          socket.once('connect', () => socket.unref());
+        }
+      });
+    }
     clientRequest.end();
   });
 }

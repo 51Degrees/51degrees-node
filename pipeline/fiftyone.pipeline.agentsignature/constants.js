@@ -97,6 +97,14 @@ module.exports = {
   // forgotten.
   MAXIMUM_LOGGED_ADDRESSES: 1000,
 
+  // How long a registry and each agent card it lists are kept for, in minutes,
+  // each from the end of its own fetch.
+  REGISTRY_LIFETIME_MINUTES: 60,
+
+  // How long the client has to end the fetch of a registry or a card after its
+  // time limit, in milliseconds, before it counts as still running.
+  FETCH_END_MS: 1000,
+
   // How long what was warned of is remembered, in minutes from the first of it.
   WARNINGS_RESET_MINUTES: 60,
 
@@ -132,6 +140,8 @@ module.exports = {
   MESSAGE_MILLISECOND_KEY_TIMES: "The key directory at '{0}' carried key times in milliseconds where the standard uses seconds, so the times were divided by 1,000.",
   MESSAGE_SHARED_SECRET: "A request was signed with the shared secret algorithm '{0}' using key id '{1}'. The Web Bot Auth protocol forbids shared secrets, so the signature was not verified. This points at a misconfigured agent and is worth an operator's attention.",
   MESSAGE_REGISTRY_CARDS_UNREAD: "{0} of the {1} agent cards in the registry at '{2}' could not be read.",
+  MESSAGE_REGISTRY_READ_ENDED: "The read of the registry at '{0}' ended early because {1}.",
+  MESSAGE_CARD_IGNORED: "The agent card at '{0}' is ignored, because the agent card at '{1}' names the same keys and was read first.",
   MESSAGE_REGISTRY_FETCH_FAILED: "The agent card registry at '{0}' could not be read because {1}. The signature status is unaffected.",
   MESSAGE_DEVICE_AFTER: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline Device Detection comes after it, so a signed request keeps the IsCrawler value Device Detection gives it.",
   MESSAGE_IN_PARALLEL_GROUP: "The agent signature element sets IsCrawler in Device Detection's data, so it has to come after Device Detection and outside any parallel group. In this Pipeline it is in a parallel group, so a signed request keeps the IsCrawler value Device Detection gives it.",
