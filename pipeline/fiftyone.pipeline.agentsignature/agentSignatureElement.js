@@ -39,7 +39,7 @@ const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
 const { SCHEME_KEYS, GATEWAY_KEYS, requestScheme } = require('./scheme');
 const { HMAC_SHA256 } = require('./verify');
-const { asItIs, format, loggable } = require('./format');
+const { asItIs, configuredAddress, format, loggable } = require('./format');
 const { trimWhitespace } = require('./text');
 const C = require('./constants');
 
@@ -461,7 +461,8 @@ class AgentSignatureElement extends FlowElement {
       const ignored = this.ignoredRegistries;
       queueMicrotask(() => {
         for (const registry of ignored) {
-          this._log('warn', format(C.MESSAGE_REGISTRY_IGNORED, registry));
+          this._log('warn', format(
+            C.MESSAGE_REGISTRY_IGNORED, loggable(configuredAddress(registry))));
         }
       });
     }

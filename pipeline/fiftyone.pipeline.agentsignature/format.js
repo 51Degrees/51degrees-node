@@ -49,6 +49,89 @@ function loggable (text) {
   return logged;
 }
 
+// The shortest text of a query that a reason is searched for. A shorter one is
+// found in reasons that don't give the address.
+const SHORTEST_TEXT = 4;
+
+/**
+ * The address of a registry, or of a card one lists, as the log gives it,
+ * without its query, its fragment, and any user information. One that has an
+ * "@" and is not an HTTP or HTTPS address is given as its scheme alone. It
+ * still has to be made loggable.
+ *
+ * @param {*} address What was given as the address.
+ * @returns {string} The address without them.
+ */
+function configuredAddress (address) {
+  const text = String(address);
+  if (!text.includes('@')) {
+    return text.split(/[?#]/, 1)[0];
+  }
+  try {
+    const { protocol, host, pathname } = new URL(text);
+    if (protocol === 'https:' || protocol === 'http:') {
+      return `${protocol}//${host}${pathname}`;
+    }
+  } catch (error) {
+    // It is not an address, so nothing tells the parts of it apart.
+  }
+  const [scheme] = /^[a-z][a-z0-9+.-]*:\/\//i.exec(text) || [''];
+  return scheme + '...';
+}
+
+/**
+ * The text of a client's error for a registry, or a card one lists, as the log
+ * gives it. The address is given without its query and fragment there too, and
+ * a text with them in any other form is replaced. It still has to be made
+ * loggable.
+ *
+ * @param {string} reason The text of the error.
+ * @param {string} address The address that was asked for.
+ * @returns {string} The text without them.
+ */
+function configuredReason (reason, address) {
+  const start = configuredAddress(address);
+  const shown = String(reason).split(address).join(start);
+  const texts = [shown, decoded(shown)].map((text) => text.toLowerCase());
+  const parts = String(address).split(/[?#]/).slice(1);
+  const pairs = parts.flatMap((part) => part.split('&'));
+  const holds = [...parts, ...pairs, ...pairs.map(valueOf)]
+    .filter((text) => text.length >= SHORTEST_TEXT)
+    .flatMap((text) => [text, decoded(text)])
+    .some((text) => texts.some((held) => held.includes(text.toLowerCase())));
+  // A client may give only the start of a long address.
+  const cut = ['?', '#'].some((mark) => shown.includes(start + mark));
+  return holds || cut ? 'the fetch did not complete' : shown;
+}
+
+/**
+ * The value of a name and value pair of a query, or its name where the value is
+ * too short to search for.
+ *
+ * @param {string} pair The pair.
+ * @returns {string} The value or the name.
+ */
+function valueOf (pair) {
+  const [name, ...value] = pair.split('=');
+  return value.join('=').length < SHORTEST_TEXT ? name : value.join('=');
+}
+
+/**
+ * Text with its percent-encoded characters decoded, except any that can't be.
+ *
+ * @param {string} text The text.
+ * @returns {string} The text decoded.
+ */
+function decoded (text) {
+  return text.replace(/\+/g, ' ').replace(/(?:%[0-9a-f]{2})+/gi, (encoded) => {
+    try {
+      return decodeURIComponent(encoded);
+    } catch (error) {
+      return encoded;
+    }
+  });
+}
+
 /**
  * The escape of one character.
  *
@@ -96,5 +179,7 @@ function asItIs (text) {
 module.exports = {
   asItIs,
   format,
-  loggable
+  loggable,
+  configuredAddress,
+  configuredReason
 };

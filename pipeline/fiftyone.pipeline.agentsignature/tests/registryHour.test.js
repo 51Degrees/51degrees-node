@@ -22,6 +22,7 @@
 
 const { spawn } = require('child_process');
 const http = require('http');
+const { PipelineBuilder } = require('fiftyone.pipeline.core');
 const AgentSignatureElement = require('../agentSignatureElement');
 
 const ONE = 'https://registry.example/one';
@@ -554,4 +555,128 @@ test('A card whose fetch rejects is counted as unread', async () => {
   expect(await site.name()).toBe('b');
   await site.ended();
   expect(site.lines.filter(([level]) => level === 'warn')).toHaveLength(2);
+});
+
+describe('A log line gives an address without its query and fragment', () => {
+  const LIST = `${ONE}?list=first-list#part-one`;
+  const FIRST = `${A}?card=first-card`;
+  const SECOND = `${A}?card=second-card`;
+
+  const read = async (site) => {
+    site.cards.startDue();
+    await site.ended();
+    return site.lines;
+  };
+
+  // A site whose client rejects each address given with the error made for it.
+  const rejecting = (registries, errors) => {
+    const site = new Site(registries);
+    const answer = site.get.bind(site);
+    site.get = (url) => errors[url]
+      ? Promise.reject(errors[url](url))
+      : answer(url);
+    return site;
+  };
+
+  test('where a registry could not be read', async () => {
+    expect(await read(new Site([LIST]))).toEqual([['warn',
+      `The agent card registry at '${ONE}' could not be read because the ` +
+      'response status was 404. The signature status is unaffected.']]);
+  });
+
+  test('where cards could not be read, each warned of by its whole address', async () => {
+    const site = new Site([LIST]);
+    site.texts[LIST] = `${FIRST}\n${SECOND}`;
+    const card = `The agent card at '${A}' could not be read because the ` +
+      'response status was 404. The signature status is unaffected.';
+    expect(await read(site)).toEqual([
+      ['warn', card],
+      ['warn', card],
+      ['warn', `2 of the 2 agent cards in the registry at '${ONE}' could not ` +
+        'be read.']]);
+    expect(site.asked).toEqual([LIST, FIRST, SECOND]);
+  });
+
+  test('where a card is ignored', async () => {
+    const site = new Site([LIST]);
+    site.texts[LIST] = `${FIRST}\n${B}?card=second-card`;
+    site.card(FIRST, 'a');
+    site.card(`${B}?card=second-card`, 'b');
+    expect(await read(site)).toEqual([['debug',
+      `The agent card at '${B}' is ignored, because the agent card at '${A}' ` +
+      'names the same keys and was read first.']]);
+  });
+
+  test.each([
+    ['the address', (url) => `no answer from ${url}`, `no answer from ${ONE}`],
+    ['its path and query', (url) => `no answer to ${new URL(url).search}`,
+      'the fetch did not complete'],
+    ['a value of the query', () => 'first-list was refused',
+      'the fetch did not complete'],
+    ['a value of the query with a "%" beside it', () => '100% of FIRST%2Dlist',
+      'the fetch did not complete'],
+    ['the start of the address', (url) => `no answer from ${url.slice(0, -20)}`,
+      'the fetch did not complete'],
+    ['none of it', () => 'the network is down', 'the network is down']
+  ])('where the error of a client gives %s', async (_, message, reason) => {
+    const lines = await read(rejecting([LIST],
+      { [LIST]: (url) => new Error(message(url)) }));
+    expect(lines).toEqual([['warn',
+      `The agent card registry at '${ONE}' could not be read because ` +
+      `${reason}. The signature status is unaffected.`]]);
+  });
+
+  test('and the reason, whatever the query is', async () => {
+    const [[, line]] = await read(new Site([`${ONE}?404&a&status`]));
+    expect(line).toContain('because the response status was 404.');
+  });
+
+  test('where the error of a client for a card gives the address', async () => {
+    const site = rejecting([LIST],
+      { [FIRST]: (url) => new Error(`no answer from ${url}`) });
+    site.texts[LIST] = FIRST;
+    expect((await read(site))[0]).toEqual(['warn',
+      `The agent card at '${A}' could not be read because no answer from ` +
+      `${A}. The signature status is unaffected.`]);
+  });
+
+  test('where the read of a registry ends early', async () => {
+    const site = new Site([LIST]);
+    site.texts[LIST] = FIRST;
+    site.hold(FIRST);
+    const get = site.get.bind(site);
+    site.get = (url) => {
+      // Only the card that is held is to run out of time.
+      site.cards.fetchTimeout = url === FIRST ? 1 : 60000;
+      return get(url);
+    };
+    expect(await read(site)).toEqual([
+      ['warn', `The agent card at '${A}' could not be read because the fetch ` +
+        'timed out. The signature status is unaffected.'],
+      ['warn', `The read of the registry at '${ONE}' ended early because an ` +
+        'earlier fetch was still running.'],
+      ['warn', `1 of the 1 agent cards in the registry at '${ONE}' could not ` +
+        'be read.']]);
+    site.release(FIRST);
+  });
+
+  test.each([
+    ['http://registry.example/list?list=first#part', 'http://registry.example/list'],
+    ['https://name:word@registry.example/list?a=b', 'https://registry.example/list'],
+    ['https://name:wo?rd@registry.example/list', 'https://...'],
+    ['https://name:wo#rd@registry.example/list', 'https://...'],
+    ['https://name@one.example:wo?rd@registry.example/list', 'https://...'],
+    ['https://name@one.example:wo#rd@registry.example/list', 'https://...'],
+    ['https://name:wo/rd?e@registry.example/list', 'https://...'],
+    ['name:word@registry.example/list', '...'],
+    ['http://registry.example/list@2?mail=a@b', 'http://registry.example/list@2'],
+    ['registry.example/list', 'registry.example/list']
+  ])('where the registry %s is ignored', async (registry, shown) => {
+    const site = new Site([registry]);
+    new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(site.element).build();
+    await turn();
+    expect(site.lines.filter(([, message]) => message.includes('is ignored'))
+      .map(([, message]) => message.split("'")[1])).toEqual([shown]);
+  });
 });
