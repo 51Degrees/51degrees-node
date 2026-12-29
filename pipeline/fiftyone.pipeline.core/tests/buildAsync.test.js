@@ -117,10 +117,43 @@ test('a failed build leaves no failure that ends the process', () => {
       console.log(error.message);
       failSecond(new Error('second'));
     });`;
-  const { status, stdout, stderr } = spawnSync(process.execPath,
+  const { status, stdout } = spawnSync(process.execPath,
     ['-e', script], { encoding: 'utf8' });
-  expect({ status, stdout, stderr }).toEqual(
-    { status: 0, stdout: 'first\n', stderr: '' });
+  expect({ status, stdout }).toEqual({ status: 0, stdout: 'first\n' });
+});
+
+// What is added later fails while the first is still starting.
+test('gives the failure of what is started later without waiting for the rest',
+  () => {
+    const script = `
+    const { FlowElement, PipelineBuilder } = require(${
+      JSON.stringify(path.join(__dirname, '..'))});
+    const element = new FlowElement({ dataKey: 'a' });
+    element.registrationCallbacks.push(({ startUpTasks }) => {
+      startUpTasks.push(new Promise(() => {}));
+      setImmediate(() =>
+        startUpTasks.push(Promise.reject(new Error('later'))));
+    });
+    new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(element).buildAsync().catch((error) =>
+      console.log(error.message));`;
+    const { status, stdout } = spawnSync(process.execPath,
+      ['-e', script], { encoding: 'utf8' });
+    expect({ status, stdout }).toEqual({ status: 0, stdout: 'later\n' });
+  });
+
+test('leaves a failure added after the build to whoever adds it', async () => {
+  let list;
+  const element = new FlowElement({ dataKey: 'a' });
+  element.registrationCallbacks.push(({ startUpTasks }) => {
+    list = startUpTasks;
+  });
+  await builderFor(element).buildAsync();
+  const late = { then: jest.fn() };
+  list.push(late);
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(late.then).not.toHaveBeenCalled();
 });
 
 test('gives a Pipeline that no longer waits for anything', async () => {

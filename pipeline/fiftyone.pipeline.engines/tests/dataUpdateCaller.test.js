@@ -668,7 +668,7 @@ describe('the update on start-up', () => {
       });
   });
 
-  // Nothing sets the timer of the running Pipeline until its check ends.
+  // The build that fails sets the timer again for the running Pipeline.
   test('goes on where a build fails while the shared data file is checked',
     async () => {
       // The first check is answered, and the second waits.
@@ -711,12 +711,34 @@ describe('the update on start-up', () => {
     service.registerDataFile(dataFile);
     service.registerDataFile(dataFile);
     expect(watch).toHaveBeenCalledTimes(1);
-    // A data file given another path is watched there too.
-    dataFile.path = path.join(folder, 'other.dat');
-    fs.writeFileSync(dataFile.path, 'version 1');
-    service.registerDataFile(dataFile);
-    expect(watch).toHaveBeenCalledTimes(2);
     watch.mock.results.forEach(({ value }) => value.close());
+  });
+
+  test.each([
+    ['its path has changed', (dataFile) => {
+      dataFile.path = path.join(folder, 'other.dat');
+      fs.writeFileSync(dataFile.path, 'version 1');
+    }],
+    ['another file is at its path', (dataFile) => {
+      const other = path.join(folder, 'other.dat');
+      fs.writeFileSync(other, 'version 1');
+      fs.renameSync(other, dataFile.path);
+    }]
+  ])('watches a data file anew where %s', (name, change) => {
+    const watch = jest.spyOn(fs, 'watch');
+    const engine = engineFor('http://192.0.2.1/data',
+      { updateOnStart: false, fileSystemWatcher: true });
+    const service = new DataFileUpdateService();
+    const { dataFile } = engine;
+    service.registerDataFile(dataFile);
+    const [{ value: first }] = watch.mock.results;
+    const closed = jest.spyOn(first, 'close');
+    change(dataFile);
+    service.registerDataFile(dataFile);
+    expect(watch.mock.calls.map(([file]) => file).slice(1))
+      .toEqual([dataFile.path]);
+    expect(closed).toHaveBeenCalledTimes(1);
+    watch.mock.results[1].value.close();
   });
 
   test('leaves no timer where the build itself throws', async () => {

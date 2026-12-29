@@ -91,13 +91,24 @@ function startUpEnded (pipeline, succeeded) {
 }
 
 /**
- * Handles the failures of what a build that has failed no longer waits for,
- * because one that nothing handles ends the process.
+ * Makes the list that a builder collects start-up promises in. Each promise
+ * is handled as it is added, because one that nothing handles ends the
+ * process, and Flow Elements may add one at any time during the build.
  *
- * @param {Array<Promise>} tasks the start-up promises
+ * @returns {{tasks: Array<Promise>, failed: Promise}} the list, and a promise
+ * that is rejected with the first failure of any promise added to it
  */
-function ignoreFailures (tasks) {
-  tasks.forEach((task) => Promise.resolve(task).catch(() => {}));
+function startUpList () {
+  const tasks = [];
+  let fail;
+  const failed = new Promise((resolve, reject) => { fail = reject; });
+  // Where the build itself throws, nothing waits for this one.
+  failed.catch(() => {});
+  tasks.push = (...added) => {
+    added.forEach((task) => Promise.resolve(task).catch(fail));
+    return Array.prototype.push.apply(tasks, added);
+  };
+  return { tasks, failed };
 }
 
 /**
@@ -109,13 +120,12 @@ function ignoreFailures (tasks) {
  * failed to start
  */
 async function whenStarted (builder, build) {
-  const tasks = [];
+  const { tasks, failed } = startUpList();
   let pipeline;
   startUpTasksOf.set(builder, tasks);
   try {
     pipeline = build();
   } catch (e) {
-    ignoreFailures(tasks);
     if (tasks.pipeline) {
       startUpEnded(tasks.pipeline, false);
     }
@@ -129,13 +139,13 @@ async function whenStarted (builder, build) {
     for (let from = 0; from < tasks.length;) {
       const waiting = tasks.slice(from);
       from = tasks.length;
-      await Promise.all(waiting);
+      await Promise.race([Promise.all(waiting), failed]);
     }
     succeeded = true;
+    // Nothing waits for a promise added from here on, so its failure is left
+    // to whoever adds it.
+    delete tasks.push;
   } finally {
-    if (!succeeded) {
-      ignoreFailures(tasks);
-    }
     startUpEnded(pipeline, succeeded);
   }
   return pipeline;
