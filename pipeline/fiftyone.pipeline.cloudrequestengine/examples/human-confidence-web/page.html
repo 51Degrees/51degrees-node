@@ -21,8 +21,9 @@
   person is looking at it. The server reads a passive level through its
   Pipeline first. Then your browser runs the 51Degrees browser tests and
   always sends the sealed result to the server, whose Cloud Request Engine
-  redeems it. The server writes what it read to its log. This page never
-  gets the level, so any decision is the server's.
+  redeems it. The server decides what it would do for each level, and
+  writes what it read and the decision to its log. This page never gets the
+  level.
   The License Key stays on the server.</p>
 
   <div id="unavailable" class="c-eg-alert" style="display: none">
@@ -61,12 +62,6 @@
       </tr>
     </tbody>
   </table>
-
-  <p class="c-eg-page__lead">
-    <button type="button" id="again" class="b-btn b-btn--secondary"
-      style="display: none">Send the same sealed result again</button>
-    <span id="again-result"></span>
-  </p>
 
   <p class="c-eg-page__lead" id="note"></p>
 
@@ -136,19 +131,6 @@
     return fetch("humanconfidence", { method: "POST", body: body });
   }
 
-  // A sealed result redeems once, so sending it again gives Medium and no
-  // source, with the reason, which the server log shows.
-  function offerAgain(value) {
-    var again = document.getElementById("again");
-    again.style.display = "";
-    again.onclick = function () {
-      send(value).then(function (second) {
-        document.getElementById("again-result").textContent = " Sent again: "
-          + (second.ok ? "in the server log" : "HTTP " + second.status);
-      });
-    };
-  }
-
   // Step 2 ends here. HumanConfidence is sealed whatever its source, so the
   // page sends it on every time. The source is only shown, and never
   // decides whether to send.
@@ -161,7 +143,6 @@
       + " characters, unreadable here", NONE);
     send(value).then(function (response) {
       showRead("server-source", "server-level", response);
-      offerAgain(value);
     }).catch(function (error) {
       show("server-source", String(error), FAIL);
     });
