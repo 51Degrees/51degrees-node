@@ -83,9 +83,10 @@ class IpIntelligenceOnPremisePipelineBuilder extends PipelineBuilder {
    * create a copy of the data file in a temporary location
    * rather than using the file provided directly. If not
    * loading all data into memory, this is required for
-   * automatic data updates to occur. It is also needed where a
-   * file is copied over the one in use, as the engine would
-   * otherwise be reading from it.
+   * automatic data updates to occur. It is also needed, if not
+   * loading all data into memory, where a file is copied over
+   * the one in use, as the engine would otherwise be reading
+   * from it.
    * @param {string} [options.tempDataDir] The directory to use for the
    * temporary data copy if 'createTempDataCopy' is set to true.
    * @param {DataFileUpdateService} [options.dataFileUpdateService] Set

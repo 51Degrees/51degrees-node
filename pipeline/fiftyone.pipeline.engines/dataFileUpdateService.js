@@ -825,15 +825,30 @@ const watchDataFile = function (serviceRef, dataFileRef) {
   // The operating system can stop watching a file, as Windows does where the
   // folder that holds it is removed. Node throws an 'error' event nothing
   // listens for, which would end the process.
-  const failed = function (watcher, error) {
+  const failed = function (watcher, file, error) {
     watcher.close();
     const service = serviceRef.deref();
     const dataFile = dataFileRef.deref();
     if (!service || !dataFile) {
       return;
     }
+    const state = stateFor(service, dataFile);
+    const at = state.watchers.indexOf(watcher);
+    if (at < 0) {
+      // It has been closed already, or another has taken its place.
+      return;
+    }
+    state.watchers.splice(at, 1);
     // The next time the data file is registered it is watched again.
-    stateFor(service, dataFile).watchedFiles = undefined;
+    state.watchedFiles = undefined;
+    if (state.watchers.length > 0) {
+      // The link and the file it points to are watched for different changes,
+      // so the message says which was lost.
+      service.log('warn', "'" + file + "' is no longer watched for changes " +
+        "to the data file of '" + dataFile.flowElement.dataKey +
+        "', because watching it failed. " + error);
+      return;
+    }
     service.log('error', "The data file of '" + dataFile.flowElement.dataKey +
       "' is no longer watched for changes, because watching it failed. " +
       error);
@@ -841,7 +856,7 @@ const watchDataFile = function (serviceRef, dataFileRef) {
   files.forEach((file, index) => {
     try {
       const watcher = fs.watch(file, { persistent: false }, changed);
-      watcher.on('error', (error) => failed(watcher, error));
+      watcher.on('error', (error) => failed(watcher, file, error));
       watchers.push(watcher);
     } catch (e) {
       // The link itself is only watched where the file it points to is.

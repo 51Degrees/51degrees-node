@@ -13,6 +13,8 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      * @param {object} [options] the options
      * @throws {Error} when the options need a fiftyone.pipeline.core package newer
      * than the one installed
+     * @throws {RangeError} when a period, a size, or the fixed scheme is out of
+     * range
      */
     constructor(options?: {}, ...args: any[]);
     clock: any;
