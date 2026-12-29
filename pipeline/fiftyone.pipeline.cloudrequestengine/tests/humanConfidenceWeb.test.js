@@ -31,10 +31,11 @@
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const humanConfidence = require('../humanConfidence');
+const { nodeOptions, portVariables, portOf, outputWith } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 
 const FOLDER = path.join(__dirname, '..', 'examples', 'human-confidence-web');
 const SERVER = path.join(FOLDER, 'server.js');
@@ -847,20 +848,6 @@ describe('Human Confidence example redirects', () => {
 // each case starts it as its own process.
 describe('Human Confidence example as a process', () => {
   /**
-   * A port nothing is listening on.
-   *
-   * @returns {Promise<number>} the port
-   */
-  const freePort = () => new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const port = probe.address().port;
-      probe.close(() => resolve(port));
-    });
-  });
-
-  /**
    * The body of one GET request.
    *
    * @param {string} url the URL to get
@@ -885,29 +872,16 @@ describe('Human Confidence example as a process', () => {
   const pageServedWith = async (endpointVariables) => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
-    const port = await freePort();
-    const child = spawn(process.execPath, [SERVER], {
+    const child = spawn(process.execPath, [...nodeOptions, SERVER], {
       env: Object.assign(environment, endpointVariables, {
         _51DEGREES_RESOURCE_KEY: RESOURCE,
         _51DEGREES_LICENSE_KEY: LICENSE,
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     try {
-      await new Promise((resolve, reject) => {
-        let output = '';
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('Human Confidence demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
-      return await get('http://127.0.0.1:' + port + '/');
+      return await get('http://127.0.0.1:' + await portOf(child) + '/');
     } finally {
       child.kill();
     }
@@ -941,27 +915,16 @@ describe('Human Confidence example as a process', () => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
     delete environment._51DEGREES_LICENSE_KEY;
-    const port = await freePort();
     const child = spawn(process.execPath, [SERVER], {
       env: Object.assign(environment, {
         _51DEGREES_RESOURCE_KEY: RESOURCE,
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'pipe', 'pipe']
     });
-    let output = '';
+    let output;
     try {
-      await new Promise((resolve, reject) => {
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('Human Confidence demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
+      output = await outputWith(child, 'Human Confidence demo on');
     } finally {
       child.kill();
     }

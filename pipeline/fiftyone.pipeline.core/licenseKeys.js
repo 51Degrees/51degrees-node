@@ -30,10 +30,11 @@ const VisibleCharacters = 4;
 
 // A license key parameter in a URL or a message, such as license=,
 // licenseKey=, licenseKeys= or licenceKeys=, up to the end of its value. A
-// value another component has already replaced with [hidden] is left as it
-// is, so it is not masked a second time.
+// value another component has already replaced with [hidden] or (hidden), with
+// nothing after it but closing punctuation, is left as it is, so it is not
+// masked a second time.
 const KeyParameter =
-  /((?:license|licence)(?:key)?s?=)(?!\[hidden\])([^&#\s'"]*)/gi;
+  /((?:license|licence)(?:key)?s?=)(?!(?:\[hidden\]|\(hidden\))[.,;:)!?\]}>]*(?:[&#\s'"]|$))([^&#\s'"]*)/gi;
 
 // Punctuation that ends a sentence or a clause after a parameter's value.
 // It is not part of the key.
@@ -184,11 +185,13 @@ function holdsKey (value, keys, seen) {
  * @param {*} value the value
  * @param {string[]} keys the known keys
  * @param {Map} copies the copy already made of each container
+ * @param {function(string): string} [change] changes a text, or the value's
+ * own message and stack, before they are masked
  * @returns {*} the masked copy
  */
-function copy (value, keys, copies) {
+function copy (value, keys, copies, change = (text) => text) {
   if (typeof value === 'string') {
-    return maskText(value, keys);
+    return maskText(change(value), keys);
   }
   if (!isContainer(value)) {
     return value;
@@ -213,7 +216,10 @@ function copy (value, keys, copies) {
     }
     const descriptor = Object.getOwnPropertyDescriptor(value, name);
     if ('value' in descriptor) {
-      descriptor.value = copy(descriptor.value, keys, copies);
+      const isText = typeof descriptor.value === 'string' &&
+        (name === 'message' || name === 'stack');
+      descriptor.value = copy(descriptor.value, keys, copies,
+        isText ? change : undefined);
     }
     Object.defineProperty(masked, name, descriptor);
   }
@@ -223,10 +229,22 @@ function copy (value, keys, copies) {
     for (const name of ['message', 'stack']) {
       const text = value[name];
       Object.defineProperty(masked, name, {
-        value: typeof text === 'string' ? maskText(text, keys) : text,
+        value: typeof text === 'string' ? maskText(change(text), keys) : text,
         writable: true,
         configurable: true
       });
+    }
+    // A DOMException gives its name and code only from the error itself.
+    for (const name of ['name', 'code']) {
+      try {
+        Reflect.get(masked, name);
+      } catch (refused) {
+        Object.defineProperty(masked, name, {
+          value: copy(value[name], keys, copies),
+          writable: true,
+          configurable: true
+        });
+      }
     }
   }
   return masked;
@@ -245,15 +263,31 @@ function copy (value, keys, copies) {
  * appear. A value that holds several, separated by a comma or a bar, is
  * masked as each of them. A key of 4 characters or fewer is replaced
  * wherever those characters appear, even inside other words.
+ * @param {function(string): string} [change] where a copy is made, changes a
+ * text, or the message and the stack of the value itself, before they are
+ * masked
  * @returns {*} a copy of the value with each license key masked, or the
  * value itself when it holds no key
  */
-function mask (value, keys) {
+function mask (value, keys, change) {
   const known = knownKeys(keys);
   if (!holdsKey(value, known, new Set())) {
     return value;
   }
-  return copy(value, known, new Map());
+  return copy(value, known, new Map(), change);
 }
 
-module.exports = { mask };
+/**
+ * A copy of an error, an array or a plain object, with its own message and
+ * stack changed, and the value of every license key parameter in it masked.
+ * Anything else is returned as it is.
+ *
+ * @param {*} value the value
+ * @param {function(string): string} change changes the message and the stack
+ * @returns {*} the copy
+ */
+function changedCopy (value, change) {
+  return copy(value, [], new Map(), change);
+}
+
+module.exports = { mask, changedCopy };

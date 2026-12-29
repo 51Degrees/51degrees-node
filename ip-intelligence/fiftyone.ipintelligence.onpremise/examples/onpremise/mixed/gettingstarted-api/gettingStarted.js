@@ -111,6 +111,9 @@ const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code&utm_medium=
 // cloud examples in the .NET version of this example.
 const PORT = 5225;
 
+// The longest body the API reads, in characters.
+const MAX_BODY_LENGTH = 100000;
+
 // Pipeline and data file path to be used.
 let pipeline;
 let ipDataFilePath;
@@ -225,24 +228,45 @@ const processEvidence = function (req, res, query, body) {
   flowData.process().then(function () {
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify(flowData.jsonbundler.json));
+  }).catch(function (error) {
+    // Processing failed, or the answer couldn't be built.
+    console.error(error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
   });
 };
 
 // Returns the IP intelligence data file compressed with gzip. Used by
 // the data file update examples as a local distributor.
 const downloadIpiGz = function (res) {
-  const compressed = zlib.gzipSync(fs.readFileSync(ipDataFilePath));
-  const md5 = crypto.createHash('md5').update(compressed).digest('hex');
-  res.setHeader('Content-Type', 'application/gzip');
-  res.setHeader(
-    'Content-Disposition',
-    `attachment; filename="${path.basename(ipDataFilePath)}.gz"`);
-  res.setHeader('Content-MD5', md5);
-  res.end(compressed);
+  try {
+    const compressed = zlib.gzipSync(fs.readFileSync(ipDataFilePath));
+    const md5 = crypto.createHash('md5').update(compressed).digest('hex');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${path.basename(ipDataFilePath)}.gz"`);
+    res.setHeader('Content-Type', 'application/gzip');
+    res.setHeader('Content-MD5', md5);
+    res.end(compressed);
+  } catch (error) {
+    // The file couldn't be read or compressed, or its name can't be sent.
+    console.error(error);
+    res.statusCode = 500;
+    res.end();
+  }
 };
 
 const server = http.createServer((req, res) => {
-  const parsed = new URL(req.url, `http://localhost:${PORT}`);
+  let parsed;
+  try {
+    parsed = new URL(req.url, `http://localhost:${PORT}`);
+  } catch (e) {
+    res.statusCode = 400;
+    res.end();
+    return;
+  }
   const pathName = parsed.pathname.toLowerCase();
   const query = {};
   for (const [key, value] of parsed.searchParams) {
@@ -251,10 +275,26 @@ const server = http.createServer((req, res) => {
 
   // Read any form body before routing the request.
   let bodyText = '';
+  let tooLong = false;
+  req.setEncoding('utf8');
   req.on('data', function (chunk) {
+    if (tooLong) {
+      return;
+    }
+    if (bodyText.length + chunk.length > MAX_BODY_LENGTH) {
+      // The body is too long, so it isn't kept or used.
+      tooLong = true;
+      bodyText = '';
+      res.writeHead(413, { Connection: 'close' });
+      res.end();
+      return;
+    }
     bodyText += chunk;
   });
   req.on('end', function () {
+    if (tooLong) {
+      return;
+    }
     const body = {};
     if (bodyText.length > 0 &&
       (req.headers['content-type'] || '')

@@ -156,10 +156,18 @@ class ExampleUtils {
       return false;
     }
 
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(requestPath);
+    } catch (error) {
+      // A path that can't be decoded isn't one of the files.
+      return false;
+    }
+
     // Resolve the path within 'public' and guard against directory
     // traversal by rejecting anything that escapes the public directory.
     const normalised = path
-      .normalize(decodeURIComponent(requestPath))
+      .normalize(decodedPath)
       .replace(/^(\.\.[/\\])+/, '');
     const filePath = path.join(publicDir, normalised);
     if (!filePath.startsWith(path.resolve(publicDir))) {

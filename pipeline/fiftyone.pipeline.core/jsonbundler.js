@@ -116,18 +116,14 @@ const typeOf = function (metadata) {
  * A Property's value as the JSON carries it. Each item of a weighted value
  * has the lower-case keys rawweighting and value, and keeps the weight and
  * rawWeight it had beside them, which are deprecated and go in a later
- * release. WKT text is an object with the one member, value. Each item of any
- * other list is written as listItem writes it.
+ * release. Each item of any other list is written as listItem writes it.
  *
  * @param {*} value the value
- * @param {string} type the Property's type, in lower case
  * @returns {*} the value as the JSON carries it
  */
-const jsonValue = function (value, type) {
+const jsonValue = function (value) {
   if (Array.isArray(value) === false) {
-    return typeof value === 'string' && wktTypes.includes(type)
-      ? { value }
-      : value;
+    return value;
   }
   return value.map((item) => {
     if (isWeightedItem(item) === false) {
@@ -357,9 +353,10 @@ class JSONBundlerElement extends FlowElement {
             value = valueContainer;
           }
 
-          // A weighted value, WKT text and a list of Element Data, such as
-          // the hardware profiles, each have a form of their own.
-          value = jsonValue(value, typeOf(properties[property]));
+          // Each item of a weighted value gets rawweighting and value, and
+          // each item of a list of Element Data, such as the hardware
+          // profiles, is written as that Element Data's own Properties are.
+          value = jsonValue(value);
         } catch (e) {
           // Catching missing property exceptions and other errors
 
@@ -387,6 +384,17 @@ class JSONBundlerElement extends FlowElement {
         output[flowElement.toLowerCase()][property.toLowerCase()] = value;
         if (value == null) {
           output[flowElement.toLowerCase()][property.toLowerCase() + 'nullreason'] = nullReason;
+        }
+
+        // WKT is an object with the one member, value, under the Property's
+        // name and wkt. The text under the name alone is deprecated.
+        const wktName = property.toLowerCase() + 'wkt';
+        if (value !== null && value !== undefined &&
+          wktTypes.includes(typeOf(properties[property])) &&
+          Object.keys(properties).every(
+            (name) => name.toLowerCase() !== wktName)) {
+          output[flowElement.toLowerCase()][wktName] =
+            typeof value === 'string' ? { value } : value;
         }
 
         const propertyObject = properties[property];

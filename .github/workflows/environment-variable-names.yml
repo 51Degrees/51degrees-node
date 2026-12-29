@@ -30,7 +30,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
 
       # The test needs only jest and js-yaml, so no package's install script,
       # which would build the native engines, is run.

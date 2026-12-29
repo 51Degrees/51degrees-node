@@ -10,6 +10,8 @@
  * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
+ * @param {string|null} context.scheme The request's scheme, or null where it is
+ * not known.
  * @param {object} context.cache The directory cache, with `lookup`.
  * @param {Function} context.clock Reads the time in milliseconds since the Unix
  * epoch, which the signature's times are checked against.
@@ -24,8 +26,12 @@
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.startRegistryReads] Starts the reads of the
+ * registries that are due.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {function(string): string} [context.textToLog] Gives the text to log
+ * for a text.
  * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
  * the key id of each signature checked whose algorithm is not supported,
  * whichever signature the outcome is of.
@@ -37,6 +43,7 @@ export function evaluate(context: {
     agentHeader: string | undefined;
     getEvidence: Function;
     source: object;
+    scheme: string | null;
     cache: object;
     clock: Function;
     monotonicClock?: Function;
@@ -45,7 +52,9 @@ export function evaluate(context: {
     maxLifetime: number;
     allowLegacySignatureAgent: boolean;
     allowInlineDirectory: boolean;
+    startRegistryReads?: Function;
     findCardInRegistries?: Function;
+    textToLog?: (arg0: string) => string;
     reportUnsupportedAlgorithm?: Function;
 }): Promise<object>;
 /**

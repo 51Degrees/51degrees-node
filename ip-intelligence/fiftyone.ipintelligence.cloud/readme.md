@@ -32,6 +32,8 @@ flowData.process().then(function () {
 });
 ```
 
+`flowData.ip.getWeighted('registeredname')` gives the same property as a list of `value`, `weight`, and `rawWeight`. It works for every property. The cloud service only sends weights for some of them, and the one value of any other property has a weight of 1.
+
 ### Installation
 
 To install, use NPM call:

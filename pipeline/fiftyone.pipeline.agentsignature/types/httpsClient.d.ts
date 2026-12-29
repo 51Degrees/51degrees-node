@@ -13,11 +13,14 @@
  * does.
  * @param {Function} [options.resolve] Resolves a host name to one address,
  * calling back with an error, or the address and its family.
+ * @param {boolean} [options.background] Whether a fetch leaves the process free
+ * to end before it does, for one that nothing may be waiting for.
  * @returns {{get: Function}} The client.
  */
 export function createHttpsClient(options?: {
     request?: Function;
     resolve?: Function;
+    background?: boolean;
 }): {
     get: Function;
 };

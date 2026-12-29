@@ -73,9 +73,12 @@ const FIND_OUT_MORE = [
 // the same, though it checks nothing.
 const RESOURCE_KEY = 'StarSignExample';
 
+// The longest body the stand-in service reads, in characters.
+const MAX_BODY_LENGTH = 100000;
+
 //! [service]
 // Gets the star sign for a month and day, which is the work the remote
-// service does.
+// service does, or null for a month that isn't one.
 const getStarSign = (month, day) => {
   const signs = [
     [1, 20, 'capricorn'], [2, 18, 'aquarius'], [3, 20, 'pisces'],
@@ -83,6 +86,9 @@ const getStarSign = (month, day) => {
     [7, 22, 'cancer'], [8, 23, 'leo'], [9, 23, 'virgo'],
     [10, 23, 'libra'], [11, 22, 'scorpio'], [12, 21, 'sagittarius']
   ];
+  if (month < 1 || month > 12) {
+    return null;
+  }
   const [, lastDay, sign] = signs[month - 1];
   return day <= lastDay ? sign : signs[month % 12][2];
 };
@@ -98,7 +104,14 @@ const sendJson = (res, value) => {
 // give the evidence keys it accepts, the properties it gives for each
 // product, and the results for the evidence posted as a form.
 const starSignService = http.createServer((req, res) => {
-  const route = new URL(req.url, 'http://localhost').pathname;
+  let route;
+  try {
+    route = new URL(req.url, 'http://localhost').pathname;
+  } catch (e) {
+    res.statusCode = 400;
+    res.end();
+    return;
+  }
   if (route === '/evidencekeys') {
     sendJson(res, ['query.dateOfBirth']);
   } else if (route === '/accessibleproperties') {
@@ -117,9 +130,23 @@ const starSignService = http.createServer((req, res) => {
     });
   } else if (route === '/' + RESOURCE_KEY + '.json' && req.method === 'POST') {
     let body = '';
+    let tooLong = false;
     req.setEncoding('utf8');
-    req.on('data', (chunk) => { body += chunk; });
+    req.on('data', (chunk) => {
+      if (!tooLong && body.length + chunk.length > MAX_BODY_LENGTH) {
+        tooLong = true;
+        body = '';
+        res.writeHead(413, { Connection: 'close' });
+        res.end();
+      }
+      if (!tooLong) {
+        body += chunk;
+      }
+    });
     req.on('end', () => {
+      if (tooLong) {
+        return;
+      }
       // Each evidence value is sent under its name without the prefix.
       const dateOfBirth = new URLSearchParams(body).get('dateOfBirth');
       const parts = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateOfBirth || '');

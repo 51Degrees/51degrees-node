@@ -208,6 +208,20 @@ class FlowElement {
   }
 
   /**
+   * The text of a log entry about an error of any element of the Pipeline. An
+   * element can change the text here.
+   *
+   * @param {string} text the text of the error
+   * @param {FlowData} flowData the FlowData the error is recorded on
+   * @param {*} error the error
+   * @param {FlowElement} [failed] the element the error is recorded for
+   * @returns {string} the text to log
+   */
+  errorLogText (text, flowData, error, failed) {
+    return text;
+  }
+
+  /**
    * Internal log
    *
    * @param {string} type log type

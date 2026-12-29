@@ -252,6 +252,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/json', JSON.stringify(flowData.jsonbundler.json));
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else if (req.url.split('?')[0] === coreJsPath) {
     // Serve the client-side script built by the JavaScriptBuilder as a separate
@@ -268,6 +275,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/x-javascript', flowData.javascriptbuilder.javascript);
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else {
     flowData.process().then(function () {
@@ -312,6 +326,13 @@ const server = http.createServer(async (req, res) => {
           deviceId: dataExtension.getValueHelper(flowData.device, 'deviceid')
         })
       );
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   }
 });

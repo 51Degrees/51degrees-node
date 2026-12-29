@@ -7,12 +7,13 @@
  *
  * @param {string} header The header value.
  * @param {boolean} allowLegacyForm Whether to read the bare quoted string form.
+ * @param {Function} [readDictionary] The request's dictionary reader.
  * @returns {Array<{label: string, value: string, agentType: string,
  * keyUrl: (string|null), inlineDirectory: (Buffer|null)}>|null} The members, or
  * null where the header, or any member of it, cannot be read, which the element
  * reports as the Malformed reason.
  */
-export function parseSignatureAgents(header: string, allowLegacyForm: boolean): Array<{
+export function parseSignatureAgents(header: string, allowLegacyForm: boolean, readDictionary?: Function): Array<{
     label: string;
     value: string;
     agentType: string;

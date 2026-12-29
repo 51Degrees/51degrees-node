@@ -1,11 +1,4 @@
-/**
- * A header value without the white space around it, which RFC 9110 section
- * 5.6.3 defines as spaces and tabs. Any other character is part of the value.
- *
- * @param {string} value The header value.
- * @returns {string} The value with no space or tab at either end.
- */
-export function trimWhitespace(value: string): string;
+import { trimWhitespace } from "./text";
 export namespace HEADER_SOURCE {
     let prefix: string;
     let host: string;
@@ -30,16 +23,18 @@ export namespace QUERY_SOURCE {
 }
 /**
  * The authority a signature binds: the host without case or a default port.
- * The port is stripped only where it is the scheme's own default, and the port
- * separator is searched for after the last `]` so an IPv6 host keeps its
- * colons.
+ * The port is stripped only where it is empty or the scheme's own default, and
+ * the port separator is searched for after the last `]` so an IPv6 host keeps
+ * its colons. Where the scheme is not known, neither is its default port, so a
+ * host with the default port of either scheme gives no authority.
  *
  * @param {string} host The host, optionally with a port.
- * @param {string} scheme The URL scheme, used to find the default port.
+ * @param {string|null} scheme The scheme, 'http' or 'https', or null where it
+ * is not known.
  * @returns {string|null} The authority, or null where the host is absent or
- * has no name before the port.
+ * has no name before the port, or where its port needs a scheme to settle it.
  */
-export function buildAuthority(host: string, scheme: string): string | null;
+export function buildAuthority(host: string, scheme: string | null): string | null;
 /**
  * Build a resolver that reads a covered component's value from the request
  * evidence `get` reads, under `source`. A header read as a dictionary is
@@ -47,11 +42,14 @@ export function buildAuthority(host: string, scheme: string): string | null;
  *
  * @param {(key: string) => (string|undefined)} get Reads an evidence value.
  * @param {object} source One of {@link HEADER_SOURCE} or {@link QUERY_SOURCE}.
+ * @param {string|null} scheme The request's scheme, or null where it is not
+ * known.
+ * @param {Function} [readDictionary] The request's dictionary reader.
  * @returns {(component: import('./structuredField').SfItem) => (string|null)}
  * A function that resolves a component to its value, or null where the value
  * is not available, so the whole base cannot be built.
  */
-export function componentResolver(get: (key: string) => (string | undefined), source: object): (component: import("./structuredField").SfItem) => (string | null);
+export function componentResolver(get: (key: string) => (string | undefined), source: object, scheme: string | null, readDictionary?: Function): (component: import("./structuredField").SfItem) => (string | null);
 /**
  * Build the RFC 9421 signature base for `candidate`, resolving each covered
  * component through `resolve`. A signature base is ASCII text, as RFC 9421
@@ -92,3 +90,4 @@ export function coversAComponentTwice(candidate: import("./signatureInput").Sign
  * @returns {Buffer} The ASCII bytes of the base.
  */
 export function asciiBytes(base: string): Buffer;
+export { trimWhitespace };

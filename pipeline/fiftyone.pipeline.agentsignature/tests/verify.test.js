@@ -50,7 +50,6 @@ const SIGNATURE =
   'sig1=:6WV6JpQFIPB6zZW6i2Yoy5NZINQhNgpuFOa2Idlj9BRtGEMQtHVizYFwFAajsevaparNygnl5XVQ8KxOQjkjAA==:';
 const PARITY_EVIDENCE = {
   'header.host': 'example.com',
-  'header.protocol': 'https',
   'server.request-method': 'GET',
   'server.request-path': '/articles/rust',
   'server.request-query': '',
@@ -66,7 +65,7 @@ const parityCandidate = () =>
 const parityBase = () =>
   asciiBytes(buildSignatureBase(
     parityCandidate(),
-    componentResolver((key) => PARITY_EVIDENCE[key], HEADER_SOURCE)
+    componentResolver((key) => PARITY_EVIDENCE[key], HEADER_SOURCE, 'https')
   ).text);
 
 describe('JWK thumbprint', () => {
@@ -148,7 +147,8 @@ describe('Ed25519 verification', () => {
       candidate,
       componentResolver(
         (key) => ({ ...PARITY_EVIDENCE, 'server.request-path': '/articles/other' })[key],
-        HEADER_SOURCE
+        HEADER_SOURCE,
+        'https'
       )
     ).text);
     expect(verify('ed25519', tampered, candidate.signature, TEST_KEY)).toBe(false);

@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
@@ -43,13 +44,11 @@ const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 // The cloud service can drop a connection, which is not what these tests check.
 jest.retryTimes(2);
 
+const needsKey = needs.resourceKey(resourceKeyName, 'ip');
+
 describe('Examples', () => {
-  test('cloud metadata', async () => {
+  needs.test(needsKey, 'cloud metadata', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        'ip', 'the IP Intelligence properties the key gives access to'));
-    }
     await keyUtils.requireProduct(
       new CloudRequestEngine({ resourceKey }), 'ip');
 

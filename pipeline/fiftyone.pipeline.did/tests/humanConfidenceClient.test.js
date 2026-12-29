@@ -321,6 +321,95 @@ describe('HumanConfidenceClient.redeem', () => {
     expect(error.message).toContain('Refused (hidden)');
   });
 
+  // The key with a letter escaped, with both kinds of escape, and in JSON
+  // quoted in a JSON string.
+  test.each([
+    '\\u0053x+9/Kq=Tz7Wm4Rb', 'Sx\\u002B9\\/Kq=Tz7Wm4Rb',
+    'Sx+9%2fKq\\u003dTz7Wm4Rb', 'Sx\\\\u002B9/Kq=Tz7Wm4Rb'
+  ])('hides a License Key written as %s in an error and a result',
+    async (sent) => {
+      const licenseKey = 'Sx+9/Kq=Tz7Wm4Rb';
+      const redeemWith = async (status, body) => new HumanConfidenceClient({
+        licenseKey, endpoint: (await started(answering(status, body))).base
+      }).redeem(SEALED, TRANSACTION);
+      for (const body of [`{"message":"Not ${sent}."}`, `Not ${sent}.`]) {
+        const error = await redeemWith(500, body)
+          .then(() => undefined, (e) => e);
+        expect(error.body).toBe(body.replace(sent, '(hidden)'));
+        expect(error.message).toContain('Not (hidden).');
+      }
+      const result = await redeemWith(200,
+        `{"status":"${sent}", "${sent}":1.0,"a":"\\u0041"}`);
+      expect(result.raw).toBe('{"status":"(hidden)", "(hidden)":1.0,"a":"\\u0041"}');
+      expect(result.statusRaw).toBe('(hidden)');
+      expect(util.inspect(result) + JSON.stringify(result))
+        .not.toContain('Tz7W');
+    });
+
+  test('hides a License Key of digits written as a number', async () => {
+    const licenseKey = '90071992547409931234';
+    const server = await started(answering(200, `{"code":${licenseKey}}`));
+    const result = await new HumanConfidenceClient({
+      licenseKey, endpoint: server.base
+    }).redeem(SEALED, TRANSACTION);
+    expect(result.raw).toBe('{"code":"(hidden)"}');
+  });
+
+  test('gives the same text for every sealed result that overlaps the ' +
+    'License Key',
+  async () => {
+    const server = await started(answering(500,
+        `The key is ${LICENCE} for this account`));
+    const shown = new Set();
+    for (let n = 1; n <= LICENCE.length; n++) {
+      for (const sealed of [
+        'The key is ' + LICENCE.slice(0, n),
+        'The key is ' + LICENCE.slice(0, n - 1) + '~',
+        LICENCE.slice(-n) + ' for this account',
+        '~' + LICENCE.slice(LICENCE.length - n + 1) + ' for this account'
+      ]) {
+        const error = await new HumanConfidenceClient({
+          licenseKey: LICENCE, endpoint: server.base
+        }).redeem(sealed, '').then(() => undefined, (e) => e);
+        shown.add(error.body);
+      }
+    }
+    expect([...shown]).toEqual(['The key is (hidden) for this account']);
+  });
+
+  test.each([
+    ['its message', () => new TypeError(`failed for ${LICENCE} ${SEALED}`)],
+    ['its cause', () => Object.assign(new TypeError('failed'),
+      { cause: new Error(`failed for ${LICENCE} ${SEALED}`) })]
+  ])('leaves the values out of its error for %s of what the transport throws',
+    async (_, make) => {
+      const redeemWith = (fetch) => new HumanConfidenceClient({
+        licenseKey: LICENCE, endpoint: 'https://cloud.example/', fetch
+      }).redeem(SEALED, TRANSACTION).then(() => undefined, (e) => e);
+      for (const fetch of [
+        () => { throw make(); }, () => Promise.reject(make())
+      ]) {
+        const error = await redeemWith(fetch);
+        expect(error).toBeInstanceOf(DidClientError);
+        expect(error.message).toContain('failed for (hidden) (hidden)');
+        expectNoSecret(util.inspect(error, { depth: null, showHidden: true }));
+      }
+    });
+
+  test('gives an error thrown while the body is read as the same object, ' +
+    'with the values left out of its message and its stack', async () => {
+    const thrown = new TypeError(
+      `failed for ${LICENCE} ${SEALED} ${TRANSACTION}`);
+    const error = await new HumanConfidenceClient({
+      licenseKey: LICENCE,
+      endpoint: 'https://cloud.example/',
+      fetch: async () => ({ status: 200, text: () => Promise.reject(thrown) })
+    }).redeem(SEALED, TRANSACTION).then(() => undefined, (e) => e);
+    expect(error).toBe(thrown);
+    expect(error.message).toBe('failed for (hidden) (hidden) (hidden)');
+    expectNoSecret(error.stack);
+  });
+
   test('raises an error where the request does not complete, with no secret',
     async () => {
       const server = await started(answering(200, {}));

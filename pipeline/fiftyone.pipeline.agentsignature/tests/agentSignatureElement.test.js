@@ -1102,7 +1102,10 @@ describe('Agent signature element with a client that uses AbortSignal.timeout', 
     await flowData.process();
     // The keys are read, and the signature covers another Signature-Agent.
     expect(reasonOf(flowData)).toBe('SignatureMismatch');
-    expect((await element.loadCards()).size).toBe(1);
+    element.registryCards.startDue();
+    const [registry] = element.registryCards.registries;
+    await registry.read;
+    expect(registry.cards.size).toBe(1);
     // The element reads its registries for the request too, where it wants one.
     expect(new Set(asked)).toEqual(new Set(Object.keys(ANSWERS)));
     expect(warnings).toEqual([]);
@@ -1229,9 +1232,28 @@ describe('Agent signature element reads forwarded evidence where trusted', () =>
     expect(reasonOf(await process(evidence, true))).toBe('ComponentUnavailable');
   });
 
+  test.each([
+    [{}, false],
+    [{ trustForwardedEvidence: true }, true],
+    [{ trustForwardedEvidence: true, fixedScheme: 'https' }, true]
+  ])('and never publishes the query keys, with %p', (options, accepted) => {
+    const { evidenceKeyFilter } = new AgentSignatureElement(options);
+    for (const name of ['signature', 'signature-input', 'signature-agent',
+      'host', 'protocol', 'request-method', 'request-path', 'request-query']) {
+      for (const key of [`query.${name}`, `QUERY.${name}`]) {
+        // The two signature keys say whether a signature was passed on.
+        expect(Boolean(evidenceKeyFilter.filterEvidenceKey(key))).toBe(
+          accepted || name === 'signature' || name === 'signature-input');
+        expect(evidenceKeyFilter.list).not.toContain(key);
+      }
+    }
+    expect(evidenceKeyFilter.list).toContain('header.signature');
+  });
+
   test('and not where it is not trusted', async () => {
     const flowData = await process(FORWARDED, false);
-    expect(statusOf(flowData)).toBe('Absent');
+    expect(statusOf(flowData)).toBe('Unverified');
+    expect(reasonOf(flowData)).toBe('ForwardedNotTrusted');
     expect(isCrawler(flowData)).toBe(false);
   });
 });

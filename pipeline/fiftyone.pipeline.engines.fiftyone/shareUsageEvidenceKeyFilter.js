@@ -46,6 +46,22 @@ const NEVER_SHARED_KEYS = [
   'humanconfidence', 'humanconfidencepage'
 ];
 
+// The keys that are never passed on, matched as whole keys only, so
+// 'header.host' is still shared.
+const NEVER_PASSED_ON = [...core.Constants.evidenceNeverPassedOn];
+
+/**
+ * Whether evidence is never shared, whatever the settings and whichever Flow
+ * Element accepts it.
+ *
+ * @param {string} lowerKey evidence key in lower case
+ * @returns {boolean} true for such a key
+ */
+const isNeverShared = (lowerKey) =>
+  NEVER_PASSED_ON.includes(lowerKey) ||
+  NEVER_SHARED_KEYS.some(neverShared =>
+    lowerKey === neverShared || lowerKey.endsWith('.' + neverShared));
+
 /**
  * The ShareUsageEvidenceKeyFilter decides which evidence the 51Degrees
  * ShareUsage service is sent. Headers are shared unless they are blocked,
@@ -105,8 +121,7 @@ class ShareUsageEvidenceKeyFilter extends EvidenceKeyFilter {
   filterEvidenceKey (key) {
     const lowerKey = key.toLowerCase();
 
-    if (NEVER_SHARED_KEYS.some(neverShared =>
-      lowerKey === neverShared || lowerKey.endsWith('.' + neverShared))) {
+    if (isNeverShared(lowerKey)) {
       return false;
     }
 
@@ -169,9 +184,7 @@ class ShareUsageEvidenceKeyFilter extends EvidenceKeyFilter {
  */
 ShareUsageEvidenceKeyFilter.isParameter = (key) => {
   const lowerKey = String(key).toLowerCase();
-  return lowerKey.startsWith('query.') &&
-    !NEVER_SHARED_KEYS.some(neverShared =>
-      lowerKey === neverShared || lowerKey.endsWith('.' + neverShared));
+  return lowerKey.startsWith('query.') && !isNeverShared(lowerKey);
 };
 
 module.exports = ShareUsageEvidenceKeyFilter;

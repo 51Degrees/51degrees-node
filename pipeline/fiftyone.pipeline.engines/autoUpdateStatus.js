@@ -27,6 +27,8 @@ const autoUpdateStatus = {
   AUTO_UPDATE_HTTPS_ERR: 'HTTPS Error',
   // No need to perform update.
   AUTO_UPDATE_NOT_NEEDED: 'Update Not Needed',
+  // The data file is not registered with the data update service.
+  AUTO_UPDATE_NO_CONFIGURATION: 'No Configuration',
   // Update currently under way.
   AUTO_UPDATE_IN_PROGRESS: 'In Progress',
   // The downloaded file could not be read.

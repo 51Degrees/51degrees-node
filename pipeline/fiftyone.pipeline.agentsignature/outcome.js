@@ -20,9 +20,9 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { tryParseDictionary } = require('./structuredFieldParser');
+const { dictionaryReader } = require('./dictionaryReader');
 const { tryBuildCandidates } = require('./signatureInput');
-const { parseSignatureAgents } = require('./signatureAgent');
+const { AGENT_TYPE_CIMD, parseSignatureAgents } = require('./signatureAgent');
 const { findKey, isValidAt, keyToJwk } = require('./keyDirectory');
 const { resolveAlgorithm, verify } = require('./verify');
 const {
@@ -62,6 +62,8 @@ function remainingBudget (context) {
  * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
+ * @param {string|null} context.scheme The request's scheme, or null where it is
+ * not known.
  * @param {object} context.cache The directory cache, with `lookup`.
  * @param {Function} context.clock Reads the time in milliseconds since the Unix
  * epoch, which the signature's times are checked against.
@@ -76,8 +78,12 @@ function remainingBudget (context) {
  * string Signature-Agent form is read.
  * @param {boolean} context.allowInlineDirectory Whether an inline key set is
  * accepted.
+ * @param {Function} [context.startRegistryReads] Starts the reads of the
+ * registries that are due.
  * @param {Function} [context.findCardInRegistries] Finds a card describing the
  * agent at a key address in a configured registry, or null where there is none.
+ * @param {function(string): string} [context.textToLog] Gives the text to log
+ * for a text.
  * @param {Function} [context.reportUnsupportedAlgorithm] Given the algorithm and
  * the key id of each signature checked whose algorithm is not supported,
  * whichever signature the outcome is of.
@@ -85,15 +91,17 @@ function remainingBudget (context) {
  */
 async function evaluate (context) {
   const outcome = newOutcome();
+  const readDictionary = dictionaryReader();
   // IsCrawler is set whenever the request carries a signature tagged
   // web-bot-auth, being a label in the Signature-Input header whose Signature
   // member is a byte sequence, whatever the outcome of checking it and whatever
   // the Signature-Agent header holds. So it is read first, before anything
   // below that could return early.
   outcome.webBotAuth = carriesWebBotAuthTag(
-    context.signatureText, context.inputText);
+    context.signatureText, context.inputText, readDictionary);
 
-  const candidates = buildCandidates(context.signatureText, context.inputText);
+  const candidates = buildCandidates(
+    context.signatureText, context.inputText, readDictionary);
   if (candidates === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
       C.NO_VALUE_DETAIL_MALFORMED);
@@ -110,7 +118,7 @@ async function evaluate (context) {
   let agents = null;
   if (context.agentHeader !== undefined) {
     agents = parseSignatureAgents(
-      context.agentHeader, context.allowLegacySignatureAgent);
+      context.agentHeader, context.allowLegacySignatureAgent, readDictionary);
     if (agents === null) {
       return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
         C.NO_VALUE_DETAIL_MALFORMED);
@@ -118,7 +126,8 @@ async function evaluate (context) {
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
 
-  const resolve = componentResolver(context.getEvidence, context.source);
+  const resolve = componentResolver(
+    context.getEvidence, context.source, context.scheme, readDictionary);
   let firstTagged = null;
   for (const candidate of tagged) {
     const attempt = newOutcome();
@@ -223,6 +232,13 @@ async function evaluateCandidate (
   }
   outcome.agent = agent.value;
 
+  // A card in a registry could describe an agent whose keys are published, so
+  // the registries that are due are read from here on, in the background.
+  if (agent.inlineDirectory === null && agent.agentType !== AGENT_TYPE_CIMD &&
+      typeof context.startRegistryReads === 'function') {
+    context.startRegistryReads();
+  }
+
   // 9. A key set carried in the header is chosen by whoever sent the request,
   // so it is accepted only where the element is set to.
   if (agent.inlineDirectory !== null && !context.allowInlineDirectory) {
@@ -250,7 +266,8 @@ async function evaluateCandidate (
   // 12. Fetch the key directory. A request waits for its fetches for one
   // budget in total, so each wait is bounded by the time left to the shared
   // deadline, not a fresh budget of its own.
-  const lookup = await context.cache.lookup(agent, remainingBudget(context));
+  const lookup = await context.cache.lookup(
+    agent, remainingBudget(context), context.textToLog);
   if (lookup.pending) {
     return fail(outcome, C.STATUS_TIMEOUT, C.REASON_DIRECTORY_PENDING);
   }
@@ -311,14 +328,15 @@ async function evaluateCandidate (
  *
  * @param {string} signatureText The Signature header text.
  * @param {string} inputText The Signature-Input header text.
+ * @param {Function} readDictionary The request's dictionary reader.
  * @returns {Array|null} The candidates, or null where none can be built.
  */
-function buildCandidates (signatureText, inputText) {
+function buildCandidates (signatureText, inputText, readDictionary) {
   if (signatureText === undefined || inputText === undefined) {
     return null;
   }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
+  const input = readDictionary(inputText);
+  const signature = readDictionary(signatureText);
   if (!input.found || !signature.found) {
     return null;
   }
@@ -338,14 +356,15 @@ function buildCandidates (signatureText, inputText) {
  *
  * @param {string|undefined} signatureText The Signature header text.
  * @param {string|undefined} inputText The Signature-Input header text.
+ * @param {Function} readDictionary The request's dictionary reader.
  * @returns {boolean} Whether a web-bot-auth signature is present.
  */
-function carriesWebBotAuthTag (signatureText, inputText) {
+function carriesWebBotAuthTag (signatureText, inputText, readDictionary) {
   if (typeof signatureText !== 'string' || typeof inputText !== 'string') {
     return false;
   }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
+  const input = readDictionary(inputText);
+  const signature = readDictionary(signatureText);
   if (!input.found || !signature.found) {
     return false;
   }

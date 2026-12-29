@@ -623,7 +623,8 @@ class DeviceDetectionOnPremise extends Engine {
       pollingInterval,
       updateTimeMaximumRandomisation,
       tempDataDirectory: tempDataDir,
-      useUrlFormatter: dataUpdateUseUrlFormatter
+      useUrlFormatter: dataUpdateUseUrlFormatter,
+      noKeyForUpdates
     };
 
     // Until the engine has loaded a data file, the product to ask the data
@@ -637,8 +638,18 @@ class DeviceDetectionOnPremise extends Engine {
       return nativeEngine.getProductFromFile(filePath);
     };
 
+    // The date in a file's header is compared with the date of the data in
+    // use. A native module without the function gives no way to read it.
+    const nativeEngine = swigWrapper['Engine' + swigWrapperType + 'Swig'];
+    if (typeof nativeEngine.getPublishedTimeFromFile === 'function') {
+      dataFileSettings.getDatePublishedFromFile = function (filePath) {
+        return swigHelpers.swigDateToPublished(
+          nativeEngine.getPublishedTimeFromFile(filePath));
+      };
+    }
+
     // An engine with no data file yet has no published date, so the update
-    // service falls back to the date of the file, if there is one.
+    // service reads the one in the header of the file, if there is one.
     dataFileSettings.getDatePublished = function () {
       if (current.engine) {
         return swigHelpers.swigDateToDate(current.engine.getPublishedTime());
@@ -665,6 +676,21 @@ class DeviceDetectionOnPremise extends Engine {
         current.startUpError = undefined;
         current.updateProperties();
       }
+    };
+
+    // The refresh the data update service makes, and the one for an
+    // application to await. The new data is loaded on another thread, so the Pipeline goes on processing Flow Data with the
+    // data it has until then. An engine started without its data file has
+    // none, and a native module can be without the function.
+    dataFileSettings.refreshAsync = function () {
+      if (!current.engine ||
+        typeof swigWrapper.refreshDataAsync !== 'function') {
+        this.refresh();
+        return undefined;
+      }
+      return swigWrapper.refreshDataAsync(current.engine).then(function () {
+        current.evidenceKeyFilter = readEvidenceKeyFilter(current.engine);
+      });
     };
 
     // An engine with no data file at all has nothing to process with if the

@@ -95,11 +95,30 @@ declare class PipelineBuilder {
      *
      * @param {object} config a JSON configuration object
      * @returns {Pipeline} the constructed pipeline
-     * @throws {string|Error} "Can't find" and the name, when an element the
+     * @throws {Error} "Can't find" and the name, when an element the
      * configuration names cannot be required by that name or as a path from
      * the working folder, and the error an element's constructor throws
      */
     buildFromConfiguration(config: object): Pipeline;
+    /**
+     * Create a pipeline from a JSON configuration, as buildFromConfiguration
+     * does, and wait for it to start, as buildAsync does.
+     *
+     * @param {object} config a JSON configuration object
+     * @returns {Promise<Pipeline>} the constructed pipeline, once started
+     * @throws {Error} what buildFromConfiguration and buildAsync throw
+     */
+    buildFromConfigurationAsync(config: object): Promise<Pipeline>;
+    /**
+     * Create a pipeline from a JSON configuration file, as
+     * buildFromConfigurationFile does, and wait for it to start, as buildAsync
+     * does.
+     *
+     * @param {string} configPath path to a JSON configuration file
+     * @returns {Promise<Pipeline>} the constructed pipeline, once started
+     * @throws {Error} what buildFromConfigurationFile and buildAsync throw
+     */
+    buildFromConfigurationFileAsync(configPath: string): Promise<Pipeline>;
     /**
      * Resolve the suppressProcessExceptions setting for a configuration.
      * Looks for it under 'PipelineOptions.BuildParameters' (mirrors the
@@ -170,11 +189,26 @@ declare class PipelineBuilder {
      */
     addParallel(flowElements: FlowElement[]): PipelineBuilder;
     /**
-     * Build the pipeline from the flowElements that have been added
+     * Build the pipeline from the flowElements that have been added. It is
+     * returned before its Flow Elements have finished starting, so a failure
+     * to start is only logged. Use buildAsync to get it as an error.
      *
      * @returns {Pipeline} The constructed Pipeline
      */
     build(): Pipeline;
+    /**
+     * Build the pipeline as build does, and wait for its Flow Elements to
+     * start. The build fails where the cloud service refuses the Cloud Request
+     * Engine's discovery, for example for a Resource Key it does not know, and
+     * where the update of a data file on start-up fails. A cloud service that
+     * cannot be reached does not fail it, because the first request tries
+     * again.
+     *
+     * @returns {Promise<Pipeline>} the constructed Pipeline, once started
+     * @throws {Error} the error of the first Flow Element that failed to start,
+     * which is not logged, and any error build throws
+     */
+    buildAsync(): Promise<Pipeline>;
 }
 declare namespace PipelineBuilder {
     export { FlowElement };

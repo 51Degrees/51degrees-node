@@ -39,6 +39,17 @@ declare class FlowData {
      */
     stop(): void;
     /**
+     * A text about this Flow Data for a log entry, as each element of the
+     * Pipeline in turn changes it with its errorLogText, with license keys
+     * masked.
+     *
+     * @param {string} text the text
+     * @param {*} error the error the text is about
+     * @param {FlowElement} [flowElement] the element that logs it
+     * @returns {string} the text to log
+     */
+    textToLog(text: string, error: any, flowElement?: FlowElement): string;
+    /**
      * Set an error on the flowData (usually triggered by
      * something going wrong in a flowElement's process function)
      *

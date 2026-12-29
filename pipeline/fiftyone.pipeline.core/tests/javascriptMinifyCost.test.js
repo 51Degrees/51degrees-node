@@ -20,26 +20,21 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-// What minifying the JavaScript Builder's script adds to each request
-// (javascript-builder.md lines 109 to 114). On Linux x64, with Node 20, 22,
-// and 24, the multiple is between 340 and 650. Each run writes what it
-// measured to the log, so check the other runners there before changing the
-// limit.
+// What a minified script costs each request (javascript-builder.md lines 116
+// to 121). The script is minified once and not for each request. Each run
+// writes what it measured to the log.
 
 const PipelineBuilder = require('../pipelineBuilder');
 
-// The most minifying may add to a request, as a multiple of a request with
-// minify off. Both are measured in the CPU time this process uses, so the time
-// it waits for a processor on a busy machine isn't counted. A change to what a
-// request costs with minify off moves the multiple too, so measure the limit
-// again after one.
-const ADDED_LIMIT = 800;
+// The most a request with minify on may cost, as a multiple of one with minify
+// off. Both are measured in the CPU time this process uses, so the time it
+// waits for a processor on a busy machine isn't counted. It is below 1 on
+// Linux x64.
+const LIMIT = 3;
 // Rounds of requests with minify off and on. Windows counts CPU time in steps
-// of about 16 ms, so the times of all the rounds are added up, and each round
-// has many more of the requests with minify off, as one takes well under 1 ms.
+// of about 16 ms, so the times of all the rounds are added up.
 const ROUNDS = 21;
-const PLAIN_PER_ROUND = 200;
-const MINIFIED_PER_ROUND = 5;
+const PER_ROUND = 200;
 const TIMEOUT_MS = 300000;
 
 const pipelineWith = (minify) => new PipelineBuilder({
@@ -58,29 +53,29 @@ const cpuMs = async (pipeline, requests) => {
   return (used.user + used.system) / 1e3;
 };
 
-test('minifying adds less than the limit to a request', async () => {
+test('a minified script costs a request less than the limit', async () => {
   const plain = pipelineWith(false);
   const minified = pipelineWith(true);
-  await cpuMs(plain, PLAIN_PER_ROUND);
-  await cpuMs(minified, MINIFIED_PER_ROUND);
+  await cpuMs(plain, PER_ROUND);
+  await cpuMs(minified, PER_ROUND);
 
   // The order turns each round so that neither always runs first.
   let plainMs = 0;
   let minifiedMs = 0;
   for (let round = 0; round < ROUNDS; round++) {
     if (round % 2 === 0) {
-      plainMs += await cpuMs(plain, PLAIN_PER_ROUND);
-      minifiedMs += await cpuMs(minified, MINIFIED_PER_ROUND);
+      plainMs += await cpuMs(plain, PER_ROUND);
+      minifiedMs += await cpuMs(minified, PER_ROUND);
     } else {
-      minifiedMs += await cpuMs(minified, MINIFIED_PER_ROUND);
-      plainMs += await cpuMs(plain, PLAIN_PER_ROUND);
+      minifiedMs += await cpuMs(minified, PER_ROUND);
+      plainMs += await cpuMs(plain, PER_ROUND);
     }
   }
-  const off = plainMs / (ROUNDS * PLAIN_PER_ROUND);
-  const added = minifiedMs / (ROUNDS * MINIFIED_PER_ROUND) - off;
-  const multiple = added / off;
-  process.stdout.write(`MINIFY_COST added ${added.toFixed(3)} ms with ` +
-    `minify off ${off.toFixed(3)} ms multiple ${multiple.toFixed(0)} ` +
-    `node ${process.version} ${process.platform} ${process.arch}\n`);
-  expect(multiple).toBeLessThan(ADDED_LIMIT);
+  const multiple = minifiedMs / plainMs;
+  process.stdout.write('MINIFY_COST on ' +
+    `${(minifiedMs / ROUNDS / PER_ROUND).toFixed(3)} ms off ` +
+    `${(plainMs / ROUNDS / PER_ROUND).toFixed(3)} ms multiple ` +
+    `${multiple.toFixed(2)} node ${process.version} ${process.platform} ` +
+    `${process.arch}\n`);
+  expect(multiple).toBeLessThan(LIMIT);
 }, TIMEOUT_MS);

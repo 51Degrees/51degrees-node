@@ -137,7 +137,8 @@ const parameterPipeline = new core.PipelineBuilder({
   javascriptBuilderSettings: {
     host: 'localhost',
     protocol: 'https',
-    endPoint: '/json'
+    endPoint: '/json',
+    minify: false
   }
 })
   .add(testEngine)
@@ -412,10 +413,11 @@ test('JavaScriptBuilder - Verify minify default setting', (done) => {
   done();
 });
 
-// Check that the default setting of minify is false
+// Check that the default setting of minify is true (javascript-builder.md
+// line 357).
 test('JavaScriptBuilder - Verify minify default setting', (done) => {
   expect(flowData.pipeline.flowElements.javascriptbuilder.settings.minify)
-    .toBe(false);
+    .toBe(true);
 
   done();
 });
@@ -427,7 +429,7 @@ test('JavaScriptBuilder - Verify minify default setting', (done) => {
 // Renders the script for the given evidence and builder settings.
 const renderScript = async (settings, evidence) => {
   const renderPipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: settings
+    javascriptBuilderSettings: { minify: false, ...settings }
   })
     .add(testEngine)
     .build();
@@ -539,7 +541,7 @@ test('only query evidence becomes a parameter', async () => {
 test('neither builder gives the sealed Human Confidence result or its page',
   async () => {
     const humanPipeline = new core.PipelineBuilder({
-      javascriptBuilderSettings: { endPoint: '/json' }
+      javascriptBuilderSettings: { endPoint: '/json', minify: false }
     })
       .add(testEngine)
       .build();
@@ -567,7 +569,7 @@ test('neither builder gives the sealed Human Confidence result or its page',
 // returns them with the errors the pipeline logged.
 const renderScripts = async (hosts) => {
   const renderPipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: { endPoint: '/json' }
+    javascriptBuilderSettings: { endPoint: '/json', minify: false }
   })
     .add(testEngine)
     .build();
@@ -692,7 +694,7 @@ test.each(['http', 'https', 'HTTPS'])(
 test('a refused protocol from the request is left out and logged once',
   async () => {
     const renderPipeline = new core.PipelineBuilder({
-      javascriptBuilderSettings: { endPoint: '/json' }
+      javascriptBuilderSettings: { endPoint: '/json', minify: false }
     })
       .add(testEngine)
       .build();

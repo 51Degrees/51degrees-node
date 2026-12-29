@@ -33,22 +33,42 @@ class BasicListEvidenceKeyFilter extends EvidenceKeyFilter {
   #folded = new Set();
   #foldedFrom = [];
 
+  // Keys accepted without being in the list, in lower case.
+  #unlisted = new Set();
+
   /**
    * constructor for basicListEvidenceKeyFilter
    *
    * @param {Array} list items to keep when filtering
+   * @param {object} [options] what the list leaves out
+   * @param {string[]} [options.unlisted] more items to keep, which are part
+   * of the ETag and are not published in the list
+   * @param {string[]} [options.unlistedVary] those of them that the Vary
+   * header names
    */
-  constructor (list) {
+  constructor (list, options) {
     super();
+    const { unlisted, unlistedVary } = options || {};
 
     this.list = list;
+    this.#unlisted = new Set((unlisted || []).map((key) => key.toLowerCase()));
+
+    /**
+     * Accepted keys that the list leaves out and the Vary header names. A
+     * key the filter does not accept is not one of them.
+     *
+     * @type {string[]}
+     */
+    this.unlistedVary = (unlistedVary || []).filter(
+      (key) => this.#unlisted.has(key.toLowerCase()));
   }
 
   /**
    * Check if a specific evidence key should be filtered
    *
    * @param {string} key to check in the filter
-   * @returns {boolean} is this key in the filter's keys list?
+   * @returns {boolean} is this key in the filter's keys list, or accepted
+   * without being in it?
    */
   filterEvidenceKey (key) {
     if (!this.#isFolded()) {
@@ -60,11 +80,14 @@ class BasicListEvidenceKeyFilter extends EvidenceKeyFilter {
       this.#foldedFrom = Array.from(this.list);
     }
 
-    if (this.#folded.size === 0) {
+    if (this.#folded.size === 0 && this.#unlisted.size === 0) {
       return undefined;
     }
 
-    return this.#folded.has(key.toLowerCase()) ? true : undefined;
+    const lower = key.toLowerCase();
+    return this.#folded.has(lower) || this.#unlisted.has(lower)
+      ? true
+      : undefined;
   }
 
   /**
