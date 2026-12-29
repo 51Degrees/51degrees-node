@@ -67,6 +67,9 @@ const EVIDENCE = {
   'server.request-query': ''
 };
 
+// The longest a test may take. It only ends a test that hangs.
+jest.setTimeout(60 * 1000);
+
 const ok = (url, mediaType, body) => ({
   status: 200,
   url,

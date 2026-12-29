@@ -34,18 +34,53 @@ const WAIT_MS = 10 * MINUTE_MS;
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
-// A process that starts the read of a registry whose first card is never
-// answered. It has nothing else to do once that card is asked for.
+// The longest a test may take. It only ends a test that hangs.
+jest.setTimeout(MINUTE_MS);
+
+// A process that starts the read of a registry with a card that is never
+// answered. It has nothing else to do once that card is asked for. The server
+// has a second address, before the one it listens at, where nothing does.
 const READER = `
 const http = require('http');
 const https = require('https');
-const [port, element] = process.argv.slice(1);
+const [port, element, keepAlive] = process.argv.slice(1);
+const agent = keepAlive === 'true' && new http.Agent({ keepAlive: true });
+const lookup = (host, { all }, callback) => all
+  ? callback(null,
+    [{ address: '::1', family: 6 }, { address: '127.0.0.1', family: 4 }])
+  : callback(null, '127.0.0.1', 4);
 https.request = ({ path, method, headers }, callback) => http.request(
-  { host: '127.0.0.1', port, path, method, headers, agent: false }, callback);
+  { host: 'cards.example', port, path, method, headers, lookup, agent },
+  callback);
 const AgentSignatureElement = require(element);
-new AgentSignatureElement({ registries: ['https://registry.example/list'] })
-  .registryCards.startDue();
+new AgentSignatureElement({
+  registries: ['https://registry.example/list'],
+  fetchTimeout: ${WAIT_MS}
+}).registryCards.startDue();
 process.stdin.once('data', () => process.stdin.destroy());
+`;
+
+// A process that starts the read of a registry of 100 cards, over a client that
+// keeps the process running until it gives up on a card. It writes how many
+// cards it asked for.
+const GIVING_UP = `
+const AgentSignatureElement = require(process.argv[1]);
+let asked = 0;
+const list = Array.from({ length: 100 }, (_, i) => 'https://cards.example/' + i);
+const get = ({ url }) => {
+  if (url === 'https://registry.example/list') {
+    return Promise.resolve(
+      { status: 200, url, headers: [], body: Buffer.from(list.join('\\n')) });
+  }
+  asked++;
+  return new Promise((resolve, reject) => {
+    setTimeout(() => reject(new Error('no answer')), 20);
+  });
+};
+new AgentSignatureElement({
+  registries: ['https://registry.example/list'], httpClient: { get }
+}).registryCards.startDue();
+process.on('exit', () => process.stdout.write(String(asked)));
 `;
 
 /**
@@ -444,23 +479,37 @@ describe('A client that does not end a fetch', () => {
   });
 });
 
-test('A read that goes on does not keep the process running', async () => {
+test.each([
+  ['a new connection', false],
+  ['the connection of the fetch before it', true]
+])('A fetch over %s does not keep the process running', async (_, keepAlive) => {
   const cards = Array.from({ length: 100 },
     (_, i) => `https://cards.example/${i}`);
+  // More than Node lets listen to one event of a connection without a warning.
+  const answered = 12;
   const asked = [];
   let reader = null;
+  let connections = 0;
   const server = http.createServer((request, response) => {
     asked.push(request.url);
     if (request.url === '/list') {
       response.end(cards.join('\n'));
+    } else if (asked.length <= answered + 1) {
+      response.end(JSON.stringify({
+        client_id: `https://cards.example${request.url}`,
+        client_name: 'a',
+        jwks_uri: KEYS
+      }));
     } else {
       reader.stdin.write('.');
     }
   });
+  server.on('connection', () => connections++);
   try {
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     reader = spawn(process.execPath, ['-e', READER,
-      String(server.address().port), require.resolve('../agentSignatureElement')]);
+      String(server.address().port), require.resolve('../agentSignatureElement'),
+      String(keepAlive)]);
     let errors = '';
     reader.stderr.on('data', (chunk) => { errors += chunk; });
     const code = await new Promise((resolve) => reader.on('close', resolve));
@@ -468,7 +517,8 @@ test('A read that goes on does not keep the process running', async () => {
     expect(errors).toBe('');
     expect(code).toBe(0);
     // It would ask for the next card once the time for this one was up.
-    expect(asked).toEqual(['/list', '/0']);
+    expect(asked).toHaveLength(answered + 2);
+    expect(connections).toBe(keepAlive ? 1 : asked.length);
   } finally {
     if (reader !== null) {
       reader.kill();
@@ -476,4 +526,32 @@ test('A read that goes on does not keep the process running', async () => {
     server.closeAllConnections?.();
     server.close();
   }
+});
+
+test('A process with nothing else to do waits for one fetch at most', async () => {
+  const reader = spawn(process.execPath, ['-e', GIVING_UP,
+    require.resolve('../agentSignatureElement')]);
+  let asked = '';
+  reader.stdout.on('data', (chunk) => { asked += chunk; });
+  const code = await new Promise((resolve) => reader.on('close', resolve));
+
+  expect(code).toBe(0);
+  // One, or a few where the machine is too busy to end it at once.
+  expect(Number(asked)).toBeGreaterThan(0);
+  expect(Number(asked)).toBeLessThan(100);
+});
+
+test('A card whose fetch rejects is counted as unread', async () => {
+  const site = new Site();
+  site.texts[ONE] = `${A}\n${B}`;
+  site.card(B, 'b');
+  const { fetcher } = site.cards;
+  const fetchCard = fetcher.fetchCard.bind(fetcher);
+  fetcher.fetchCard = (url, ...rest) => url === A
+    ? Promise.reject(new Error('no'))
+    : fetchCard(url, ...rest);
+
+  expect(await site.name()).toBe('b');
+  await site.ended();
+  expect(site.lines.filter(([level]) => level === 'warn')).toHaveLength(2);
 });

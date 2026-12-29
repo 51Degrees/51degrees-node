@@ -203,7 +203,13 @@ function performGet (requestOptions, request, lookup, background) {
     }, requestOptions.timeout);
     if (background) {
       deadlineTimer.unref();
-      clientRequest.on('socket', (socket) => socket.unref());
+      clientRequest.on('socket', (socket) => {
+        socket.unref();
+        if (socket.connecting) {
+          // Where a name has several addresses, each try has its own handle.
+          socket.once('connect', () => socket.unref());
+        }
+      });
     }
     clientRequest.end();
   });

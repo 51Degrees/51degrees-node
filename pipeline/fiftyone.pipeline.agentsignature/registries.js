@@ -26,6 +26,10 @@ const { format, loggable } = require('./format');
 const LIFETIME_MS = C.REGISTRY_LIFETIME_MINUTES * 60 * 1000;
 const TIMED_OUT = 'the fetch timed out';
 const STILL_RUNNING = 'an earlier fetch was still running';
+const FETCH_FAILED = 'the fetch failed';
+
+// How long the process has to end after a failed fetch, in milliseconds.
+const IDLE_MS = 10;
 
 /**
  * The agent cards the configured registries list. Each registry is read on its
@@ -178,7 +182,8 @@ class RegistryCards {
 
   /**
    * Read a registry and each card it lists, to the end of the list, however
-   * long that takes. It ends early only where the client does not end a fetch.
+   * long that takes. It ends early only where the client does not end a fetch,
+   * or where the process has nothing else to do.
    *
    * @param {object} registry The registry.
    * @returns {Promise<void>} Settles once the read has ended.
@@ -208,6 +213,8 @@ class RegistryCards {
       if (card !== null) {
         unread--;
         this.add(registry, card, cardUrl);
+      } else if (!registry.fetching) {
+        await idle();
       }
     }
     if (registry.fetching) {
@@ -255,7 +262,7 @@ class RegistryCards {
    *
    * @param {object} registry The registry.
    * @param {Function} start Starts the fetch, given the time it is abandoned at
-   * and the attempt, and never rejects.
+   * and the attempt.
    * @param {Function} failed Logs the attempt as failed, for a reason.
    * @returns {Promise<*>} What the fetch gave, or null where it ran out of time.
    */
@@ -266,6 +273,10 @@ class RegistryCards {
       .then((value) => {
         registry.fetching = false;
         return value;
+      }, () => {
+        registry.fetching = false;
+        failed(attempt, FETCH_FAILED);
+        return null;
       });
     await settlesWithin(fetch, this.fetchTimeout);
     if (!registry.fetching) {
@@ -286,6 +297,19 @@ class RegistryCards {
  */
 function inItsHour (fetched, now) {
   return now - fetched < LIFETIME_MS;
+}
+
+/**
+ * A moment for the process to end in, where it has nothing else to do. A fetch
+ * that is still looking for its server keeps the process running, and without
+ * this the next one would start before the process could end.
+ *
+ * @returns {Promise<void>} Settles after the moment.
+ */
+function idle () {
+  return new Promise((resolve) => {
+    setTimeout(resolve, IDLE_MS).unref();
+  });
 }
 
 /**

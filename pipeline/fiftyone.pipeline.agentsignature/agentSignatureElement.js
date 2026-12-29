@@ -233,8 +233,8 @@ class AgentSignatureElement extends FlowElement {
         this.ignoredRegistries.push(registry);
       }
     }
-    // A list can take long to read, so its fetches don't keep a process running
-    // that has nothing else to do.
+    // A list can take long to read, so with the built-in client a process that
+    // has nothing else to do waits for no more than the fetch in hand.
     this.registryCards = new RegistryCards({
       registries: this.registries,
       fetcher: new Fetcher({
