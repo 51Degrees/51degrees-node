@@ -62,7 +62,20 @@ const SETTINGS = [
 // runs it. The examples skip their main block under jest, so the jest
 // variable is removed too. Names are matched without regard to case, as
 // Windows matches them.
-const runExample = (file, args = []) => {
+const runExample = (file, args = []) =>
+  runNode([path.basename(file), ...args],
+    path.join(__dirname, path.dirname(file)));
+
+// Runs the TypeScript example as readme.md says to, which is with ts-node and
+// from the package's folder. ts-node checks the types first, and doesn't run
+// an example that has an error in them.
+const runTypeScriptExample = (file) =>
+  runNode([
+    require.resolve('ts-node/dist/bin.js'), `examples/onpremise/${file}`
+  ], path.join(__dirname, '..', '..'));
+
+// Runs Node.js with no settings in its environment.
+const runNode = (args, cwd) => {
   const remove = new Set(SETTINGS.concat(['JEST_WORKER_ID'])
     .map((name) => name.toUpperCase()));
   const env = Object.assign({}, process.env);
@@ -71,14 +84,13 @@ const runExample = (file, args = []) => {
       delete env[name];
     }
   }
-  return childProcess.spawnSync(
-    process.execPath, [path.basename(file), ...args], {
-      cwd: path.join(__dirname, path.dirname(file)),
-      env,
-      encoding: 'utf8',
-      timeout: TIMEOUT_MS,
-      maxBuffer: 64 * 1024 * 1024
-    });
+  return childProcess.spawnSync(process.execPath, args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    timeout: TIMEOUT_MS,
+    maxBuffer: 64 * 1024 * 1024
+  });
 };
 
 // Checks the output ends with the Find out more section, which is a rule
@@ -153,6 +165,14 @@ afterAll(() => {
 describe('Examples without settings', () => {
   test('getting started marks the Enterprise properties', () => {
     expectOutput(runExample('gettingstarted-console/gettingStarted.js'),
+      `Hardware Vendor: ${NEEDS_ENTERPRISE}`,
+      `Device Type: ${NEEDS_ENTERPRISE}`,
+      CONTACT_US);
+  }, TIMEOUT_MS);
+
+  test('getting started in TypeScript marks the Enterprise properties', () => {
+    expectOutput(runTypeScriptExample('gettingstarted-console/gettingStarted.ts'),
+      'Mobile Device: true',
       `Hardware Vendor: ${NEEDS_ENTERPRISE}`,
       `Device Type: ${NEEDS_ENTERPRISE}`,
       CONTACT_US);
