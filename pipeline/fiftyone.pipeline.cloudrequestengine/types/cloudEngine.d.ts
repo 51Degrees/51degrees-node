@@ -33,6 +33,13 @@ declare class CloudEngine extends CloudEngine_base {
      */
     _missingElementReported: boolean;
     /**
+     * Whether to log an answer that lacks this engine's element. Set it
+     * false in an engine whose element only comes with some requests.
+     *
+     * @type {boolean}
+     */
+    warnsOnMissingElement: boolean;
+    /**
      * Handles the registration of the Cloud Engine in a pipeline.
      * This method is called when a pipeline is registered,
      * and it ensures that the CloudRequestEngine is present in the pipeline.
