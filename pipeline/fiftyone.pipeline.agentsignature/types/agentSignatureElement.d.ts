@@ -4,10 +4,7 @@ declare const AgentSignatureElement_base: typeof import("fiftyone.pipeline.core/
  * Reads the three HTTP headers an automated agent sends when it signs its
  * request under the IETF Web Bot Auth protocol, checks the signature against
  * the public key the agent publishes, and reports what the signature proves.
- * Where the request carries a signature tagged web-bot-auth, it sets
- * `device.IsCrawler` true through the data it shares with the device element,
- * whatever the signature's outcome. It writes no device data, and adds no
- * error, where the pipeline has no device element.
+ * It gives its own properties, and changes no other element's data.
  */
 declare class AgentSignatureElement extends AgentSignatureElement_base {
     constructor(options?: {}, ...args: any[]);
@@ -99,18 +96,7 @@ declare class AgentSignatureElement extends AgentSignatureElement_base {
      */
     checkSignature(flowData: FlowData): Promise<void>;
     /**
-     * Set IsCrawler to true in the device data. Where the pipeline has no device
-     * element there is nothing to set. A member of a parallel group may not
-     * write another element's data, which the pipeline was warned of when it was
-     * built, so the request goes on without it.
-     *
-     * @param {FlowData} flowData The flow data being processed.
-     */
-    setIsCrawler(flowData: FlowData): void;
-    _setValueChecked: boolean;
-    /**
-     * Called when the element joins a pipeline. Warns where the element is
-     * placed so that it cannot set IsCrawler, and starts the reachability check,
+     * Called when the element joins a pipeline. Starts the reachability check,
      * once, now that the element has a log to write to.
      *
      * @param {Pipeline} pipeline The pipeline the element joins.

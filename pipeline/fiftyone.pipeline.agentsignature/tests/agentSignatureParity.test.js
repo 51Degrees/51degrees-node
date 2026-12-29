@@ -99,7 +99,8 @@ describe('Agent signature parity corpus', () => {
   });
 
   // Every case the cross-implementation parity corpus carries for the agent
-  // signature element must report the same status, reason and IsCrawler here.
+  // signature element must report the same status and reason here. The corpus
+  // also says which cases are a crawler's, and the element leaves that alone.
   for (const testCase of corpus.cases) {
     test(`${testCase.id}: ${testCase.about}`, async () => {
       const flowData = pipeline.createFlowData();
@@ -110,7 +111,7 @@ describe('Agent signature parity corpus', () => {
       expect(Object.keys(flowData.errors)).toEqual([]);
       expect(propertyOf(flowData, 'agentsignature')).toBe(testCase.expected.status);
       expect(propertyOf(flowData, 'agentsignaturereason')).toBe(testCase.expected.reason);
-      expect(isCrawler(flowData)).toBe(testCase.expected.isCrawler);
+      expect(isCrawler(flowData)).toBe(false);
     });
   }
 });
