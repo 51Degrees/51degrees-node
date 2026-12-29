@@ -43,6 +43,10 @@ module.exports = {
     'sealed Human Confidence result in the evidence query.humanconfidence. ' +
     'Add a CloudRequestEngine before the DerivedCloudEngine to get the ' +
     'value from the cloud service.',
+  // Why a cloud engine has no Element Data where the cloud request failed. It
+  // is the reason the missing property service gives for the same thing.
+  noDataRequestFailed: 'This is because an upstream cloud request failed, ' +
+    'so no data was available to populate the property.',
   // warning message to be shown for conflicted evidences
   evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
   // The error for an answer that is not JSON.

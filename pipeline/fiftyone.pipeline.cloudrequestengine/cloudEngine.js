@@ -211,7 +211,9 @@ class CloudEngine extends Engine {
 
     // Where the Cloud Request Engine failed before it added its data, such
     // as when its discovery failed, that failure is this engine's too,
-    // rather than a reason to ask for discovery again.
+    // rather than a reason to ask for discovery again. The copy of the
+    // failure under this engine's own key in flowData.errors is deprecated.
+    // Read it under the Cloud Request Engine's key, which is cloud.
     const request = engine._cloudRequestEngine;
     if (request && flowData.tryGet(request.dataKey) === undefined &&
       flowData.errors && flowData.errors[request.dataKey] !== undefined) {
@@ -276,6 +278,21 @@ class CloudEngine extends Engine {
 
       flowData.setElementData(engine._newElementData(result));
     });
+  }
+
+  /**
+   * Why there is no Element Data where the cloud request failed.
+   *
+   * @param {FlowData} flowData the Flow Data that was read
+   * @returns {string | undefined} the reason, or undefined where the request
+   * did not fail
+   */
+  missingDataReason (flowData) {
+    const request = this._cloudRequestEngine;
+    return request !== undefined && flowData.errors &&
+      flowData.errors[request.dataKey] !== undefined
+      ? errorMessages.noDataRequestFailed
+      : undefined;
   }
 
   /**

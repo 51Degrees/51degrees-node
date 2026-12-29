@@ -137,6 +137,15 @@ declare class FlowElement {
      */
     errorLogText(text: string, flowData: FlowData, error: any, failed?: FlowElement): string;
     /**
+     * Why this element has no Element Data in a Flow Data, for the error a
+     * read of it gives. An element that knows the reason says it here.
+     *
+     * @param {FlowData} flowData the FlowData that was read
+     * @returns {string | undefined} a sentence with the reason, or undefined
+     * where the element has none to give
+     */
+    missingDataReason(flowData: FlowData): string | undefined;
+    /**
      * Internal log
      *
      * @param {string} type log type

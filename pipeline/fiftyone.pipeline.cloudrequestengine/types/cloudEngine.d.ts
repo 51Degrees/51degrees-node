@@ -85,6 +85,14 @@ declare class CloudEngine extends CloudEngine_base {
      */
     process(flowData: FlowData): Promise<void>;
     /**
+     * Why there is no Element Data where the cloud request failed.
+     *
+     * @param {FlowData} flowData the Flow Data that was read
+     * @returns {string | undefined} the reason, or undefined where the request
+     * did not fail
+     */
+    missingDataReason(flowData: FlowData): string | undefined;
+    /**
      * Waits for the Cloud Request Engine's raw JSON response. A failed
      * request is recorded once, as the Cloud Request Engine's error, and
      * gives undefined, so the cloud engine adds no data and no error of its

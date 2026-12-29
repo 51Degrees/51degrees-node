@@ -245,6 +245,16 @@ the server code on the Human Confidence cloud guide.
   settings. It has no holding page, and sends those with the visitor's
   headers and IP address to the cloud's `json` call.
 
+## When the request fails
+
+The error is in `flowData.errors` under `cloud`. A cloud engine such as `device`
+then has no Element Data, and reading it throws an error that says the cloud
+request failed. `flowData.tryGet('device')` gives `undefined`.
+
+If it was discovery that failed, the same error is under each cloud engine's own
+key too, such as `flowData.errors.device`. That copy is deprecated, so read
+`flowData.errors.cloud`.
+
 ## Installation
 
 ```
