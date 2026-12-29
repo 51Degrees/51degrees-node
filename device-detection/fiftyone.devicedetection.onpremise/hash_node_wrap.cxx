@@ -1179,6 +1179,9 @@ SWIGRUNTIME void SWIGV8_AddStaticVariable(SWIGV8_OBJECT obj, const char* symbol,
 
 
 
+#include <uv.h>
+
+
 /* -------- TYPES TABLE (BEGIN) -------- */
 
 #define SWIGTYPE_p_CollectionConfig swig_types[0]
@@ -1757,8 +1760,6 @@ SWIGINTERN void std_vector_Sl_uint32_t_Sg__set(std::vector< uint32_t > *self,int
                 else
                     throw std::out_of_range("vector index out of range");
             }
-
-#include <uv.h>
 
 /*
  * One refresh. It is created and deleted on the JavaScript thread. The pool's

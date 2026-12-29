@@ -1203,6 +1203,9 @@ fail: ;
 }
 
 
+#include <uv.h>
+
+
 /* -------- TYPES TABLE (BEGIN) -------- */
 
 #define SWIGTYPE_p_CollectionConfig swig_types[0]
@@ -1924,8 +1927,6 @@ SWIGINTERN std::string const &EvidenceBase_get(EvidenceBase *self,std::string co
 SWIGINTERN size_t EvidenceBase_size(EvidenceBase *self){
         return self->size();
     }
-
-#include <uv.h>
 
 /*
  * One refresh. It is created and deleted on the JavaScript thread. The pool's

@@ -50,4 +50,13 @@ describe.each([
     expect(text).toContain('NODE_MODULE_INIT()');
     expect(text).not.toContain('NODE_MODULE_CONTEXT_AWARE(');
   });
+
+  test('includes uv.h before the C++ library, as Windows needs', () => {
+    // uv.h includes winsock2.h, which has to come before windows.h.
+    const uv = text.indexOf('#include <uv.h>');
+    const library = text.indexOf('#include "cxx/src/');
+    expect(uv).toBeGreaterThan(-1);
+    expect(library).toBeGreaterThan(uv);
+    expect(text.indexOf('#include <uv.h>', uv + 1)).toBe(-1);
+  });
 });
