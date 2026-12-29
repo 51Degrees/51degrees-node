@@ -230,6 +230,7 @@ import url = require("url");
  */
 declare class ShareUsageData {
     evidenceData: {};
+    fieldOrder: Map<any, any>;
     sessionId: string;
     clientIP: string;
     sequence: string;

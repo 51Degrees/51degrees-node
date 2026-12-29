@@ -538,36 +538,38 @@ class ShareUsage extends Engine {
     // The process identifier, in every record, which ties a record that
     // leaves out the invariant data to the record that carries it
     xml += `<ProcessId>${this.processId}</ProcessId>`;
-
-    // --- write invariant data, to the first record and again to the first
-    // once an hour has passed since they were last written
-    const now = ShareUsage.now();
-    if (this.invariantWrittenAt === null ||
-      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
-      xml += this.getConstantXml();
-      this.invariantWrittenAt = now;
-    }
-
-    // --- write variable data
     // The SessionID used to track a series of requests
     xml += '<SessionId>' + new ReplacedString(data.sessionId).result +
       '</SessionId>';
     // The sequence number of the request in a series of requests.
     xml += '<Sequence>' + new ReplacedString(data.sequence).result +
       '</Sequence>';
+    // The UTC date and time this entry was written, to the second
+    const date = new Date().toISOString().substring(0, 19);
+    xml += `<DateSent>${date}</DateSent>`;
+
+    // The invariant data, in the first record and again in the first once an
+    // hour has passed since it was last written. The client IP goes between
+    // two parts of it.
+    let invariant = '';
+    const now = ShareUsage.now();
+    if (this.invariantWrittenAt === null ||
+      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
+      invariant = this.getConstantXml();
+      this.invariantWrittenAt = now;
+    }
+    const server = invariant.indexOf('<ServerIP>');
+    const split = server < 0 ? invariant.length : server;
+    xml += invariant.substring(0, split);
     // The client IP of the request, empty where there is none
     xml += '<ClientIP>' + new ReplacedString(data.clientIP).result +
       '</ClientIP>';
-
-    // The UTC date and time this entry was written, to the second
-    const date = new Date().toISOString().substring(0, 19);
-
-    xml += `<DateSent>${date}</DateSent>`;
+    xml += invariant.substring(split);
 
     // Write all other evidence data that has been included.
     Object.keys(data.evidenceData).forEach(categoryKey => {
       const categoryValue = data.evidenceData[categoryKey];
-      Object.keys(categoryValue).forEach(entryKey => {
+      fieldsInOrder(data, categoryKey).forEach(entryKey => {
         const entryValue = categoryValue[entryKey];
         const replacedString = new ReplacedString(entryValue);
         // Write start element
@@ -885,6 +887,8 @@ const ESCAPED_CHARS = {
 class ShareUsageData {
   constructor () {
     this.evidenceData = {};
+    // The fields of each category, in the order they were added.
+    this.fieldOrder = new Map();
     this.sessionId = '';
     this.clientIP = '';
     this.sequence = '';
@@ -908,13 +912,37 @@ class ShareUsageData {
     }
 
     // Add the evidence to the dictionary.
-    let categoryDict = this.evidenceData[category];
+    let categoryDict = this.fieldOrder.has(category)
+      ? this.evidenceData[category]
+      : undefined;
     if (!categoryDict) {
       categoryDict = {};
       this.evidenceData[category] = categoryDict;
+      this.fieldOrder.set(category, new Set());
     }
     categoryDict[field] = value.toString();
+    this.fieldOrder.get(category).add(field);
   }
+}
+
+/**
+ * The fields of a category in the order they were added. An object lists the
+ * names that are whole numbers before the others.
+ *
+ * @param {ShareUsageData} data the data that has the category
+ * @param {string} category the category
+ * @returns {Array<string>} the fields
+ */
+function fieldsInOrder (data, category) {
+  const fields = Object.keys(data.evidenceData[category]);
+  const added = data.fieldOrder && data.fieldOrder.get(category);
+  if (!added || !/^\d+$/.test(fields[0])) {
+    return fields;
+  }
+  // A field put in the data some other way goes last.
+  const present = new Set(fields);
+  return [...new Set([...added, ...fields])]
+    .filter((field) => present.has(field));
 }
 
 // Reads another element's lazy properties only with getAsync, so a Cloud
