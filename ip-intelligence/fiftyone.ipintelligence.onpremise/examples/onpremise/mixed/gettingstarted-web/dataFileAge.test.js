@@ -101,4 +101,30 @@ describe('mixed getting started web page', () => {
     expect(response.text.includes(WARNING))
       .toBe(ExampleUtils.isDataFileOld(pipeline));
   });
+
+  // The packages can be installed at different versions, whose C++ classes
+  // can differ, so neither engine's objects may use the other's classes.
+  test.each([
+    ['evidence', 'EvidenceDeviceDetectionSwig', 'EvidenceIpiSwig'],
+    ['results', 'ResultsHashSwig', 'ResultsIpiSwig'],
+    ['engines', 'EngineHashSwig', 'EngineIpiSwig'],
+    ['configuration', 'ConfigHashSwig', 'ConfigIpiSwig']
+  ])('the %s of the two engines share no class', (_, device, ip) => {
+    // The last prototype is that of Object, which every class has.
+    const classesOf = (constructor) => {
+      const classes = [];
+      for (let next = constructor.prototype; Object.getPrototypeOf(next);
+        next = Object.getPrototypeOf(next)) {
+        classes.push(next);
+      }
+      return classes;
+    };
+    const { flowElements } = pipeline;
+    const deviceClasses = classesOf(flowElements.device.swigWrapper[device]);
+    const ipClasses = classesOf(flowElements.ip.swigWrapper[ip]);
+    expect(deviceClasses.length).toBeGreaterThan(1);
+    expect(ipClasses.length).toBeGreaterThan(1);
+    expect(ipClasses.filter((item) => deviceClasses.includes(item)))
+      .toHaveLength(0);
+  });
 });
