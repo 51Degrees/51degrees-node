@@ -25729,8 +25729,12 @@ SWIGV8_MAYBE_CHECK(exports_obj->Set(context, SWIGV8_SYMBOL_NEW("EngineIpiSwig"),
 NODE_MODULE(IpIntelligenceEngineModule, IpIntelligenceEngineModule_initialize)
 #else
 /* Node finds this function by its name, so a thread can load the module after
- * every thread that used it has ended. */
-NODE_MODULE_INIT() {
+ * every thread that used it has ended. NODE_MODULE_INIT would register it as
+ * well, with a cast to another function type that newer Clang warns about. */
+extern "C" NODE_MODULE_EXPORT void NODE_MODULE_INITIALIZER(
+    v8::Local<v8::Object> exports,
+    v8::Local<v8::Value> module,
+    v8::Local<v8::Context> context) {
   IpIntelligenceEngineModule_initialize(exports, module, context, 0);
 }
 #endif
