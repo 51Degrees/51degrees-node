@@ -25,6 +25,11 @@
 // set deletes the engine's temporary copy of the data file. These tests check
 // that nothing keeps them alive once the application has dropped them. They
 // need node --expose-gc, which the unit-test script passes.
+//
+// Each object is followed by a WeakRef and not a FinalizationRegistry. In
+// Node.js 22 and 24, a registry that is collected while it waits to call back
+// stops the callbacks of every other registry in the process, and Jest drops
+// the registries of each suite when it ends.
 
 const fs = require('fs');
 const os = require('os');
@@ -54,13 +59,13 @@ const CollectWaitMilliseconds = 50;
 /**
  * Builds a pipeline with the default options, which watch the data file for
  * changes, processes flow data with it and lets everything go. The engine and
- * each flow data's native results are registered with the registry given.
+ * each flow data's native results are added to the references given.
  *
  * @param {string} tempDir folder for the engine's copy of the data file
- * @param {FinalizationRegistry} registry counts the native objects freed
+ * @param {{engine: WeakRef[], results: WeakRef[]}} held what was made
  * @returns {Promise<number>} the number of files in tempDir while in use
  */
-const processAndDrop = async (tempDir, registry) => {
+const processAndDrop = async (tempDir, held) => {
   const pipeline = new IpIntelligenceOnPremisePipelineBuilder({
     dataFile: DataFile,
     shareUsage: false,
@@ -68,28 +73,41 @@ const processAndDrop = async (tempDir, registry) => {
     createTempDataCopy: true,
     tempDataDir: tempDir
   }).build();
-  registry.register(pipeline.getElement('ip').engine, 'engine');
+  held.engine.push(new WeakRef(pipeline.getElement('ip').engine));
   for (let i = 0; i < FlowDataCount; i++) {
     const flowData = pipeline.createFlowData();
     flowData.evidence.add('query.client-ip', IpAddress);
     await flowData.process();
-    registry.register(flowData.ip.swigResults, 'results');
+    held.results.push(new WeakRef(flowData.ip.swigResults));
   }
   return fs.readdirSync(tempDir).length;
 };
 
+const wait = () =>
+  new Promise((resolve) => setTimeout(resolve, CollectWaitMilliseconds));
+
+/**
+ * How many of the objects have been collected.
+ *
+ * @param {WeakRef[]} references the references to them
+ * @returns {number} the number that are gone
+ */
+const collected = (references) =>
+  references.filter((reference) => reference.deref() === undefined).length;
+
 /**
  * Runs the garbage collector until the check passes or the attempts run out.
- * A registry's callbacks run as tasks after a collection, so each attempt
- * waits for the event loop.
+ * Each attempt waits before a collection, because an object a WeakRef was asked
+ * for is kept until the task ends, and after it, because native objects are
+ * freed by later tasks.
  *
  * @param {Function} check returns true once everything has been freed
  */
 const collectUntil = async (check) => {
   for (let i = 0; i < CollectAttempts && !check(); i++) {
+    await wait();
     global.gc();
-    await new Promise(
-      (resolve) => setTimeout(resolve, CollectWaitMilliseconds));
+    await wait();
   }
 };
 
@@ -102,17 +120,16 @@ describe('resource cleanup', () => {
   test('a dropped pipeline frees its engine, results and data file copy',
     async () => {
       const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipi-cleanup-'));
-      const freed = { engine: 0, results: 0 };
-      const registry = new FinalizationRegistry((kind) => { freed[kind]++; });
+      const held = { engine: [], results: [] };
       try {
-        const copies = await processAndDrop(tempDir, registry);
+        const copies = await processAndDrop(tempDir, held);
         expect(copies).toBeGreaterThan(0);
         await collectUntil(() =>
-          freed.engine === 1 &&
-          freed.results === FlowDataCount &&
+          collected(held.engine) === 1 &&
+          collected(held.results) === FlowDataCount &&
           fs.readdirSync(tempDir).length === 0);
-        expect(freed.results).toBe(FlowDataCount);
-        expect(freed.engine).toBe(1);
+        expect(collected(held.results)).toBe(FlowDataCount);
+        expect(collected(held.engine)).toBe(1);
         expect(fs.readdirSync(tempDir)).toEqual([]);
       } finally {
         // On Windows a copy still in use cannot be removed, and the error

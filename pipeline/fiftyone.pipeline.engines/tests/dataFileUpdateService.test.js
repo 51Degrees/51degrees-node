@@ -535,7 +535,7 @@ test('update route reports a good file as a success', async () => {
 // changes and one that waits about an hour for its next update, and keeps
 // none of them. The wait is on fake timers, so that it never runs and does not
 // keep the process alive.
-const registerAndDrop = (file, registry) => {
+const registerAndDrop = (file) => {
   const updateService = new DataFileUpdateService({ log: function () {} });
   const watched = Object.assign(standInDataFile(file),
     { fileSystemWatcher: true });
@@ -552,35 +552,33 @@ const registerAndDrop = (file, registry) => {
   } finally {
     jest.useRealTimers();
   }
-  registry.register(watched, 'watched');
-  registry.register(scheduled, 'scheduled');
+  return [new WeakRef(watched), new WeakRef(scheduled)];
 };
 
 /**
  * Neither the file watcher nor the timer for the next update keeps a data file
  * alive once the application has dropped it and its update service, because
  * a data file keeps its engine, and so the engine's native memory, alive.
- * Needs node --expose-gc, which the unit-test script passes.
+ * Needs node --expose-gc, which the unit-test script passes. A WeakRef tells,
+ * because in Node.js 22 and 24 a FinalizationRegistry of another suite can stop
+ * the callbacks of every one in the process.
  */
 test('watched and scheduled data files can be collected once dropped',
   async () => {
     const { file } = newDataFile('collected-');
-    let collected = 0;
-    const registry = new FinalizationRegistry(() => { collected++; });
+    const dropped = registerAndDrop(file);
+    const collected = () =>
+      dropped.filter((reference) => reference.deref() === undefined).length;
 
-    registerAndDrop(file, registry);
-    // The count changes in the registry's callback, not in the loop, so it
-    // is checked in the body rather than in the condition.
-    for (let i = 0; i < 20; i++) {
-      if (collected === 2) {
-        break;
-      }
+    for (let i = 0; i < 20 && collected() < 2; i++) {
+      // An object a WeakRef was asked for is kept until the task ends.
+      await sleep(1);
       global.gc();
       await sleep(50);
     }
 
     // The folder is left in place, as in the watcher tests above.
-    expect(collected).toBe(2);
+    expect(collected()).toBe(2);
   });
 
 // True where a watcher of the path sees a change to the file. fs.watch
