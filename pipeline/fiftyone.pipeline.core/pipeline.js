@@ -405,16 +405,24 @@ class Pipeline {
    * metadata. An element that gets its list from a data file or the cloud
    * service can have an empty one until that has arrived.
    *
+   * Elements that share a Data Key are listed together under it, and where two
+   * of them have a Property of one name, the metadata is that of the first in
+   * the Pipeline. Keys and names are in the letter case the element gives.
+   *
    * @returns {Promise<object>} the metadata by the Data Key of the element and
    * then by the name of the Property. It rejects with the error of an element
    * that can't give its list.
    */
   async getElementAvailableProperties () {
-    const elements = Object.entries(this.flowElements);
+    // flowElements holds only the last element of each Data Key.
+    const elements = this.flowElementsChain.flat(Infinity);
     const lists = await Promise.all(
-      elements.map(([, element]) => element.getProperties()));
-    return Object.fromEntries(
-      elements.map(([dataKey], i) => [dataKey, lists[i] || {}]));
+      elements.map((element) => element.getProperties()));
+    const all = {};
+    elements.forEach(({ dataKey }, i) => {
+      all[dataKey] = { ...lists[i], ...all[dataKey] };
+    });
+    return all;
   }
 
   /**
