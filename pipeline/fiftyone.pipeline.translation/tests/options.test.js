@@ -171,3 +171,21 @@ describe('Translation Engine options', () => {
     expect(await outcome(pipeline)).toEqual(EXPECTED.FlowError);
   });
 });
+
+/**
+ * An Element accepts only the Evidence that can change its results.
+ *
+ * @see https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/advertize-accepted-evidence.md
+ */
+test.each([[null, true], ['fr_FR', false]])(
+  'With the fixed language %s, the language keys are accepted: %s',
+  (fixedLanguage, accepted) => {
+    const engine = new TranslationEngine({
+      ...shared(), sourceElementDataKey: 'source', fixedLanguage
+    });
+    for (const key of ['query.translation', 'query.accept-language',
+      'header.accept-language']) {
+      expect(Boolean(engine.evidenceKeyFilter.filterEvidenceKey(key)))
+        .toBe(accepted);
+    }
+  });
