@@ -118,11 +118,7 @@ class CloudEngine extends Engine {
   updateEngineWhenCloudRequestEngineReady (resolve, reject) {
     this._cloudRequestEngine.ready()
       .then(() => {
-        // The cloud names some products in other letters than the answer
-        // does, such as FODid for fodid, so the product is found in any case.
-        this._flowElement.properties = memberIgnoringCase(
-          this._cloudRequestEngine.flowElementProperties,
-          this._flowElement.dataKey);
+        this._flowElement.properties = productMetadata(this);
         this.updateProperties();
         this._flowElement.evidenceKeyFilter = new BasicListEvidenceKeyFilter(this._cloudRequestEngine.evidenceKeys);
         resolve(this);
@@ -142,6 +138,25 @@ class CloudEngine extends Engine {
    */
   ready () {
     return new Promise((resolve, reject) => this.updateEngineWhenCloudRequestEngineReady(resolve, reject));
+  }
+
+  /**
+   * The Properties this engine populates. They come from the Cloud Request
+   * Engine's discovery, which is made when that engine is built, so they are
+   * here as soon as the cloud service has answered and no request has to be
+   * processed first. Until then there are none. A list the engine was given,
+   * such as by a class that extends this one, is kept.
+   *
+   * @returns {object} the metadata of each Property, by name
+   */
+  getProperties () {
+    const request = this._cloudRequestEngine;
+    const listed = this.properties !== undefined &&
+      Object.keys(this.properties).length > 0;
+    if (listed || !request || !request.keysAndPropertiesFetched) {
+      return this.properties;
+    }
+    return productMetadata(this) || this.properties;
   }
 
   /**
@@ -389,6 +404,20 @@ function memberIgnoringCase (owner, name) {
   const lower = String(name).toLowerCase();
   const found = Object.keys(owner).find((key) => key.toLowerCase() === lower);
   return found === undefined ? undefined : owner[found];
+}
+
+/**
+ * The metadata the Cloud Request Engine's discovery gave for an engine's
+ * product. The cloud names some products in other letters than the answer
+ * does, such as FODid for fodid, so the product is found in any case.
+ *
+ * @param {CloudEngine} engine the cloud engine
+ * @returns {object|undefined} the metadata of each Property, by name, or
+ * undefined where the keys in use do not include the product
+ */
+function productMetadata (engine) {
+  return memberIgnoringCase(
+    engine._cloudRequestEngine.flowElementProperties, engine.dataKey);
 }
 
 /**

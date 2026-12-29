@@ -1142,6 +1142,16 @@ function namesIn (list) {
   }));
 }
 
+// The metadata of the raw response. It is the same for every engine, so it
+// can't be changed.
+const responseProperty = Object.freeze({
+  cloud: Object.freeze({
+    name: 'cloud',
+    type: 'string',
+    description: 'The raw JSON response body from the cloud service.'
+  })
+});
+
 // Engine that makes a call to the 51Degrees cloud service
 // Returns raw JSON as a "cloud" property under "cloud" dataKey
 class CloudRequestEngine extends Engine {
@@ -1357,6 +1367,22 @@ class CloudRequestEngine extends Engine {
       script: this.baseURL + encodeURIComponent(this.resourceKey) +
         '.js?transaction=' + encodeURIComponent(transaction)
     };
+  }
+
+  /**
+   * The one Property this engine populates, which is the raw response. It is
+   * listed only under the Data Key cloud. The JSON Builder leaves that key
+   * out of the page, and no other, so an engine under a Data Key of its own
+   * lists only what it was given.
+   *
+   * @returns {object} the metadata of each Property, by name
+   */
+  getProperties () {
+    const listed = this.properties !== undefined &&
+      Object.keys(this.properties).length > 0;
+    return listed || this.dataKey !== 'cloud'
+      ? this.properties
+      : responseProperty;
   }
 
   /**
