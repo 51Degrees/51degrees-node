@@ -706,8 +706,11 @@ SWIG_TypeQueryModule(swig_module_info *start,
  * the packed data object and SWIGV8_AppendOutput are left out, as the
  * wrappers never call them. V8ErrorHandler::error leaves its unused code
  * parameter unnamed, and getCPtr converts the pointer to a double
- * explicitly.
+ * explicitly. Each thread also has its own class templates.
  * ----------------------------------------------------------------------------- */
+
+#include <map>
+#include <mutex>
 
 /* ---------------------------------------------------------------------------
  * These typedefs and defines are used to deal with v8 API changes
@@ -898,14 +901,42 @@ public:
   v8::Persistent<v8::Object> handle;
 };
 
+/* The template of a class, one for each thread that loads the module. A
+ * template belongs to the isolate it was made in, and a worker thread has an
+ * isolate of its own. With one template for the process, a worker's load would
+ * replace the main thread's. Nothing is reset as a thread ends, because its
+ * isolate has gone by then. */
+class SWIGV8_ClassTemplate {
+public:
+  void Reset(v8::Isolate *isolate, v8::Local<v8::FunctionTemplate> value) {
+    ofThisThread()[this].Reset(isolate, value);
+  }
+
+  bool IsEmpty() const {
+    return ofThisThread()[this].IsEmpty();
+  }
+
+  operator const v8::Persistent<v8::FunctionTemplate> &() const {
+    return ofThisThread()[this];
+  }
+
+private:
+  typedef std::map<const SWIGV8_ClassTemplate *, v8::Persistent<v8::FunctionTemplate> > Templates;
+
+  static Templates &ofThisThread() {
+    static thread_local Templates templates;
+    return templates;
+  }
+};
+
 class SWIGV8_ClientData {
 public:
-  v8::Persistent<v8::FunctionTemplate> class_templ;
+  SWIGV8_ClassTemplate class_templ;
 
   void (*dtor) (const v8::WeakCallbackInfo<SWIGV8_Proxy> &data);
 };
 
-SWIGRUNTIME v8::Persistent<v8::FunctionTemplate> SWIGV8_SWIGTYPE_Proxy_class_templ;
+SWIGRUNTIME SWIGV8_ClassTemplate SWIGV8_SWIGTYPE_Proxy_class_templ;
 
 SWIGRUNTIME int SWIG_V8_ConvertInstancePtr(SWIGV8_OBJECT objRef, void **ptr, swig_type_info *info, int flags) {
   SWIGV8_HANDLESCOPE();
@@ -24701,6 +24732,10 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
   v8::Local<v8::Context> context = SWIGV8_CURRENT_CONTEXT();
 #endif
 
+  /* The table of types is the process's, and the first load fills it in. */
+  static std::mutex loading;
+  std::lock_guard<std::mutex> lock(loading);
+
   SWIG_InitializeModule(context);
 
 
@@ -25692,6 +25727,10 @@ SWIGV8_MAYBE_CHECK(exports_obj->Set(context, SWIGV8_SYMBOL_NEW("EngineIpiSwig"),
 #if (NODE_MODULE_VERSION < 64)
 NODE_MODULE(IpIntelligenceEngineModule, IpIntelligenceEngineModule_initialize)
 #else
-NODE_MODULE_CONTEXT_AWARE(IpIntelligenceEngineModule, IpIntelligenceEngineModule_initialize)
+/* Node finds this function by its name, so a thread can load the module after
+ * every thread that used it has ended. */
+NODE_MODULE_INIT() {
+  IpIntelligenceEngineModule_initialize(exports, module, context, 0);
+}
 #endif
 #endif
