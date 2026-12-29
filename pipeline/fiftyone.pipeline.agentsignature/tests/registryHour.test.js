@@ -328,7 +328,7 @@ describe('Of two cards for the same keys', () => {
 
 describe('A request that waits for a card', () => {
   test('waits within the first fetch timeout of the newest read', async () => {
-    const site = new Site([ONE, TWO], { fetchTimeout: 5000 });
+    const site = new Site([ONE, TWO]);
     site.hold(ONE);
     site.hold(TWO);
     site.texts[TWO] = A;
@@ -344,10 +344,10 @@ describe('A request that waits for a card', () => {
   });
 
   test('does not wait after it', async () => {
-    const site = new Site([ONE], { fetchTimeout: 5000 });
+    const site = new Site([ONE]);
     site.hold(ONE);
     site.cards.startDue();
-    site.now += 5000;
+    site.now += WAIT_MS;
     expect(await site.name()).toBeNull();
     site.release(ONE);
   });
@@ -428,13 +428,13 @@ describe('A client that does not end a fetch', () => {
   });
 
   test('has a time limit for each fetch and not for the read', async () => {
-    const site = new Site([ONE], { fetchTimeout: 5000 });
+    const site = new Site([ONE]);
     site.texts[ONE] = `${A}\n${B}`;
     site.card(A, 'a');
     site.card(B, 'b', `${KEYS}/b`);
     const get = site.get.bind(site);
     site.get = async (url) => {
-      site.now += 4999;
+      site.now += WAIT_MS - 1;
       return get(url);
     };
     site.cards.startDue();
