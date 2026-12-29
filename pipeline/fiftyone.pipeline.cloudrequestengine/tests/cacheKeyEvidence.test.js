@@ -36,7 +36,7 @@ const KEYS = [
   'query.signature', 'query.signature-input', 'query.signature-agent',
   'query.host', 'query.protocol', 'query.request-method',
   'query.request-path', 'query.request-query', 'query.kept',
-  'query.humanconfidence', 'query.humanconfidencepage'
+  'query.dotted.name', 'query.humanconfidence', 'query.humanconfidencepage'
 ];
 
 class CountingClient extends MockRequestClient {
@@ -54,7 +54,8 @@ class CountingClient extends MockRequestClient {
 /**
  * Processes requests one after the other in a Pipeline with a cache.
  *
- * @param {Array<object>} requests what differs from a GET of /
+ * @param {Array<object|Function>} requests what differs from a GET of /, with
+ * any other evidence in 'evidence', or a function to call with the engine
  * @returns {Promise<Array<object>>} what was sent to the service
  */
 const sentFor = async (requests) => {
@@ -68,6 +69,10 @@ const sentFor = async (requests) => {
     .add(engine).build();
   await engine.ready();
   for (const request of requests) {
+    if (typeof request === 'function') {
+      request(engine);
+      continue;
+    }
     const flowData = pipeline.createFlowData();
     flowData.evidence.addFromRequest({
       method: 'GET',
@@ -76,6 +81,7 @@ const sentFor = async (requests) => {
       ...request,
       headers: { host: 'site.example', 'user-agent': 'one', ...request.headers }
     });
+    flowData.evidence.addObject(request.evidence ?? {});
     await flowData.process();
     expect(flowData.errors).toEqual({});
   }
@@ -106,11 +112,40 @@ test.each([
     { headers: { 'x-forwarded-proto': 'https' } }],
   ['a 51D_ cookie', '51d_a', { headers: { cookie: '51d_a=1' } }],
   ['a parameter the service lists', 'kept', { url: '/?kept=1' }],
-  ['a 51D_ parameter', '51D_b', { url: '/?51D_b=1' }]
+  ['a 51D_ parameter', '51D_b', { url: '/?51D_b=1' }],
+  ['the header kept', 'kept', { headers: { kept: '1' } }],
+  ['the value server.KEPT', 'KEPT', { evidence: { 'server.KEPT': '1' } }],
+  ['the value own.kept', 'kept', { evidence: { 'own.kept': '1' } }],
+  ['the header dotted.name', 'dotted.name', { headers: { 'dotted.name': '1' } }]
 ])('requests that differ in %s have an answer each', async (name, field, request) => {
   const sent = await sentFor([{}, request, {}, request]);
   expect(sent).toHaveLength(2);
   expect(sent[0][field]).not.toBe(sent[1][field]);
+});
+
+const loop = {};
+loop.self = loop;
+
+test.each([
+  ['a BigInt', 'header.kept', 1n],
+  ['an object that holds itself', 'header.kept', loop],
+  ['a BigInt', 'query.kept', 1n]
+])('a request with %s under %s is answered each time', async (name, key, value) => {
+  const request = { evidence: { [key]: value } };
+  expect(await sentFor([request, request, {}, {}])).toHaveLength(3);
+});
+
+test('a request with a number or a list is answered from the cache', async () => {
+  const request = { evidence: { 'header.kept': 1, 'own.kept': ['a', 'b'] } };
+  expect(await sentFor([request, request])).toHaveLength(1);
+});
+
+test('the evidence keys can be added to', async () => {
+  const later = { headers: { later: '1' } };
+  expect(await sentFor([{}, later])).toHaveLength(1);
+  expect(await sentFor([{}, later,
+    (engine) => engine.evidenceKeyFilter.list.push('query.later'), later
+  ])).toHaveLength(2);
 });
 
 test('a request with a sealed result never shares an answer', async () => {

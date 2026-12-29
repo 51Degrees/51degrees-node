@@ -1093,6 +1093,28 @@ function carriesOwnValue (engine, flowData) {
 }
 
 /**
+ * Whether a cache key can be written for a request. Evidence your code adds
+ * can hold a value JSON has no form for, such as a BigInt.
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {object} flowData the request
+ * @returns {boolean} false if there is a cache and no key can be written
+ */
+function canWriteCacheKey (engine, flowData) {
+  if (!engine.cache || !Object.values(engine.sendableEvidence(
+    flowData.evidence, flowData.pipeline.evidenceKeyFilter))
+    .some((value) => typeof value === 'bigint' || typeof value === 'object')) {
+    return true;
+  }
+  try {
+    engine.cacheKey(flowData);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Whether an evidence key names a value whose name, after its prefix,
  * starts 51D_, in any case, including the name 51D_ alone. The page sends
  * the browser's answers under such names, which no list of evidence keys
@@ -1105,6 +1127,19 @@ function carriesOwnValue (engine, flowData) {
 function isPageValueKey (key) {
   const lower = String(key).toLowerCase();
   return lower.slice(lower.indexOf('.') + 1).startsWith('51d_');
+}
+
+/**
+ * The names of a list of evidence keys, without their prefixes.
+ *
+ * @param {string[]} [list] the evidence keys
+ * @returns {Set<string>} the names, in lower case
+ */
+function namesIn (list) {
+  return new Set((Array.isArray(list) ? list : []).map((key) => {
+    const lower = String(key).toLowerCase();
+    return lower.slice(lower.indexOf('.') + 1);
+  }));
 }
 
 // Engine that makes a call to the 51Degrees cloud service
@@ -1470,11 +1505,11 @@ class CloudRequestEngine extends Engine {
 
   /**
    * The cache key, made from the evidence the engine sends, being each value
-   * the cloud service lists and every value whose name starts 51D_, under
-   * any prefix (see isPageValueKey), accepted or not, so two requests that
-   * differ only in such a value never share a response. A listed value that
-   * is never sent, such as the request path, takes no part. Keys are in lower
-   * case and in order, and values keep their letters.
+   * whose name the cloud service lists or starts 51D_, under any prefix (see
+   * isPageValueKey), accepted or not, and each value whose key the engine's
+   * filter accepts. A listed value that is never sent, such as the request
+   * path, takes no part. Keys are in lower case and in order, and values keep
+   * their letters.
    *
    * @param {FlowData} flowData the request
    * @returns {string} the cache key
@@ -1482,12 +1517,14 @@ class CloudRequestEngine extends Engine {
   cacheKey (flowData) {
     const sent = this.sendableEvidence(flowData.evidence,
       flowData.pipeline.evidenceKeyFilter);
+    const listed = namesIn(this.evidenceKeyFilter?.list);
     const entries = new Map();
     for (const [key, value] of Object.entries(sent)) {
       const lower = key.toLowerCase();
-      if (!entries.has(lower) &&
-        !reservedFields.includes(lower.slice(lower.indexOf('.') + 1)) &&
-        (isPageValueKey(lower) || this.evidenceKeyFilter.filterEvidenceKey(key))) {
+      const name = lower.slice(lower.indexOf('.') + 1);
+      if (!entries.has(lower) && !reservedFields.includes(name) &&
+        (isPageValueKey(lower) || listed.has(name) ||
+          this.evidenceKeyFilter.filterEvidenceKey(key))) {
         entries.set(lower, value);
       }
     }
@@ -1531,15 +1568,16 @@ class CloudRequestEngine extends Engine {
   /**
    * Processes through the cache, except for a request that carries a
    * sealed Human Confidence result or another value of its own (see
-   * carriesOwnValue), which is neither served from the cache nor stored in
-   * it, so it always goes to the cloud service.
+   * carriesOwnValue), or one no cache key can be written for, which is
+   * neither served from the cache nor stored in it, so it always goes to the
+   * cloud service.
    *
    * @param {FlowData} flowData FlowData to process
    * @returns {Promise} resolved once the FlowData is processed
    */
   processWithCache (flowData) {
     if (humanConfidence.sealedResult(flowData.evidence) !== undefined ||
-      carriesOwnValue(this, flowData)) {
+      carriesOwnValue(this, flowData) || !canWriteCacheKey(this, flowData)) {
       return Promise.resolve(this.processInternal(flowData));
     }
     return super.process(flowData);
