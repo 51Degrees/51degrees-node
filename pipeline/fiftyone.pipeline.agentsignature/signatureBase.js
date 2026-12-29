@@ -134,7 +134,8 @@ function buildAuthority (host, scheme) {
 /**
  * Build a resolver that reads a covered component's value from the request
  * evidence `get` reads, under `source`. A header read as a dictionary is
- * parsed once, however many of its members are covered.
+ * parsed once, however many of its members are covered, and the authority and
+ * each header are worked out once.
  *
  * @param {(key: string) => (string|undefined)} get Reads an evidence value.
  * @param {object} source One of {@link HEADER_SOURCE} or {@link QUERY_SOURCE}.
@@ -147,10 +148,20 @@ function buildAuthority (host, scheme) {
  */
 function componentResolver (
   get, source, scheme, readDictionary = dictionaryReader()) {
+  // Each covered header is trimmed once, and the authority is worked out once.
+  const trimmed = new Map();
+  let authority;
+  const requestAuthority = () => {
+    if (authority === undefined) {
+      authority = buildAuthority(get(source.host), scheme);
+    }
+    return authority;
+  };
+
   const derived = (name, params) => {
     switch (name) {
       case '@authority':
-        return buildAuthority(get(source.host), scheme);
+        return requestAuthority();
       case '@scheme':
         return scheme;
       case '@method': {
@@ -181,7 +192,7 @@ function componentResolver (
       case '@target-uri': {
         // Every part has to be there, because an address missing its path or
         // its query is a different address.
-        const authority = buildAuthority(get(source.host), scheme);
+        const authority = requestAuthority();
         const path = get(source.path);
         const query = get(source.query);
         if (typeof scheme !== 'string' || authority === null ||
@@ -222,7 +233,12 @@ function componentResolver (
       }
       return serializeMember(member.value);
     }
-    return trimWhitespace(String(raw));
+    let value = trimmed.get(name);
+    if (value === undefined) {
+      value = trimWhitespace(String(raw));
+      trimmed.set(name, value);
+    }
+    return value;
   };
 
   return (component) => {
