@@ -1,6 +1,8 @@
 /* -----------------------------------------------------------------------------
  * SWIG 4.5.0's javascriptinit.swg for V8, without SWIG_V8_SetModule and
- * SWIG_V8_GetModule, so a module does not share its types with another.
+ * SWIG_V8_GetModule, so a module does not share its types with another, and
+ * with a lock, so two threads can load a module at the same time. The module
+ * is defined with NODE_MODULE_INIT.
  * ----------------------------------------------------------------------------- */
 
 %insert(header) %{
@@ -41,6 +43,10 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
 #if !defined(NODE_MODULE_VERSION) || NODE_MODULE_VERSION < 64
   v8::Local<v8::Context> context = SWIGV8_CURRENT_CONTEXT();
 #endif
+
+  /* The table of types is the process's, and the first load fills it in. */
+  static std::mutex loading;
+  std::lock_guard<std::mutex> lock(loading);
 
   SWIG_InitializeModule(context);
 %}
@@ -92,7 +98,11 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
 #if (NODE_MODULE_VERSION < 64)
 NODE_MODULE($jsname, $jsname_initialize)
 #else
-NODE_MODULE_CONTEXT_AWARE($jsname, $jsname_initialize)
+/* Node finds this function by its name, so a thread can load the module after
+ * every thread that used it has ended. */
+NODE_MODULE_INIT() {
+  $jsname_initialize(exports, module, context, 0);
+}
 #endif
 #endif
 %}

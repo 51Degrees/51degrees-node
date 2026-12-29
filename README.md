@@ -130,7 +130,9 @@ says.
 The wrappers are generated and must not be edited by hand. Use SWIG 4.5.0
 (https://www.swig.org), and run the commands below. The `swig` folder
 holds copies of SWIG's runtime files and fragments that SWIG reads ahead of
-its own, changed so the wrappers build with no compiler warning.
+its own. The copies are changed so the wrappers build with no compiler
+warning, each module keeps its types to itself, and more than one thread can
+load a module. Keep those changes when you move to a newer SWIG.
 
 ```
 cd device-detection/fiftyone.devicedetection.onpremise
