@@ -136,11 +136,15 @@ class DeviceDetectionDataFile extends DataFile {
    * base URL is the product asked for, and no other is added. Download=True
    * is added with the default parameters.
    *
-   * @returns {string} url
+   * @returns {string | undefined} url, or undefined where there is no base
+   * URL
    */
   urlFormatter () {
     const queryParams = {};
     let URL = this.updateURLParams.baseURL;
+    if (!URL) {
+      return undefined;
+    }
     let product = this.updateURLParams.product;
 
     // A product in the base URL is the product asked for, and an empty one

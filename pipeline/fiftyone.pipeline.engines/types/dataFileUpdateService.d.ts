@@ -177,18 +177,33 @@ declare class DataFileUpdateService {
      */
     buildEnded(pipeline: Pipeline, succeeded: boolean): void;
     /**
-     * Method that updates a datafile when it is due an update
+     * Method that updates a datafile when it is due an update. New data is
+     * requested from the update URL, whatever the autoUpdate setting. Where
+     * there is no update URL, or it is the Distributor's and there is no
+     * License Key, an update an application asks for checks the file at the
+     * data file's path instead, and loads it where it was published later than
+     * the data in use.
      *
      * @param {DataFile} dataFile the datafile to update
      * @param {boolean} [automatic] true where the update is one the service
      * started itself, on start-up or when the polling interval has passed,
-     * and not one an application asked for. Only the log messages differ.
+     * and not one an application asked for. The log messages differ, and
+     * one the service started does not check the file at the path.
      * @returns {boolean | void} returns false if already updating
      * or request failed
      * @deprecated An application calls checkForUpdate, which gives it the
      * status or the error. The errors of this method are only logged.
      */
     updateDataFile(dataFile: DataFile, automatic?: boolean): boolean | void;
+    /**
+     * Checks the file at the path of a data file, and refreshes the engine
+     * from it where it was published later than the data in use. The file is
+     * read up to RefreshTries times, RefreshRetryMilliseconds apart, as a
+     * refresh is, and only the last failure is logged.
+     *
+     * @param {DataFile} dataFile the data file being updated
+     */
+    checkFileInPlace(dataFile: DataFile): void;
     /**
      * Asks the data update service for new data and applies what it sends.
      * License keys that hold several products get a list of the products in

@@ -425,7 +425,8 @@ class IpIntelligenceOnPremise extends Engine {
       pollingInterval,
       updateTimeMaximumRandomisation,
       tempDataDirectory: tempDataDir,
-      useUrlFormatter: dataUpdateUseUrlFormatter
+      useUrlFormatter: dataUpdateUseUrlFormatter,
+      noKeyForUpdates
     };
 
     // Until the engine has loaded a data file, the product to ask the data
@@ -439,8 +440,18 @@ class IpIntelligenceOnPremise extends Engine {
       return nativeEngine.getProductFromFile(filePath);
     };
 
+    // The date in a file's header is compared with the date of the data in
+    // use. A native module without the function gives no way to read it.
+    const nativeEngine = swigWrapper['Engine' + swigWrapperType + 'Swig'];
+    if (typeof nativeEngine.getPublishedTimeFromFile === 'function') {
+      dataFileSettings.getDatePublishedFromFile = function (filePath) {
+        return swigHelpers.swigDateToPublished(
+          nativeEngine.getPublishedTimeFromFile(filePath));
+      };
+    }
+
     // An engine with no data file yet has no published date, so the update
-    // service falls back to the date of the file, if there is one.
+    // service reads the one in the header of the file, if there is one.
     dataFileSettings.getDatePublished = function () {
       if (current.engine) {
         return swigHelpers.swigDateToDate(current.engine.getPublishedTime());
