@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -27,9 +28,28 @@ const {
   getTestDataFile, dataFileDirectories
 } = require(path.join(__dirname, '/../../../tests/testHelper'));
 
-const example = require(path.join(__dirname, '/compare.js'));
-
 const GEOIP_COMPARISON_EVIDENCE_FILE = 'geoip_comparison_evidence.csv';
+
+// What the example adds to each record.
+const RESULT_FIELDS = ['LatitudeResult', 'LongitudeResult', 'Confidence',
+  'DistanceKms', 'SquareKms', 'Geometries', 'Contains'];
+
+// Runs the example as a customer does, in a Node.js of its own. Inside Jest it
+// takes more than twice as long, because a test reads Math and parseFloat
+// through Jest's sandbox, and the example does so for every point of an area.
+const runExample = (...args) => new Promise((resolve, reject) => {
+  const env = { ...process.env };
+  // The example does nothing on its own where this says it's in a test.
+  delete env.JEST_WORKER_ID;
+  execFile(process.execPath, [path.join(__dirname, 'compare.js'), ...args],
+    { env }, (error, stdout, stderr) => {
+      if (error) {
+        reject(new Error(`${error.message}\n${stdout}\n${stderr}`));
+      } else {
+        resolve(stdout);
+      }
+    });
+});
 
 const getEvidenceFilePath = function () {
   for (const fileDir of dataFileDirectories) {
@@ -46,20 +66,28 @@ describe('Examples', () => {
   test('onpremise compare', async () => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
     const outputFile = path.join(folder, 'compare-output.csv');
-    const output = fs.createWriteStream(outputFile);
+    let stdout;
+    let lines;
     try {
       // CI holds the whole file in memory, and LowMemory is about 3x slower.
-      await example.run(
-        getTestDataFile(),
-        getEvidenceFilePath(),
-        output,
-        process.stdout,
-        'MaxPerformance');
+      stdout = await runExample(getTestDataFile(), getEvidenceFilePath(),
+        outputFile, 'MaxPerformance');
+      lines = fs.readFileSync(outputFile, 'utf8').trim().split('\n');
     } finally {
-      // The stream still has the file open until it finishes.
-      await new Promise((resolve) => output.end(resolve));
       fs.rmSync(folder, { recursive: true, force: true });
     }
-    expect(true);
+    // The free data file has no locations to compare.
+    if (stdout.includes('Output written to')) {
+      expect(lines[0].split(',').slice(-RESULT_FIELDS.length))
+        .toEqual(RESULT_FIELDS);
+      expect(lines.length).toBeGreaterThan(1);
+      const first = lines[1].split(',');
+      expect(first).toHaveLength(lines[0].split(',').length);
+      expect(first.slice(-RESULT_FIELDS.length).filter((value) => value === ''))
+        .toEqual([]);
+    } else {
+      expect(stdout).toContain('Comparing locations');
+      expect(lines).toEqual(['']);
+    }
   }, 120000);
 });
