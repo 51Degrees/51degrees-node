@@ -30,7 +30,6 @@ const {
 
 const GEOIP_COMPARISON_EVIDENCE_FILE = 'geoip_comparison_evidence.csv';
 
-// Also ends the example, so it doesn't run on after the test.
 const LIMIT_MILLISECONDS = 120000;
 
 // What the example adds to each record.
@@ -40,12 +39,13 @@ const RESULT_FIELDS = ['LatitudeResult', 'LongitudeResult', 'Confidence',
 // Runs the example as a customer does, in a Node.js of its own. Inside Jest it
 // takes more than twice as long, because a test reads Math and parseFloat
 // through Jest's sandbox, and the example does so for every point of an area.
+let example;
 const runExample = (...args) => new Promise((resolve, reject) => {
   const env = { ...process.env };
   // The example does nothing on its own where this says it's in a test.
   delete env.JEST_WORKER_ID;
-  execFile(process.execPath, [path.join(__dirname, 'compare.js'), ...args],
-    { env, timeout: LIMIT_MILLISECONDS }, (error, stdout, stderr) => {
+  example = execFile(process.execPath, [path.join(__dirname, 'compare.js'), ...args],
+    { env }, (error, stdout, stderr) => {
       if (error) {
         reject(new Error(`${error.message}\n${stdout}\n${stderr}`));
       } else {
@@ -66,6 +66,9 @@ const getEvidenceFilePath = function () {
 };
 
 describe('Examples', () => {
+  // Ends an example that is still running when the test has reached its limit.
+  afterEach(() => example && example.kill());
+
   test('onpremise compare', async () => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
     const outputFile = path.join(folder, 'compare-output.csv');

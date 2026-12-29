@@ -126,15 +126,16 @@ test('one call gives the Properties of all the elements that share a Data Key',
   async () => {
     const sharing = (properties) => new FlowElement({ dataKey: 'same', properties });
     const first = { type: 'int', category: 'First' };
+    const elements = [
+      sharing({ one: { type: 'string' }, both: first }),
+      sharing({ two: { type: 'bool' }, both: { type: 'string' } })
+    ];
     const pipeline = new PipelineBuilder({
       addJavaScriptBuilder: false,
       useSetHeaderProperties: false
     })
-      .add(sharing({ one: { type: 'string' }, both: first }))
-      .addParallel([
-        extraElement(),
-        sharing({ two: { type: 'bool' }, both: { type: 'string' } })
-      ])
+      .add(elements[0])
+      .addParallel([extraElement(), elements[1]])
       .build();
     const all = await pipeline.getElementAvailableProperties();
     expect(Object.keys(all).sort()).toEqual(['extra', 'same']);
@@ -142,8 +143,10 @@ test('one call gives the Properties of all the elements that share a Data Key',
       one: { type: 'string' }, two: { type: 'bool' }, both: first
     });
     // The elements' own lists are left as they were.
-    expect(Object.keys(pipeline.getElement('same').getProperties()).sort())
-      .toEqual(['both', 'two']);
+    expect(elements.map((element) => element.getProperties())).toEqual([
+      { one: { type: 'string' }, both: { type: 'int', category: 'First' } },
+      { two: { type: 'bool' }, both: { type: 'string' } }
+    ]);
   });
 
 test('one call waits for an element that gives its Properties later',

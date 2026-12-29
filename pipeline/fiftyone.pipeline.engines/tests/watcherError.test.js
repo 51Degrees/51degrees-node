@@ -102,21 +102,30 @@ test('the file is watched again when it is next registered', () => {
   expect(errors).toHaveLength(1);
 });
 
+// Windows lets an account make links only where it's been given the right.
+const canLink = (() => {
+  const trial = fs.mkdtempSync(path.join(os.tmpdir(), 'watcher-link-'));
+  try {
+    fs.symlinkSync(path.join(trial, 'target'), path.join(trial, 'link'));
+    return true;
+  } catch (e) {
+    if (e.code === 'EPERM') {
+      return false;
+    }
+    throw e;
+  } finally {
+    fs.rmSync(trial, { recursive: true, force: true });
+  }
+})();
+const linkTest = canLink ? test : test.skip;
+
 // Puts a link in the place of the file, and runs the body as Windows, the only
 // system that needs a watcher for the link and one for the file it points to.
 // The body is given the paths in the order they are watched.
 const withLink = (body) => {
   const target = path.join(folder, 'target.dat');
   fs.renameSync(file, target);
-  try {
-    fs.symlinkSync(target, file);
-  } catch (e) {
-    if (e.code === 'EPERM') {
-      console.warn('Skipped, because this account may not make links.');
-      return;
-    }
-    throw e;
-  }
+  fs.symlinkSync(target, file);
   const platform = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
   try {
@@ -126,7 +135,7 @@ const withLink = (body) => {
   }
 };
 
-test.each([
+linkTest.each([
   ['the file a link points to', 0],
   ['the link itself', 1]
 ])('the other is still watched when watching %s fails', (name, lost) => {
@@ -139,6 +148,7 @@ test.each([
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain('EPERM');
     expect(warnings[0]).toContain(`'${paths[lost]}'`);
+    expect(warnings[0]).not.toContain(paths[1 - lost]);
     // Only when nothing is left is the file no longer watched.
     watchers[1 - lost].emit('error', removed());
     expect(errors).toHaveLength(1);
@@ -146,12 +156,13 @@ test.each([
   });
 });
 
-test('the lost one is watched again when the file is next registered', () => {
+linkTest('the lost one is watched again when the file is next registered', () => {
   withLink(() => {
     const { service, dataFile, errors, warnings } = register();
     watchers[0].emit('error', removed());
     service.registerDataFile(dataFile);
     expect(watchers).toHaveLength(4);
+    expect(watchers[1].close).toHaveBeenCalled();
     expect(watchers[2].close).not.toHaveBeenCalled();
     expect(watchers[3].close).not.toHaveBeenCalled();
     // An error of a watcher that has been replaced says nothing.
