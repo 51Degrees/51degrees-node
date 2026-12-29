@@ -86,6 +86,13 @@ processInternal (flowData) {
 }
 ```
 
+## Writing your own web integration
+
+`Helpers` sets the headers of a client-side response for you. To write the response yourself, take these 2 from the Pipeline:
+
+- `pipeline.evidenceKeyFilter` says which evidence the Pipeline accepts, for a cache key or an ETag.
+- `pipeline.getVaryHeaders()` gives the names for the `Vary` header, whether or not the request had them.
+
 ## Setting a value in another element's data
 
 A Flow Element can set a named Property in the Element Data of another. It lists the data keys of that data in its `sharedDataKeys` option, and calls `flowData.setValue(dataKey, name, value)` while it processes. The call returns true once the value is set, and false where no element has added data under the key. It throws an error where the element does not list the key, and where the element is a member of a parallel group. Keys and Property names are matched without regard to case. The element has to come after the one whose data it writes.
