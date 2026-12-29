@@ -122,6 +122,51 @@ test('a failed build leaves no failure that ends the process', () => {
   expect({ status, stdout }).toEqual({ status: 0, stdout: 'first\n' });
 });
 
+// The list is an array, so a Flow Element can add to it without push. Once the
+// build has failed, what is in it must not end the process either.
+test.each([
+  ['push', 'tasks.push(task)'],
+  ['unshift', 'tasks.unshift(task)'],
+  ['splice', 'tasks.splice(0, 0, task)'],
+  ['an index', 'tasks[tasks.length] = task']
+])('a failed build handles a promise added by %s', (name, add) => {
+  const script = `
+    const { FlowElement, PipelineBuilder } = require(${
+      JSON.stringify(path.join(__dirname, '..'))});
+    const failing = async (register) => {
+      const element = new FlowElement({ dataKey: 'a' });
+      let failLater;
+      element.registrationCallbacks.push(({ startUpTasks: tasks }) =>
+        register(tasks, () => {
+          const task = new Promise((resolve, reject) => { failLater = reject; });
+          ${add};
+        }));
+      await new PipelineBuilder({
+        addJavaScriptBuilder: false, useSetHeaderProperties: false
+      }).add(element).buildAsync().catch((error) => {
+        console.log(error.message);
+        failLater(new Error('later'));
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+    };
+    (async () => {
+      await failing((tasks, add) => {
+        add();
+        throw new Error('while registering');
+      });
+      await failing((tasks, add) => {
+        tasks.push(new Promise((resolve, reject) => setImmediate(() => {
+          add();
+          reject(new Error('while waiting'));
+        })));
+      });
+    })();`;
+  const { status, stdout } = spawnSync(process.execPath,
+    ['-e', script], { encoding: 'utf8' });
+  expect({ status, stdout }).toEqual(
+    { status: 0, stdout: 'while registering\nwhile waiting\n' });
+});
+
 // What is added later fails while the first is still starting.
 test('gives the failure of what is started later without waiting for the rest',
   () => {

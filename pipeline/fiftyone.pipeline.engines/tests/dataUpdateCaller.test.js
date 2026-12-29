@@ -767,6 +767,21 @@ describe('the update on start-up', () => {
       const other = path.join(folder, 'other.dat');
       fs.writeFileSync(other, 'version 1');
       fs.renameSync(other, dataFile.path);
+    }],
+    ['the file is deleted and written again', (dataFile) => {
+      // The new file can have the number of the old, and times move in steps,
+      // so it is written until one of them has changed. Where neither does,
+      // the test fails rather than going on for ever.
+      const made = () => {
+        const { ino, birthtimeNs } =
+          fs.statSync(dataFile.path, { bigint: true });
+        return `${ino} ${birthtimeNs}`;
+      };
+      const before = made();
+      for (let i = 0; i < 10000 && made() === before; i++) {
+        fs.unlinkSync(dataFile.path);
+        fs.writeFileSync(dataFile.path, 'version 1');
+      }
     }]
   ])('watches a data file anew where %s', (name, change) => {
     const watch = jest.spyOn(fs, 'watch');
