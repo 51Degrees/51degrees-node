@@ -92,6 +92,17 @@ A Flow Element can set a named Property in the Element Data of another. It lists
 
 Building a Pipeline fixes the `dataKey` and `sharedDataKeys` of every element in it, so assigning either afterwards throws an error in strict mode. An engine whose data another element writes may not hold a results cache, because the cache would give the written value to other requests. The Pipeline refuses to build where it does, and a cache cannot be added to that engine afterwards.
 
+## WKT in the JSON
+
+The JSON Builder writes a Property that is WKT, such as `areas`, in two forms:
+
+```json
+{ "areas": "POINT(2 4)", "areaswkt": { "value": "POINT(2 4)" } }
+```
+
+Read the object, whose name is the Property's name and `wkt`. The text under the
+name alone is deprecated.
+
 ## What is logged about an error
 
 A log entry about an error a Flow Element throws is text. Each Flow Element of the Pipeline, in the order they were added, can change it with an `errorLogText(text, flowData, error, failed)` method, which gives the text to log. `failed` is the element the error is recorded for. The text stays as it was where the method throws or gives anything but a string.
