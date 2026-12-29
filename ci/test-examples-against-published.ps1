@@ -30,6 +30,9 @@
     Intelligence examples' tests use the Enterprise file when it is there.
     A data file that is missing is an error.
 
+    A package that has never been released, so that npm does not have it and
+    it has no release tag, is left out, and the run says so.
+
     The run fails when a test fails, when a suite cannot load, or when no
     test passed. It prints how many tests passed and which were skipped.
 
@@ -57,15 +60,29 @@ $Assets = (Resolve-Path $Assets).Path
 $packages = @(Get-Content -Raw "$repo/ci/packages.json" | ConvertFrom-Json |
     Where-Object Publish)
 
-# The latest version of each, as npm gives it. A package npm does not have
-# stops the run.
+# The latest version of each, as npm gives it. A package with no release tag
+# that npm does not have is waiting for its first release, so it is left out.
+# Any other package npm does not have stops the run.
 $versions = [ordered]@{}
-foreach ($package in $packages) {
-    $version = npm view $package.Name dist-tags.latest
-    if (-not $version) {
-        throw "npm has no latest version of $($package.Name)."
+$packages = @(foreach ($package in $packages) {
+    $PSNativeCommandUseErrorActionPreference = $false
+    $answer = @(npm view $package.Name dist-tags.latest 2>&1)
+    $code = $LASTEXITCODE
+    $PSNativeCommandUseErrorActionPreference = $true
+    $version = "$($answer | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] })".Trim()
+    if ($code -ne 0 -or -not $version) {
+        if ("$answer" -match '\bE404\b' -and
+            -not (git -C $repo tag --list "$($package.Name)/*")) {
+            Write-Host "$($package.Name) has never been released, so it is left out."
+            continue
+        }
+        throw "npm has no latest version of $($package.Name). $answer"
     }
-    $versions[$package.Name] = "$version".Trim()
+    $versions[$package.Name] = $version
+    $package
+})
+if (-not $packages) {
+    throw 'None of the packages has been released.'
 }
 
 if (Test-Path $Destination) {
