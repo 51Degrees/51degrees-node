@@ -272,12 +272,16 @@ describe('checkForUpdate', () => {
       expect(shown).not.toContain(KEY);
     });
 
-  test('rejects with the cause of a refresh that failed', async () => {
+  test.each([
+    ['refresh', (cause) => ({ refresh: () => { throw cause; } })],
+    ['refreshAsync',
+      (cause) => ({ refreshAsync: () => Promise.reject(cause) })]
+  ])('rejects with the cause of a %s that failed', async (name, failing) => {
     const { service, errors, reported } = watchedService();
     const cause = new Error('bad data');
     const error = await rejection(service.checkForUpdate(standIn({
       updateUrl: await answerWith(200, 'version 2'),
-      refresh: () => { throw cause; }
+      ...failing(cause)
     })));
     expect(error.status).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
     expect(error.message).toBe('An error occurred when applying a data ' +

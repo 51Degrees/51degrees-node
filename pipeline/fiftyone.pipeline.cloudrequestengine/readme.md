@@ -43,7 +43,8 @@ accepts and which properties the keys in use give, and it is ready to
 process once both have answered. If the cloud service cannot be reached
 then, the engine logs a warning and asks again when it first processes.
 Until discovery has answered, the engine accepts no Evidence and keeps what
-is added, so nothing is lost.
+is added, so nothing you add is lost. A request's method and scheme are only
+added once an element accepts them.
 
 The engine sends `server.request-scheme` and the `Forwarded`, `X-Origin-Proto`,
 and `X-Forwarded-Proto` headers only where the Cloud service lists them. They

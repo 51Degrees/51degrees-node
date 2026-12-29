@@ -199,7 +199,7 @@ declare class DataFileUpdateService {
      * Checks the file at the path of a data file, and refreshes the engine
      * from it where it was published later than the data in use. The file is
      * read up to RefreshTries times, RefreshRetryMilliseconds apart, as a
-     * refresh is, and only the last failure is logged.
+     * refresh is, and only the last failure is logged or given to the caller.
      *
      * @param {DataFile} dataFile the data file being updated
      */

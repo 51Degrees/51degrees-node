@@ -90,10 +90,12 @@ import FlowElement = require("./flowElement.js");
  * @typedef {import('./flowData')} FlowData
  */
 /**
- * The script reads the query string, and the host and protocol it calls
- * back to, so those are the evidence that can change it.
+ * Accepts the four keys the element's specification lists, in any letter
+ * case. It is a function rather than a list, so it gives the headers for the
+ * Vary header of a client-side response itself.
  */
 declare class JSEvidenceKeyFilter extends EvidenceKeyFilter {
+    unlistedVary: string[];
     filterEvidenceKey(key: any): boolean;
 }
 import EvidenceKeyFilter = require("./evidenceKeyFilter.js");
