@@ -24,8 +24,10 @@
 // usage sharing element page gives them.
 
 const http = require('http');
+const os = require('os');
 const zlib = require('zlib');
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const { version } = require('fiftyone.pipeline.core/package.json');
 const ShareUsage = require('../shareUsage');
 
 // The longest to wait for a message, and how often to look for it.
@@ -118,6 +120,80 @@ describe('the usage sharing message', () => {
     const report = ['error',
       `The value '${value}' could not be parsed to an integer.`];
     expect(log.mock.calls).toEqual(expected === '' ? [report] : []);
+  });
+
+  // The specification's record, with its elements in the order it gives them.
+  // The first record carries the values that don't change, and the next
+  // leaves them out.
+  test('is the text the specification gives, for two records', () => {
+    const element = new ShareUsage({ requestedPackageSize: 1 });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(element).build();
+    let message;
+    jest.spyOn(element, 'post').mockImplementation((data) => {
+      message = data;
+    });
+    jest.spyOn(element, '_log').mockImplementation(() => {});
+    jest.spyOn(Date.prototype, 'toISOString')
+      .mockReturnValue('2027-01-05T09:08:07.654Z');
+    const record = (evidence) => {
+      const flowData = pipeline.createFlowData();
+      for (const [key, value] of evidence) {
+        flowData.evidence.add(key, value);
+      }
+      return element.getDataFromEvidence(flowData);
+    };
+    // Sending is held until both records are queued.
+    element.sending = true;
+    element.addToShareUsage(record([
+      ['server.client-ip', '192.0.2.1'],
+      ['query.session-id', 'a session'],
+      ['query.sequence', '2'],
+      ['header.user-agent', 'an "agent" & more'],
+      ['header.123', 'a whole number'],
+      ['header.accept', '*/*'],
+      ['header.7', 'another'],
+      ['query.51D_Long', 'x'.repeat(10001)],
+      ['cookie.51D_Control', 'a\u0001b'],
+      ['nodot', 'x]]>y'],
+      ['constructor.name', 'a prefix']
+    ]));
+    element.addToShareUsage(record([
+      ['query.sequence', 'one'],
+      ['header.host', 'example.com']
+    ]));
+    element.sending = false;
+    element.sendShareUsage();
+    jest.restoreAllMocks();
+
+    // The names and versions of the packages, and this server's address, are
+    // read from the message, and the text around them is compared.
+    const packages = message.match(/(<Package Name="[^"<]+">[^<]+<\/Package>)+/)[0];
+    const server = message.match(/<ServerIP>[^<]*<\/ServerIP>/)[0];
+    const start = `<ProcessId>${element.processId}</ProcessId>`;
+    const date = '<DateSent>2027-01-05T09:08:07</DateSent>';
+    expect(message).toBe('<Devices><Device>' + start +
+      '<SessionId>a session</SessionId><Sequence>2</Sequence>' + date +
+      `<Version>${version}</Version><Product>Pipeline</Product>` +
+      element.getFlowElements()
+        .map((name) => `<FlowElement>${name}</FlowElement>`).join('') +
+      packages + '<Language>Node.JS</Language>' +
+      `<LanguageVersion>${process.versions.node}</LanguageVersion>` +
+      '<ClientIP>192.0.2.1</ClientIP>' + server +
+      `<Platform>${process.platform} ${os.release()}</Platform>` +
+      '<header Name="user-agent">an &quot;agent&quot; &amp; more</header>' +
+      '<header Name="123">a whole number</header>' +
+      '<header Name="accept">*/*</header>' +
+      '<header Name="7">another</header>' +
+      `<query Name="51D_Long" truncated="true">${'x'.repeat(10000)}</query>` +
+      '<cookie Name="51D_Control" escaped="true">a\\x0001b</cookie>' +
+      '<nodot>x]]&gt;y</nodot>' +
+      '<constructor Name="name">a prefix</constructor>' +
+      '</Device><Device>' + start +
+      '<SessionId></SessionId><Sequence></Sequence>' + date +
+      '<ClientIP></ClientIP>' +
+      '<header Name="host">example.com</header>' +
+      '</Device></Devices>');
   });
 
   test('goes to the whole of the address given', async () => {
