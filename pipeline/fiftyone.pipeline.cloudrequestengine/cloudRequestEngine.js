@@ -619,7 +619,37 @@ function reportBuildFailure (engine, errors) {
     return;
   }
   for (const pipeline of engine.pipelines) {
-    pipeline.log(report.level, report.message);
+    // A builder that waits for the engine gives the error to its caller.
+    if (report.level === 'warn' || !pipeline.startUpTasks) {
+      pipeline.log(report.level, report.message);
+    }
+  }
+}
+
+/**
+ * Waits for the discovery attempt made when the engine was built, for a
+ * builder that waits for the engine to start. A transient failure does not
+ * fail the build, because the first process tries again. Any other failure
+ * does, such as a 4xx answer for a Resource Key the cloud service does not
+ * know (cloud-request-engine.md lines 256 to 268).
+ *
+ * @param {CloudRequestEngine} engine the engine
+ * @param {Promise} discovery the attempt
+ * @returns {Promise<void>} rejected where the build must fail
+ */
+async function discoveredForBuild (engine, discovery) {
+  try {
+    await discovery;
+  } catch (errors) {
+    if (transientFailures.has(errors) || engine.keysAndPropertiesFetched) {
+      return;
+    }
+    // The caller has the error, so no later process logs it again.
+    unloggedBuildFailures.delete(engine);
+    const list = [].concat(loggable(engine, errors)).map((error) =>
+      error instanceof Error ? error : new Error(error));
+    throw new AggregateError(list,
+      list.map((error) => error.message).join(' '));
   }
 }
 
@@ -1223,8 +1253,15 @@ class CloudRequestEngine extends Engine {
       // Both discovery requests are made now, so that in the normal case
       // the engine is ready to process once it is built
       // (cloud-request-engine.md line 241).
-      discover(this, true)
-        .catch((errors) => reportBuildFailure(this, errors));
+      const discovery = discover(this, true);
+      discovery.catch((errors) => reportBuildFailure(this, errors));
+      this.registrationCallbacks.push((pipeline) => {
+        if (pipeline.startUpTasks) {
+          const task = discoveredForBuild(this, discovery);
+          task.catch(() => {});
+          pipeline.startUpTasks.push(task);
+        }
+      });
     }
   }
 

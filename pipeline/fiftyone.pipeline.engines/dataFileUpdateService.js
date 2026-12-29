@@ -30,9 +30,15 @@ const querystring = require('querystring');
 const EventEmitter = require('events');
 
 const AutoUpdateStatus = require('./autoUpdateStatus');
+const DataUpdateError = require('./dataUpdateError');
 const { LicenseKeys } = require('fiftyone.pipeline.core');
 
 const minToMs = (min) => min * 60000;
+
+// The caller waiting for the check of a data file, being what the check's
+// promise is settled with and the errors to give it in place of logging
+// them. A data file whose check nobody waits for has no entry.
+const callers = new WeakMap();
 
 // The longest delay setTimeout accepts. A longer one fires straight away.
 const MaximumTimerMilliseconds = 2147483647;
@@ -58,6 +64,11 @@ const MaximumProductListBytes = 65536;
 // not followed.
 const RedirectStatuses = [301, 302, 303, 307, 308];
 const MaximumRedirects = 20;
+
+// How long a request waits for the data update service to send something,
+// before its first byte and between one and the next. It is .NET's own limit
+// for a request.
+const ResponseIdleMilliseconds = 100 * 1000;
 
 /**
  * The products a data update service lists for license keys that hold
@@ -210,6 +221,39 @@ const checkErrorText = function (rowText, cause) {
 };
 
 /**
+ * The words for an error with no message of its own.
+ *
+ * @param {DataFile} dataFile the data file the update was for
+ * @returns {string} the words
+ */
+const unhandledRowText = function (dataFile) {
+  return 'An unhandled error occurred while checking for ' +
+    "automatic updates for engine '" + engineName(dataFile) + "'";
+};
+
+/**
+ * The error a failed check gives its caller, with the message of the
+ * specification's table and the cause. License keys are masked, as they are
+ * in the log, and a cause that names one is replaced by its masked text.
+ *
+ * @param {string} text the message
+ * @param {string} status the AutoUpdateStatus of the check
+ * @param {*} [cause] the error behind it, where there is one
+ * @returns {DataUpdateError} the error for the caller
+ */
+const errorForCaller = function (text, status, cause) {
+  if (cause !== undefined) {
+    const detail = errorDetail(cause);
+    const masked = LicenseKeys.mask(detail);
+    // The error of a URL that cannot be read also holds the URL.
+    if (masked !== detail || (Object(cause) === cause && 'input' in cause)) {
+      cause = new Error(masked);
+    }
+  }
+  return new DataUpdateError(LicenseKeys.mask(text), status, cause);
+};
+
+/**
  * The message for an error with no message of its own, such as one an
  * update complete callback throws. .NET logs it as an unhandled error, in
  * these words, with the exception attached, so the cause follows the text.
@@ -219,8 +263,21 @@ const checkErrorText = function (rowText, cause) {
  * @returns {string} the message to log
  */
 const unhandledErrorText = function (dataFile, error) {
-  return withCause('An unhandled error occurred while checking for ' +
-    "automatic updates for engine '" + engineName(dataFile) + "'", error);
+  return withCause(unhandledRowText(dataFile), error);
+};
+
+/**
+ * The words for a refresh that failed.
+ *
+ * @param {DataFile} dataFile the data file that was refreshed
+ * @param {number | undefined} tries the tries made, or undefined where the
+ * data was held in memory
+ * @returns {string} the words
+ */
+const refreshRowText = function (dataFile, tries) {
+  return 'An error occurred when applying a data update to ' +
+    "engine '" + engineName(dataFile) + "'" +
+    (tries === undefined ? '.' : ' after ' + tries + ' tries.');
 };
 
 /**
@@ -234,9 +291,7 @@ const unhandledErrorText = function (dataFile, error) {
  * @returns {string} the message to log
  */
 const refreshErrorText = function (dataFile, tries, error) {
-  return checkErrorText('An error occurred when applying a data update to ' +
-    "engine '" + engineName(dataFile) + "'" +
-    (tries === undefined ? '.' : ' after ' + tries + ' tries.'), error);
+  return checkErrorText(refreshRowText(dataFile, tries), error);
 };
 
 /**
@@ -246,22 +301,64 @@ const refreshErrorText = function (dataFile, tries, error) {
  * callback that throws is logged rather than left uncaught, which would end
  * the process. The callbacks after it are not called, as the specification
  * and .NET have it. The raw listeners are called so that a 'once' listener
- * is removed as emit would remove it.
+ * is removed as emit would remove it. Where a caller waits for the check,
+ * the callback's error is the caller's.
  *
  * @param {DataFileUpdateService} service the update service
  * @param {DataFile} dataFile the data file the status is for
  * @param {string} status one of the AutoUpdateStatus values
+ * @param {string} specified the status the specification gives, which is the
+ * same status but for a download that could not be read or decompressed
+ * @param {{callbackError: *}} [caller] the caller waiting for the check
  */
-const report = function (service, dataFile, status) {
+const report = function (service, dataFile, status, specified, caller) {
   try {
     for (const listener of service.eventEmitter.rawListeners('updateComplete')) {
-      listener.call(service.eventEmitter, status, dataFile);
+      listener.call(service.eventEmitter, status, dataFile, specified);
     }
     if (typeof dataFile.onUpdateComplete === 'function') {
-      dataFile.onUpdateComplete(status);
+      dataFile.onUpdateComplete(status, specified);
     }
   } catch (e) {
+    if (caller) {
+      caller.callbackError =
+        { text: unhandledRowText(dataFile), cause: e, unhandled: true };
+      return;
+    }
     service.log('error', unhandledErrorText(dataFile, e));
+  }
+};
+
+/**
+ * Settles the promise of a check once its status has been reported. A check
+ * that failed gives the caller its first error. An error of a callback is
+ * given where the check itself had none. The errors the caller does not get
+ * are logged, so none is lost.
+ *
+ * @param {DataFileUpdateService} service the update service
+ * @param {DataFile} dataFile the data file that was checked
+ * @param {string} status the AutoUpdateStatus the check ended with
+ * @param {object} caller the caller waiting for the check
+ */
+const settle = function (service, dataFile, status, caller) {
+  const errors = caller.errors.slice();
+  const succeeded = status === AutoUpdateStatus.AUTO_UPDATE_SUCCESS ||
+    status === AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED;
+  let given = succeeded ? undefined : errors.shift();
+  if (caller.callbackError) {
+    if (given === undefined) {
+      given = caller.callbackError;
+    } else {
+      errors.push(caller.callbackError);
+    }
+  }
+  errors.forEach((error) => service.log('error', error.unhandled
+    ? unhandledErrorText(dataFile, error.cause)
+    : checkErrorText(error.text, error.cause)));
+  if (given === undefined) {
+    caller.resolve(status);
+  } else {
+    caller.reject(errorForCaller(given.text, status, given.cause));
   }
 };
 
@@ -288,7 +385,7 @@ const refreshFromFile = function (service, dataFile, whenRefreshed) {
       if (tries < RefreshTries) {
         setTimeout(attempt, RefreshRetryMilliseconds);
       } else {
-        service.log('error', refreshErrorText(dataFile, tries, e));
+        service.raise(dataFile, refreshRowText(dataFile, tries), e);
         whenRefreshed(false);
       }
       return;
@@ -363,6 +460,45 @@ const ifModifiedSince = function (dataFile) {
 const watchersToClose = new FinalizationRegistry(
   (watchers) => watchers.forEach((watcher) => watcher.close()));
 
+// What each update service keeps for its data files, by data file: the
+// watchers it started, so that they can be closed before then, the last
+// timer it set, and whether it has stopped, so that it schedules and watches
+// nothing more.
+const stateOf = new WeakMap();
+
+/**
+ * What an update service keeps for a data file.
+ *
+ * @param {DataFileUpdateService} service the update service
+ * @param {DataFile} dataFile the data file
+ * @returns {{stopped: boolean, watchers: Array, timer: object}} what it
+ * keeps
+ */
+const stateFor = function (service, dataFile) {
+  if (!stateOf.has(service)) {
+    stateOf.set(service, new WeakMap());
+  }
+  const states = stateOf.get(service);
+  if (!states.has(dataFile)) {
+    states.set(dataFile, { stopped: false, watchers: [] });
+  }
+  return states.get(dataFile);
+};
+
+// The update services that keep each data file up to date, by data file, in
+// the order they were last given it, with how many times each was. An engine
+// can be in more than one Pipeline, each with a service of its own.
+const servicesOf = new WeakMap();
+
+/**
+ * The entries of servicesOf for a data file whose service is still in use.
+ *
+ * @param {DataFile} dataFile the data file
+ * @returns {Array<{service: WeakRef, times: number}>} the entries
+ */
+const servicesFor = (dataFile) => (servicesOf.get(dataFile) || [])
+  .filter(({ service }) => service.deref());
+
 /**
  * Updates the data file once the interval has passed, unless the update
  * service or the data file has been collected by then. The data file keeps
@@ -375,7 +511,9 @@ const watchersToClose = new FinalizationRegistry(
  */
 const scheduleUpdate = function (serviceRef, dataFileRef, interval) {
   const scheduled = dataFileRef.deref();
-  if (!scheduled) {
+  const scheduler = serviceRef.deref();
+  if (!scheduled ||
+    (scheduler && stateFor(scheduler, scheduled).stopped)) {
     return;
   }
   clearTimeout(scheduled.pollingTimer);
@@ -387,6 +525,9 @@ const scheduleUpdate = function (serviceRef, dataFileRef, interval) {
       service.updateDataFile(dataFile, true);
     }
   }, interval);
+  if (scheduler) {
+    stateFor(scheduler, scheduled).timer = scheduled.pollingTimer;
+  }
 };
 
 /**
@@ -457,7 +598,8 @@ const watchedPaths = function (file) {
  */
 const watchDataFile = function (serviceRef, dataFileRef) {
   const watched = dataFileRef.deref();
-  if (!watched) {
+  const service = serviceRef.deref();
+  if (!watched || (service && stateFor(service, watched).stopped)) {
     return;
   }
   const watchers = [];
@@ -497,9 +639,9 @@ const watchDataFile = function (serviceRef, dataFileRef) {
       }
     }
   });
-  const service = serviceRef.deref();
   if (service) {
     service.log('info', 'Creating file system watcher');
+    stateFor(service, watched).watchers.push(...watchers);
   }
   watchersToClose.register(watched, watchers);
 };
@@ -527,6 +669,17 @@ class DataFileUpdateService {
      * @type {EventEmitter}
      */
     this.eventEmitter = new EventEmitter();
+
+    /**
+     * How long a check waits, in milliseconds, for the data update service
+     * to send something before the check ends as one that failed.
+     *
+     * @type {number}
+     */
+    this.responseIdleMilliseconds = ResponseIdleMilliseconds;
+
+    // The data files registered by each build that is still waited for.
+    this._startingDataFiles = [];
   }
 
   /**
@@ -539,7 +692,10 @@ class DataFileUpdateService {
   }
 
   /**
-   * EventEmitter's 'on' delegation
+   * EventEmitter's 'on' delegation. An 'updateComplete' listener is given
+   * the status, the data file, and the status the specification gives. The
+   * two are the same but for a download that could not be read or saved, whose
+   * specified status is AUTO_UPDATE_UNKNOWN_ERROR.
    *
    * @param {string | symbol}  listener listener
    * @param {Function} callback callback
@@ -588,11 +744,19 @@ class DataFileUpdateService {
    *
    * @param {DataFile} dataFile the data file the update was for
    * @param {string} status one of the AutoUpdateStatus values
+   * @param {string} [specified] the status the specification gives, where it
+   * is another one
    */
-  complete (dataFile, status) {
+  complete (dataFile, status, specified = status) {
+    // A check has ended once the data file is no longer updating. Its caller
+    // is taken now, because a callback can start another check.
+    const caller = dataFile.updating ? undefined : callers.get(dataFile);
+    if (caller) {
+      callers.delete(dataFile);
+    }
     dataFile.reportDepth = (dataFile.reportDepth || 0) + 1;
     try {
-      report(this, dataFile, status);
+      report(this, dataFile, status, specified, caller);
       // Watcher events held while the data file was updating follow the
       // update's own result. Only the outermost report gives them, so a
       // check a listener starts and ends within its report cannot put them
@@ -601,10 +765,31 @@ class DataFileUpdateService {
       while (dataFile.reportDepth === 1 && !dataFile.updating &&
         dataFile.heldWatcherEvents > 0) {
         dataFile.heldWatcherEvents--;
-        report(this, dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+        report(this, dataFile, AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS,
+          AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
       }
     } finally {
       dataFile.reportDepth--;
+    }
+    if (caller) {
+      settle(this, dataFile, specified, caller);
+    }
+  }
+
+  /**
+   * Gives an error of a check to the caller waiting for it, or logs it where
+   * nobody waits.
+   *
+   * @param {DataFile} dataFile the data file being updated
+   * @param {string} text the error's message
+   * @param {*} [cause] the error behind it, where there is one
+   */
+  raise (dataFile, text, cause) {
+    const caller = callers.get(dataFile);
+    if (caller) {
+      caller.errors.push({ text, cause });
+    } else {
+      this.log('error', checkErrorText(text, cause));
     }
   }
 
@@ -646,7 +831,7 @@ class DataFileUpdateService {
     let ended = false;
 
     const failed = function (message, cause) {
-      dataFileUpdateService.log('error', checkErrorText(message, cause));
+      dataFileUpdateService.raise(dataFile, message, cause);
       dataFileUpdateService.fail(
         dataFile, AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR);
     };
@@ -739,11 +924,117 @@ class DataFileUpdateService {
    *
    * @param {DataFile} dataFile the data file being updated
    * @param {string} status the AutoUpdateStatus to report
+   * @param {string} [specified] the status the specification gives, where it
+   * is another one
    */
-  fail (dataFile, status) {
+  fail (dataFile, status, specified = status) {
     dataFile.updating = false;
-    this.complete(dataFile, status);
+    this.complete(dataFile, status, specified);
     this.checkNextUpdate(dataFile);
+  }
+
+  /**
+   * Checks for an update to a data file and applies it. The status is
+   * reported to the 'updateComplete' listeners, as it is for every check. An
+   * error is given to the caller and is not logged.
+   *
+   * @param {DataFile} dataFile the data file to update
+   * @returns {Promise<string>} the AutoUpdateStatus the check ended with,
+   * being updated, not needed, in progress where another check of the data
+   * file is running, or no configuration, which is not reported, where the
+   * data file is not registered with an update service
+   * @throws {DataUpdateError} when the check failed, with its status
+   */
+  async checkForUpdate (dataFile) {
+    if (!dataFile.registered) {
+      return AutoUpdateStatus.AUTO_UPDATE_NO_CONFIGURATION;
+    }
+    return this._checkForCaller(dataFile, false);
+  }
+
+  /**
+   * Makes a check whose errors go to the caller.
+   *
+   * @private
+   * @param {DataFile} dataFile the data file to update
+   * @param {boolean} automatic true for the update on start-up
+   * @returns {Promise<string>} the status the check ended with
+   */
+  _checkForCaller (dataFile, automatic) {
+    if (dataFile.updating) {
+      this.updateDataFile(dataFile, automatic);
+      return Promise.resolve(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    }
+    return new Promise((resolve, reject) => {
+      callers.set(dataFile,
+        { resolve, reject, errors: [], callbackError: undefined });
+      this.updateDataFile(dataFile, automatic);
+    });
+  }
+
+  /**
+   * Makes the update on start-up of a data file for a Pipeline whose builder
+   * waits for it.
+   *
+   * @private
+   * @param {DataFile} dataFile the data file to update
+   * @returns {Promise<void>} resolved once the data file is up to date, and
+   * rejected with the error where the update failed
+   */
+  async _updateOnStart (dataFile) {
+    const status = await this._checkForCaller(dataFile, true);
+    if (status !== AutoUpdateStatus.AUTO_UPDATE_SUCCESS &&
+      status !== AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED) {
+      throw errorForCaller('Update on startup failed for ' +
+        dataFile.identifier + ' with status ' + status +
+        '. See log for details', status);
+    }
+  }
+
+  /**
+   * Called for a Pipeline whose builder waited for it to start. Where the
+   * build failed there is no Pipeline to keep up to date, so the timers and
+   * the watchers this service started for it are stopped. A check still
+   * running ends by itself, and no other follows it. A data file that
+   * another Pipeline has too, from before this build or since, goes on being
+   * checked for that one.
+   *
+   * @param {Pipeline} pipeline the Pipeline
+   * @param {boolean} succeeded true where the caller is given the Pipeline
+   */
+  buildEnded (pipeline, succeeded) {
+    const registered = this._startingDataFiles
+      .filter((entry) => entry.pipeline === pipeline);
+    this._startingDataFiles = this._startingDataFiles
+      .filter((entry) => entry.pipeline !== pipeline);
+    if (succeeded) {
+      return;
+    }
+    registered.forEach(({ dataFile }) => {
+      const services = servicesFor(dataFile);
+      const own = services.find(({ service }) => service.deref() === this);
+      own.times--;
+      if (own.times > 0) {
+        // Another Pipeline uses this service for the data file.
+        return;
+      }
+      const others = services.filter((entry) => entry !== own);
+      servicesOf.set(dataFile, others);
+      const state = stateFor(this, dataFile);
+      state.stopped = true;
+      state.watchers.splice(0).forEach((watcher) => watcher.close());
+      if (dataFile.pollingTimer && dataFile.pollingTimer !== state.timer) {
+        // The timer is another service's.
+        return;
+      }
+      clearTimeout(dataFile.pollingTimer);
+      dataFile.pollingTimer = undefined;
+      const last = others.length > 0 && others[others.length - 1].service
+        .deref();
+      if (last && dataFile.autoUpdate) {
+        last.checkNextUpdate(dataFile);
+      }
+    });
   }
 
   /**
@@ -755,6 +1046,8 @@ class DataFileUpdateService {
    * and not one an application asked for. Only the log messages differ.
    * @returns {boolean | void} returns false if already updating
    * or request failed
+   * @deprecated An application calls checkForUpdate, which gives it the
+   * status or the error. The errors of this method are only logged.
    */
   updateDataFile (dataFile, automatic = false) {
     dataFile.attemptedDownload = true;
@@ -808,8 +1101,7 @@ class DataFileUpdateService {
     try {
       urlParts = new url.URL(updateUrl);
     } catch (e) {
-      this.log('error', checkErrorText(
-        this.accessError(dataFile, updateUrl), e));
+      this.raise(dataFile, this.accessError(dataFile, updateUrl), e);
       this.fail(dataFile, AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR);
       return false;
     }
@@ -837,6 +1129,7 @@ class DataFileUpdateService {
       if (modifiedSince) {
         requestOptions.headers = { 'If-Modified-Since': modifiedSince };
       }
+      requestOptions.timeout = this.responseIdleMilliseconds;
 
       // The request that names the product is logged as the first one is,
       // with its own URL. The log masks the license keys in it.
@@ -865,6 +1158,7 @@ class DataFileUpdateService {
     // through the download raises an error on the request and then closes
     // the response, so that error is kept as the cause they report.
     let responded = false;
+    let failed = false;
     let cause;
 
     // Without an error listener a connection failure (for example a
@@ -875,11 +1169,31 @@ class DataFileUpdateService {
         cause = cause || err;
         return;
       }
-      dataFileUpdateService.log(
-        'error',
-        checkErrorText(
-          dataFileUpdateService.accessError(dataFile, updateUrl), err));
+      failed = true;
+      dataFileUpdateService.raise(
+        dataFile, dataFileUpdateService.accessError(dataFile, updateUrl), err);
 
+      dataFileUpdateService.fail(
+        dataFile,
+        AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR);
+    });
+
+    // Node.js only says that nothing has arrived for that long. Ending the
+    // request ends the check as any connection that is lost does.
+    request.on('timeout', function () {
+      cause = cause || new Error('No data arrived for ' +
+        dataFileUpdateService.responseIdleMilliseconds + ' milliseconds');
+      request.destroy(cause);
+    });
+
+    request.on('close', function () {
+      if (responded || failed) {
+        return;
+      }
+      failed = true;
+      dataFileUpdateService.raise(dataFile,
+        "No response from data update service at '" + updateUrl +
+        "' for engine '" + engineName(dataFile) + "'");
       dataFileUpdateService.fail(
         dataFile,
         AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR);
@@ -924,7 +1238,7 @@ class DataFileUpdateService {
         response.resume();
 
         const downloadFailed = function (message, status) {
-          dataFileUpdateService.log('error', checkErrorText(message));
+          dataFileUpdateService.raise(dataFile, message);
           dataFileUpdateService.fail(dataFile, status);
         };
 
@@ -966,9 +1280,9 @@ class DataFileUpdateService {
 
       if (!dataFile.tempDataDirectory) {
         response.resume();
-        dataFileUpdateService.log('error', checkErrorText(
+        dataFileUpdateService.raise(dataFile,
           "The data file '" + dataFile.identifier + "' is checking for " +
-          'updates but does not have a temporary file path configured.'));
+          'updates but does not have a temporary file path configured.');
         dataFileUpdateService.fail(
           dataFile,
           AutoUpdateStatus.AUTO_UPDATE_TEMP_PATH_NOT_SET);
@@ -988,10 +1302,13 @@ class DataFileUpdateService {
           return;
         }
         written = false;
+        // Nothing has been copied over the existing data file, as in
+        // processFile.
         dataFileUpdateService.unhandled(dataFile, err);
         dataFileUpdateService.fail(
           dataFile,
-          AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
+          AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME,
+          AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
       });
       response.pipe(output);
 
@@ -1012,8 +1329,8 @@ class DataFileUpdateService {
         // update is reported once the file has gone.
         output.once('close', function () {
           fs.unlink(filename, function () {
-            dataFileUpdateService.log('error', checkErrorText(
-              dataFileUpdateService.accessError(dataFile, updateUrl), cause));
+            dataFileUpdateService.raise(dataFile,
+              dataFileUpdateService.accessError(dataFile, updateUrl), cause);
             dataFileUpdateService.fail(
               dataFile,
               AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR);
@@ -1097,28 +1414,35 @@ class DataFileUpdateService {
   }
 
   /**
-   * Logs an error that has no message of its own, with its cause.
+   * Gives the caller waiting for the check an error that has no message of
+   * its own, with its cause, or logs it where nobody waits.
    *
    * @param {DataFile} dataFile the data file being updated
    * @param {*} error the error, or whatever was thrown
    */
   unhandled (dataFile, error) {
-    this.log('error', unhandledErrorText(dataFile, error));
+    const caller = callers.get(dataFile);
+    if (caller) {
+      caller.errors.push(
+        { text: unhandledRowText(dataFile), cause: error, unhandled: true });
+    } else {
+      this.log('error', unhandledErrorText(dataFile, error));
+    }
   }
 
   /**
-   * Logs a download whose MD5 hash does not match the one the response
-   * carried.
+   * Raises the error of a download whose MD5 hash does not match the one the
+   * response carried.
    *
    * @param {DataFile} dataFile the data file being updated
    * @param {string} serverHash the hash the response carried
    * @param {string} downloadHash the hash of the data that arrived
    */
   integrityFailed (dataFile, serverHash, downloadHash) {
-    this.log('error', checkErrorText(
+    this.raise(dataFile,
       "Integrity check failed. MD5 hash in HTTP response '" + serverHash +
       "' for '" + engineName(dataFile) + "'data update does not match " +
-      "calculated hash for the downloaded file '" + downloadHash + "'."));
+      "calculated hash for the downloaded file '" + downloadHash + "'.");
   }
 
   /**
@@ -1144,11 +1468,14 @@ class DataFileUpdateService {
 
     fs.readFile(filename, function (err, data) {
       if (err) {
-        // The download could not be read.
+        // The download could not be read. The specification has no row for
+        // it, so it is any other error there. The first status is the one
+        // 4.5 gives.
         dataFileUpdateService.unhandled(dataFile, err);
         dataFileUpdateService.fail(
           dataFile,
-          AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME);
+          AutoUpdateStatus.AUTO_UPDATE_MASTER_FILE_CANT_RENAME,
+          AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
         return;
       }
 
@@ -1157,9 +1484,9 @@ class DataFileUpdateService {
         if (err) {
           // A locked file and any other write failure are the same row,
           // so the message names the copy rather than the cause.
-          dataFileUpdateService.log('error', checkErrorText(
+          dataFileUpdateService.raise(dataFile,
             'An error occurred when copying a data file to replace the ' +
-            "existing one at '" + dataFile.path + "'.", err));
+            "existing one at '" + dataFile.path + "'.", err);
           removeDownload(function () {
             dataFile.watcherPaused = false;
             dataFileUpdateService.fail(
@@ -1209,11 +1536,12 @@ class DataFileUpdateService {
     if (dataFile.decompress) {
       fs.readFile(filename, function (err, buffer) {
         if (err) {
-          // The download could not be read.
+          // The download could not be read, as in fileReady.
           dataFileUpdateService.unhandled(dataFile, err);
           dataFileUpdateService.fail(
             dataFile,
-            AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM);
+            AutoUpdateStatus.AUTO_UPDATE_ERR_READING_STREAM,
+            AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
           return;
         }
 
@@ -1233,10 +1561,13 @@ class DataFileUpdateService {
 
           fs.writeFile(doneFileName, data, function (err) {
             if (err) {
+              // Nothing has been copied over the existing data file yet, so
+              // it is any other error in the specification too.
               dataFileUpdateService.unhandled(dataFile, err);
               dataFileUpdateService.fail(
                 dataFile,
-                AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME);
+                AutoUpdateStatus.AUTO_UPDATE_NEW_FILE_CANT_RENAME,
+                AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
               return;
             }
             dataFileUpdateService.fileReady(dataFile, doneFileName);
@@ -1263,16 +1594,11 @@ class DataFileUpdateService {
    * @returns {boolean} false if the data file is already updating or the
    * refresh failed, which is also logged and reported through the
    * 'updateComplete' event
+   * @deprecated Use refreshFromMemory, which throws the error of a refresh
+   * that failed.
    */
   updateFromMemory (dataFile, buffer) {
-    if (!(buffer instanceof Uint8Array)) {
-      throw new TypeError('The new data must be a Buffer or a Uint8Array.');
-    }
-    if (dataFile.path) {
-      throw new Error(
-        "The data file '" + dataFile.identifier + "' is read from '" +
-        dataFile.path + "', not held in memory. Use updateDataFile.");
-    }
+    this._requireMemory(dataFile, buffer, 'updateDataFile');
 
     if (dataFile.updating) {
       return false;
@@ -1295,6 +1621,63 @@ class DataFileUpdateService {
         ? AutoUpdateStatus.AUTO_UPDATE_SUCCESS
         : AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
     return refreshed;
+  }
+
+  /**
+   * Refreshes a data file that is held in memory with the bytes given. The
+   * data file keeps the data it has if the refresh fails. Nothing is
+   * downloaded and no file is written. The result is for the caller alone,
+   * so nothing is reported through the 'updateComplete' event and a failure
+   * is not logged.
+   *
+   * @param {DataFile} dataFile the memory data file to refresh
+   * @param {Buffer | Uint8Array} buffer the new data
+   * @returns {string} AUTO_UPDATE_SUCCESS
+   * @throws {DataUpdateError} when the data file is already updating or the
+   * refresh failed
+   */
+  refreshFromMemory (dataFile, buffer) {
+    this._requireMemory(dataFile, buffer, 'checkForUpdate');
+
+    if (dataFile.updating) {
+      throw errorForCaller("The data file '" + dataFile.identifier +
+        "' is already updating.", AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
+    }
+    this.log('info', "Attempting to refresh Engine '" +
+      engineName(dataFile) + "' with new data");
+    const previous = dataFile.data;
+    dataFile.updating = true;
+    dataFile.data = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+    try {
+      dataFile.refresh();
+    } catch (e) {
+      dataFile.data = previous;
+      throw errorForCaller(refreshRowText(dataFile),
+        AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED, e);
+    } finally {
+      dataFile.updating = false;
+    }
+    return AutoUpdateStatus.AUTO_UPDATE_SUCCESS;
+  }
+
+  /**
+   * Refuses new data that is not bytes, or a data file that is not held in
+   * memory.
+   *
+   * @private
+   * @param {DataFile} dataFile the data file to refresh
+   * @param {*} buffer the new data
+   * @param {string} instead the method for a data file read from a path
+   */
+  _requireMemory (dataFile, buffer, instead) {
+    if (!(buffer instanceof Uint8Array)) {
+      throw new TypeError('The new data must be a Buffer or a Uint8Array.');
+    }
+    if (dataFile.path) {
+      throw new Error(
+        "The data file '" + dataFile.identifier + "' is read from '" +
+        dataFile.path + "', not held in memory. Use " + instead + '.');
+    }
   }
 
   /**
@@ -1348,9 +1731,27 @@ class DataFileUpdateService {
    */
   registerDataFile (dataFile) {
     dataFile.registered = true;
+    const services = servicesFor(dataFile);
+    const own = services.find(({ service }) => service.deref() === this) ||
+      { service: new WeakRef(this), times: 0 };
+    own.times++;
+    servicesOf.set(dataFile,
+      services.filter((entry) => entry !== own).concat(own));
+    stateFor(this, dataFile).stopped = false;
+    const startUpTasks = this.pipeline && this.pipeline.startUpTasks;
+    if (startUpTasks) {
+      this._startingDataFiles.push({ pipeline: this.pipeline, dataFile });
+    }
     if (dataFile.updateOnStart) {
       this.log('info', 'Updating on start-up');
-      this.updateDataFile(dataFile, true);
+      if (startUpTasks) {
+        // The builder waits for the update and gives its error to its caller.
+        const task = this._updateOnStart(dataFile);
+        task.catch(() => {});
+        startUpTasks.push(task);
+      } else {
+        this.updateDataFile(dataFile, true);
+      }
     } else {
       if (dataFile.autoUpdate) {
         this.checkNextUpdate(dataFile);
