@@ -57,7 +57,7 @@ class PipelineEvidenceKeyFilter extends EvidenceKeyFilter {
    * @returns {boolean} whether any element accepts the key
    */
   filterEvidenceKey (key) {
-    return Object.values(this.pipeline.flowElements).some(element =>
+    return this.pipeline.allFlowElements.some(element =>
       element.evidenceKeyFilter &&
       element.evidenceKeyFilter.filterEvidenceKey(key));
   }
@@ -179,6 +179,15 @@ class Pipeline {
      * @type {EventEmitter}
      */
     this.eventEmitter = new EventEmitter();
+
+    /**
+     * Every element the pipeline contains, in order, each once. Elements can
+     * share a data key, and flowElements has only the last of those.
+     *
+     * @type {ReadonlyArray<FlowElement>}
+     */
+    this.allFlowElements = /** @type {ReadonlyArray<FlowElement>} */ (Object.freeze(
+      [...new Set(this.flowElementsChain.flat(Infinity))]));
 
     // Flattened dictionary of flowElements the pipeline contains, frozen
     // once the constructor has filled it
@@ -414,8 +423,7 @@ class Pipeline {
    * that can't give its list.
    */
   async getElementAvailableProperties () {
-    // flowElements holds only the last element of each Data Key.
-    const elements = this.flowElementsChain.flat(Infinity);
+    const elements = this.allFlowElements;
     const lists = await Promise.all(
       elements.map((element) => element.getProperties()));
     const all = {};

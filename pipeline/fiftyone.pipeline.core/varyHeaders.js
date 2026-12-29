@@ -24,6 +24,8 @@
  * @typedef {import('./pipeline')} Pipeline
  */
 
+const allFlowElements = require('./allFlowElements');
+
 const HEADER = 'header.';
 
 /**
@@ -37,7 +39,7 @@ const HEADER = 'header.';
  */
 const varyHeaders = function (pipeline) {
   const names = new Set();
-  for (const element of Object.values(pipeline.flowElements)) {
+  for (const element of allFlowElements(pipeline)) {
     const { list, unlistedVary } = element.evidenceKeyFilter || {};
     for (const key of [list, unlistedVary].filter(Array.isArray).flat()) {
       const lower = String(key).toLowerCase();

@@ -34,7 +34,8 @@ const ElementDataPool = require('./elementDataPool');
  * A FlowElement is placed inside a pipeline
  * It receives Evidence via a FlowData object
  * It uses this to optionally create ElementData on the Flowdata
- * It has a unique dataKey which is used to extract data from the FlowData
+ * It has a dataKey which is used to extract data from the FlowData. Where two
+ * elements of a pipeline share one, the data added last is what it finds
  * Any errors in processing are caught in the FlowData's errors object
  **/
 class FlowElement {
