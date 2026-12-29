@@ -20,7 +20,6 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const util = require('util');
 const LicenseKeys = require('./licenseKeys');
 const ElementData = require('./elementData');
 const { hasMember } = require('./elementDataMembers');
@@ -28,7 +27,6 @@ const FlowData = require('./flowData');
 const EventEmitter = require('events');
 const EvidenceKeyFilter = require('./evidenceKeyFilter');
 const varyHeaders = require('./varyHeaders');
-const errorMessages = require('./errorMessages');
 
 /**
  * @typedef {import('./flowElement')} FlowElement
@@ -217,59 +215,6 @@ class Pipeline {
     storeInFlowElementList(this.flowElementsChain);
     Object.freeze(this.flowElements);
 
-    // A flow element can set a value in another element's data through
-    // FlowData.setValue, as the agent signature element sets
-    // device.IsCrawler. The Pipeline refuses to build where an engine holds
-    // a cache and another element writes into its data, and once built it
-    // fixes the cache, the data key and the shared keys the guard reads.
-    // FlowData.setValue finds the data without regard to the letter case of
-    // the key, so the guard compares keys the same way.
-    const foldCase = (key) =>
-      typeof key === 'string' ? key.toLowerCase() : key;
-    const writtenKeys = new Set();
-    Object.values(this.flowElements).forEach((element) => {
-      (element.sharedDataKeys || []).forEach((key) =>
-        writtenKeys.add(foldCase(key)));
-    });
-    Object.values(this.flowElements).forEach((element) => {
-      // The cache is read by duck typing, so any version of the engines
-      // package is covered. A cache that stored a copy of the data and gave
-      // each request its own would keep the rule, but none in this package
-      // does, so any cache on written data is refused.
-      if (element.cache != null &&
-          writtenKeys.has(foldCase(element.dataKey))) {
-        throw new Error(util.format(errorMessages.cacheOnSharedData,
-          element.dataKey));
-      }
-    });
-    // Lock a property to its current value, unless it is locked already,
-    // which it is for an element added to a second pipeline. The original
-    // enumerability is kept, so a property that was not there, such as a
-    // cache an engine never took, is added unseen rather than shown.
-    const lock = (element, name, value) => {
-      const current = Object.getOwnPropertyDescriptor(element, name);
-      if (current && current.configurable === false) {
-        return;
-      }
-      Object.defineProperty(element, name, {
-        value,
-        writable: false,
-        configurable: false,
-        enumerable: current ? current.enumerable : false
-      });
-    };
-    Object.values(this.flowElements).forEach((element) => {
-      lock(element, 'dataKey', element.dataKey);
-      lock(element, 'sharedDataKeys',
-        Object.freeze([...(element.sharedDataKeys || [])]));
-      // The cache is locked only on an engine whose data another element
-      // writes, so adding a cache to it after the build is refused too. A
-      // cache elsewhere shares no written data, so it is left alone.
-      if (writtenKeys.has(foldCase(element.dataKey))) {
-        lock(element, 'cache', element.cache);
-      }
-    });
-
     // The position of each data key in Pipeline order, by which a FlowData
     // lists its ElementData.
     /**
@@ -309,7 +254,7 @@ class Pipeline {
 
       // Runs one FlowElement. A failure is the FlowElement's error, added
       // to the FlowData by onError, which by default adds it at once.
-      const makeProcessPromise = function (flowElement, onError, shareable) {
+      const makeProcessPromise = function (flowElement, onError) {
         return function (flowData) {
           if (flowData.stopped) {
             return Promise.resolve(flowData);
@@ -335,21 +280,9 @@ class Pipeline {
 
             // Element data this element provides, under its own data key, is
             // open for writing again while it processes, and finished again
-            // after. A shareable element also opens the data it shares and
-            // is marked the element now processing, so setValue knows which
-            // keys it may write. A parallel group member is not shareable, so
-            // its members never race on data added before the group.
+            // after.
             const open = function (writable) {
               setFinished(flowData.tryGet(flowElement.dataKey), !writable);
-              if (shareable) {
-                const shared = flowElement.sharedDataKeys;
-                if (shared) {
-                  for (let i = 0; i < shared.length; i++) {
-                    setFinished(flowData.tryGet(shared[i]), !writable);
-                  }
-                }
-                flowData._writing = writable ? flowElement : null;
-              }
             };
 
             open(true);
@@ -398,7 +331,7 @@ class Pipeline {
             });
           });
         } else {
-          promiseChain.push(makeProcessPromise(item, undefined, true));
+          promiseChain.push(makeProcessPromise(item));
         }
       });
 

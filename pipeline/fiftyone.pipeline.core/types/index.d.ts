@@ -12,8 +12,6 @@ export let ErrorMessages: {
     elementDataFinished: string;
     elementDataDisposed: string;
     usageSharingMoved: string;
-    elementDataNotShared: string;
-    cacheOnSharedData: string;
 };
 export let Constants: {
     evidenceEnableCookies: string;
