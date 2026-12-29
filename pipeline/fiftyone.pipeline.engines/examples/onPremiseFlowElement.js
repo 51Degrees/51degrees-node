@@ -126,7 +126,7 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
 
     // Collect data to save back into the flowData under this engine. The
     // star sign is in the data from the start, null until it is known, so
-    // the page can read it when no date of birth was given.
+    // the page can ask for a date of birth.
 
     const result = { starSign: null };
 
@@ -138,7 +138,7 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
       const month = parseInt(dateOfBirth[1]);
       const day = parseInt(dateOfBirth[2]);
 
-      result.starSign = this.data.filter(function (date) {
+      const found = this.data.find(function (date) {
         // Find starsigns in the correct month
 
         if (date.startMonth === month) {
@@ -158,7 +158,8 @@ class Astrology extends FiftyOnePipelineEngines.Engine {
         } else {
           return false;
         }
-      })[0].starsign;
+      });
+      result.starSign = found ? found.starsign : null;
     }
 
     // Save the data into an extension of the elementData class
@@ -227,6 +228,9 @@ const server = http.createServer((req, res) => {
       res.setHeader('Content-Type', 'text/html');
       res.end(output);
     });
+  } else {
+    res.statusCode = 404;
+    res.end();
   }
 });
 
