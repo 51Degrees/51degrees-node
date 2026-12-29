@@ -109,10 +109,8 @@ const canLink = (() => {
     fs.symlinkSync(path.join(trial, 'target'), path.join(trial, 'link'));
     return true;
   } catch (e) {
-    if (e.code === 'EPERM') {
-      return false;
-    }
-    throw e;
+    // Any other error is for the tests that make a link to report.
+    return e.code !== 'EPERM';
   } finally {
     fs.rmSync(trial, { recursive: true, force: true });
   }

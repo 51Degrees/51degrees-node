@@ -137,6 +137,8 @@ test('one call gives the Properties of all the elements that share a Data Key',
       .add(elements[0])
       .addParallel([extraElement(), elements[1]])
       .build();
+    // Asking for one element by the Data Key gives the last of them.
+    expect(pipeline.getElement('same')).toBe(elements[1]);
     const all = await pipeline.getElementAvailableProperties();
     expect(Object.keys(all).sort()).toEqual(['extra', 'same']);
     expect(all.same).toEqual({
