@@ -71,6 +71,7 @@ class AspectData extends ElementData {
    *
    * @param {string} key the property key to lookup
    * @returns {FlowData} result
+   * @throws {Error} when the property is not there, with a message that says why
    */
   get (key) {
     // A lazy property is read as the core Element Data reads it, so a read

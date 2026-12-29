@@ -96,6 +96,8 @@ class TranslationEngine extends FlowElement {
    * @param {string} [options.behavior] deprecated, the old name for
    * missingTranslationBehavior, used only when missingTranslationBehavior is
    * not given
+   * @throws {Error} when there are no translations, no sources or no source
+   * element key
    */
   constructor ({
     sourceElementDataKey,
@@ -289,6 +291,7 @@ class TranslationEngine extends FlowElement {
    *
    * @param {string} name the source file name
    * @returns {string} the locale code
+   * @throws {Error} when the name is blank or has no locale in it
    */
   static getLanguageName (name) {
     if (typeof name !== 'string' || name.trim() === '') {

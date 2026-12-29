@@ -86,6 +86,7 @@ class Translator {
    * @param {Array} errors list to which any errors encountered during
    * translation are added
    * @returns {*} the translated value, of the same shape as the input
+   * @throws {Error} when the value is of a type that can't be translated
    */
   translate (value, errors) {
     if (typeof value === 'string') {

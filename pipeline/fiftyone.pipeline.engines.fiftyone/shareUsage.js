@@ -172,6 +172,8 @@ class ShareUsage extends Engine {
    * be, in seconds. 300 by default.
    * @param {number} options.recoveryMultiplier What the pause is multiplied
    * by each time the send tried when a pause ends fails. 2 by default.
+   * @throws {RangeError} when maximumQueueSize is smaller than
+   * requestedPackageSize, or a setting of the back off is out of range
    */
   constructor (
     {

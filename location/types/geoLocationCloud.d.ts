@@ -6,6 +6,7 @@ declare class GeoLocationCloud extends GeoLocationCloud_base {
      *
      * @param {object} options the options for GeoLocationCloud
      * @param {string} options.locationProvider name of location provider
+     * @throws {Error} when the location provider is not one there is
      */
     constructor({ locationProvider }: {
         locationProvider: string;

@@ -119,6 +119,8 @@ class DeviceDetectionOnPremisePipelineBuilder extends PipelineBuilder {
    * emitted via the pipeline 'error' event instead, and process() resolves
    * normally. Recommended true for web apps so a device-detection failure
    * degrades gracefully instead of failing the request.
+   * @throws {Error} when a cache size is given, as the on-premise engine has no
+   * cache
    */
   constructor (
     {

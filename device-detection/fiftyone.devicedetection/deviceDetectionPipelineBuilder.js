@@ -119,7 +119,8 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * again, once 10 requests within 100 seconds have failed discovery with
    * no answer or a 5xx. Requests in that time fail at once. 60 by default,
    * and zero or less means there is no wait.
-   *
+   * @throws {Error} when a data file and a cache size are both given, as the
+   * on-premise engine has no cache
    */
   constructor (
     {
