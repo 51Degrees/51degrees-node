@@ -28,6 +28,8 @@ const BasicListEvidenceKeyFilter = require('fiftyone.pipeline.core')
   .BasicListEvidenceKeyFilter;
 const EvidenceKeyFilter = require('fiftyone.pipeline.core')
   .EvidenceKeyFilter;
+const Constants = require('fiftyone.pipeline.core').Constants;
+const passedOnValue = require('fiftyone.pipeline.core').passedOnValue;
 const sharedValues = require('./sharedValues');
 const errorMessages = require('./errorMessages');
 const RequestClient = require('./requestClient');
@@ -824,6 +826,19 @@ const neverSharedKeys = ['header.cookie', 'request-query', 'request-path'];
 // these values to create a 51Did from a hashed email.
 const acceptedOnlyKeys = ['id.email', 'id.salt'];
 
+// Evidence that says how the request reached this Pipeline, which the
+// request carries only where the cloud service's own list of evidence keys
+// has it.
+const howItArrivedKeys = ['server.request-scheme', 'header.forwarded',
+  'header.x-origin-proto', 'header.x-forwarded-proto'];
+
+// Evidence the request never carries, matched as the whole key only. Every
+// value is sent without its prefix, and request-method is always the method of
+// the request line, from server.request-method.
+const neverSentKeys = [
+  ...Constants.evidenceNeverPassedOn, 'header.request-method'
+];
+
 // The start of a cookie or query name that usage sharing always shares, in
 // lower case.
 const sharedNamePrefix = '51d_';
@@ -1452,31 +1467,26 @@ class CloudRequestEngine extends Engine {
   }
 
   /**
-   * The cache key, made from the evidence the cloud service lists and from
-   * every value whose name starts 51D_, under any prefix (see
-   * isPageValueKey), accepted or not, so two requests that differ only in
-   * such a value never share a response. Keys are in lower case and in
-   * order, and values keep their letters.
+   * The cache key, made from the evidence the engine sends, being each value
+   * the cloud service lists and every value whose name starts 51D_, under
+   * any prefix (see isPageValueKey), accepted or not, so two requests that
+   * differ only in such a value never share a response. A listed value that
+   * is never sent, such as the request path, takes no part. Keys are in lower
+   * case and in order, and values keep their letters.
    *
    * @param {FlowData} flowData the request
    * @returns {string} the cache key
    */
   cacheKey (flowData) {
-    const evidence = flowData.evidence;
-    const unaccepted = typeof evidence.getUnaccepted === 'function'
-      ? evidence.getUnaccepted()
-      : {};
+    const sent = this.sendableEvidence(flowData.evidence,
+      flowData.pipeline.evidenceKeyFilter);
     const entries = new Map();
-    const listed = this.evidenceKeyFilter.filterEvidence(evidence.getAll());
-    for (const [key, value] of Object.entries(listed)) {
-      entries.set(key.toLowerCase(), value);
-    }
-    for (const source of [evidence.getAll(), unaccepted]) {
-      for (const [key, value] of Object.entries(source)) {
-        const lower = key.toLowerCase();
-        if (isPageValueKey(lower) && !entries.has(lower)) {
-          entries.set(lower, value);
-        }
+    for (const [key, value] of Object.entries(sent)) {
+      const lower = key.toLowerCase();
+      if (!entries.has(lower) &&
+        !reservedFields.includes(lower.slice(lower.indexOf('.') + 1)) &&
+        (isPageValueKey(lower) || this.evidenceKeyFilter.filterEvidenceKey(key))) {
+        entries.set(lower, value);
       }
     }
     const sorted = Array.from(entries.entries());
@@ -2183,7 +2193,8 @@ class CloudRequestEngine extends Engine {
   /**
    * The evidence the engine sends, being each value in the Flow Data that
    * isSent allows, whether an element accepted it or not. addQueryData
-   * then leaves out the reserved names. The accepted values come first, so
+   * then leaves out the reserved names. passedOnValue gives what goes of
+   * each value. The accepted values come first, so
    * where the two would give the same name the accepted one is sent.
    *
    * @param {Evidence} evidence the Flow Data's evidence
@@ -2202,7 +2213,10 @@ class CloudRequestEngine extends Engine {
       for (const [key, value] of Object.entries(source)) {
         if (this.isSent(key, accepted) &&
           hasOwn(sendable, key) === false) {
-          sendable[key] = value;
+          const passedOn = passedOnValue(key, value);
+          if (passedOn !== undefined) {
+            sendable[key] = passedOn;
+          }
         }
       }
     }
@@ -2217,9 +2231,10 @@ class CloudRequestEngine extends Engine {
    * its configuration, or where a Flow Element in the Pipeline accepts it:
    * a cookie only when its name starts 51D_, a query value only when its
    * name starts 51D_ or it is accepted, id.email and id.salt only when that
-   * exact key is accepted, and every other key apart from the web request
-   * view and the Evidence that usage sharing never shares. The reserved
-   * names are left out later, by addQueryData.
+   * exact key is accepted, howItArrivedKeys only when the engine itself
+   * accepts that key, and every other key apart from the web request view,
+   * neverSentKeys and the Evidence that usage sharing never shares. The reserved names are
+   * left out later, by addQueryData.
    *
    * @param {string} key the evidence key
    * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
@@ -2228,13 +2243,17 @@ class CloudRequestEngine extends Engine {
    */
   isSent (key, accepted) {
     const lower = String(key).toLowerCase();
-    if (lower === webRequestKey || isNamed(lower, neverSharedKeys)) {
+    if (lower === webRequestKey || isNamed(lower, neverSharedKeys) ||
+      neverSentKeys.includes(lower)) {
       return false;
     }
     const isAccepted = () => accepted !== undefined &&
       Boolean(accepted.filterEvidenceKey(key));
     if (isNamed(lower, acceptedOnlyKeys)) {
       return isAccepted();
+    }
+    if (howItArrivedKeys.includes(lower)) {
+      return Boolean(this.evidenceKeyFilter.filterEvidenceKey(key));
     }
     const separatorIndex = lower.indexOf('.');
     const prefix = separatorIndex >= 0

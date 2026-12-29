@@ -36,7 +36,6 @@ const PARITY_INPUT =
   `keyid="${KEYID}";alg="ed25519";nonce="parity-nonce";tag="web-bot-auth"`;
 const PARITY_EVIDENCE = {
   'header.host': 'example.com',
-  'header.protocol': 'https',
   'server.request-method': 'GET',
   'server.request-path': '/articles/rust',
   'server.request-query': '',
@@ -57,6 +56,7 @@ const ctx = (overrides) => {
     agentHeader: AGENT_HEADER,
     getEvidence: (key) => PARITY_EVIDENCE[key],
     source: HEADER_SOURCE,
+    scheme: 'https',
     cache: okCache(),
     clock: () => 1735689600000 + 1000,
     clockSkew: 60000,
@@ -560,11 +560,11 @@ describe('White space around a covered value', () => {
     '"@scheme": https\n' +
     '"signature-agent";key="agent1": "https://agent.parity.test"\n' +
     '"@signature-params": ' + PARAMS), privateKey).toString('base64');
-  const outcomeWith = (protocol) => evaluate(ctx({
+  const outcomeWith = (host) => evaluate(ctx({
     signatureText: `sig1=:${signature}:`,
     inputText: 'sig1=' + PARAMS,
     getEvidence: (key) =>
-      key === 'header.protocol' ? protocol : PARITY_EVIDENCE[key],
+      key === 'header.host' ? host : PARITY_EVIDENCE[key],
     cache: {
       lookup: async () => ({
         resolved: succeeded(parseDirectory(JSON.stringify({ keys: [jwk] })), 0, null)
@@ -573,13 +573,13 @@ describe('White space around a covered value', () => {
   }));
 
   test('is trimmed where it is a space or a tab', async () => {
-    expect((await outcomeWith(' \thttps\t ')).status).toBe('Verified');
+    expect((await outcomeWith(' \texample.com\t ')).status).toBe('Verified');
   });
 
   test('is part of the value where it is any other character', async () => {
-    expect((await outcomeWith('https\v')).reason).toBe('SignatureMismatch');
+    expect((await outcomeWith('example.com\v')).reason).toBe('SignatureMismatch');
     // One outside ASCII cannot be in a signature base.
-    const outcome = await outcomeWith('https\u00a0');
+    const outcome = await outcomeWith('example.com\u00a0');
     expect(outcome.status).toBe('Unverified');
     expect(outcome.reason).toBe('ComponentUnavailable');
   });

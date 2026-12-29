@@ -321,7 +321,10 @@ class ShareUsage extends Engine {
         const cacheKey = {};
         for (const key of Object.keys(found)) {
           if (this.shares(this.trackerEvidenceKeyFilter, key, flowData)) {
-            cacheKey[key] = found[key];
+            const passedOn = core.passedOnValue(key, found[key]);
+            if (passedOn !== undefined) {
+              cacheKey[key] = passedOn;
+            }
           }
         }
 
@@ -417,7 +420,10 @@ class ShareUsage extends Engine {
       } else {
         // Check if we can send this piece of evidence
         if (this.shares(this.dataEvidenceKeyFilter, key, flowData)) {
-          data.tryAddToData(key, value);
+          const passedOn = core.passedOnValue(key, value);
+          if (passedOn !== undefined) {
+            data.tryAddToData(key, passedOn);
+          }
         }
       }
     });

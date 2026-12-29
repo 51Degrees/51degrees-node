@@ -465,7 +465,7 @@ class JavaScriptBuilderElement extends FlowElement {
     // The parameters are the query evidence that a Flow Element in the
     // Pipeline accepts, each named by everything after the first dot of its
     // key so that a name such as id.usage is kept whole, and leaving out the
-    // names in excludedParameters. The script joins them into its request
+    // names in excludedParameters and the keys that are never passed on. The script joins them into its request
     // body as they stand, so each name and value is encoded here. They are
     // written with or without a callback URL, as the script reads them
     // either way.
@@ -474,7 +474,9 @@ class JavaScriptBuilderElement extends FlowElement {
     const scriptParameters = {};
     for (const key in evidence) {
       // Evidence keys ignore case, so the prefix and the excluded names do.
-      if (key.toLowerCase().startsWith('query.') &&
+      const lower = key.toLowerCase();
+      if (lower.startsWith('query.') &&
+        Constants.evidenceNeverPassedOn.includes(lower) === false &&
         accepted.filterEvidenceKey(key)) {
         const name = key.substring('query.'.length);
         if (excludedParameters.indexOf(name.toLowerCase()) === -1) {

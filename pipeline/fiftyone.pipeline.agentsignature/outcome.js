@@ -20,7 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { tryParseDictionary } = require('./structuredFieldParser');
+const { dictionaryReader } = require('./dictionaryReader');
 const { tryBuildCandidates } = require('./signatureInput');
 const { parseSignatureAgents } = require('./signatureAgent');
 const { findKey, isValidAt, keyToJwk } = require('./keyDirectory');
@@ -62,6 +62,8 @@ function remainingBudget (context) {
  * @param {Function} context.getEvidence Reads an evidence value by its key.
  * @param {object} context.source The evidence source for the signature base,
  * one of the signatureBase sources.
+ * @param {string|null} context.scheme The request's scheme, or null where it is
+ * not known.
  * @param {object} context.cache The directory cache, with `lookup`.
  * @param {Function} context.clock Reads the time in milliseconds since the Unix
  * epoch, which the signature's times are checked against.
@@ -87,15 +89,17 @@ function remainingBudget (context) {
  */
 async function evaluate (context) {
   const outcome = newOutcome();
+  const readDictionary = dictionaryReader();
   // IsCrawler is set whenever the request carries a signature tagged
   // web-bot-auth, being a label in the Signature-Input header whose Signature
   // member is a byte sequence, whatever the outcome of checking it and whatever
   // the Signature-Agent header holds. So it is read first, before anything
   // below that could return early.
   outcome.webBotAuth = carriesWebBotAuthTag(
-    context.signatureText, context.inputText);
+    context.signatureText, context.inputText, readDictionary);
 
-  const candidates = buildCandidates(context.signatureText, context.inputText);
+  const candidates = buildCandidates(
+    context.signatureText, context.inputText, readDictionary);
   if (candidates === null) {
     return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
       C.NO_VALUE_DETAIL_MALFORMED);
@@ -112,7 +116,7 @@ async function evaluate (context) {
   let agents = null;
   if (context.agentHeader !== undefined) {
     agents = parseSignatureAgents(
-      context.agentHeader, context.allowLegacySignatureAgent);
+      context.agentHeader, context.allowLegacySignatureAgent, readDictionary);
     if (agents === null) {
       return fail(outcome, C.STATUS_INVALID, C.REASON_MALFORMED,
         C.NO_VALUE_DETAIL_MALFORMED);
@@ -120,7 +124,8 @@ async function evaluate (context) {
     outcome.agent = agents.length > 0 ? agents[0].value : null;
   }
 
-  const resolve = componentResolver(context.getEvidence, context.source);
+  const resolve = componentResolver(
+    context.getEvidence, context.source, context.scheme, readDictionary);
   let firstTagged = null;
   for (const candidate of tagged) {
     const attempt = newOutcome();
@@ -314,14 +319,15 @@ async function evaluateCandidate (
  *
  * @param {string} signatureText The Signature header text.
  * @param {string} inputText The Signature-Input header text.
+ * @param {Function} readDictionary The request's dictionary reader.
  * @returns {Array|null} The candidates, or null where none can be built.
  */
-function buildCandidates (signatureText, inputText) {
+function buildCandidates (signatureText, inputText, readDictionary) {
   if (signatureText === undefined || inputText === undefined) {
     return null;
   }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
+  const input = readDictionary(inputText);
+  const signature = readDictionary(signatureText);
   if (!input.found || !signature.found) {
     return null;
   }
@@ -341,14 +347,15 @@ function buildCandidates (signatureText, inputText) {
  *
  * @param {string|undefined} signatureText The Signature header text.
  * @param {string|undefined} inputText The Signature-Input header text.
+ * @param {Function} readDictionary The request's dictionary reader.
  * @returns {boolean} Whether a web-bot-auth signature is present.
  */
-function carriesWebBotAuthTag (signatureText, inputText) {
+function carriesWebBotAuthTag (signatureText, inputText, readDictionary) {
   if (typeof signatureText !== 'string' || typeof inputText !== 'string') {
     return false;
   }
-  const input = tryParseDictionary(inputText);
-  const signature = tryParseDictionary(signatureText);
+  const input = readDictionary(inputText);
+  const signature = readDictionary(signatureText);
   if (!input.found || !signature.found) {
     return false;
   }

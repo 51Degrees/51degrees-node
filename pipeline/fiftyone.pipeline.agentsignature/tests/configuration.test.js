@@ -44,6 +44,7 @@ describe('Building the element from a configuration', () => {
       allowInlineDirectory: true,
       allowLegacySignatureAgent: true,
       trustForwardedEvidence: true,
+      fixedScheme: 'https',
       clockSkew: 1000,
       waitBudget: 25
     }).getElement('agent-signature');
@@ -52,6 +53,7 @@ describe('Building the element from a configuration', () => {
     expect(element.allowInlineDirectory).toBe(true);
     expect(element.allowLegacySignatureAgent).toBe(true);
     expect(element.trustForwardedEvidence).toBe(true);
+    expect(element.fixedScheme).toBe('https');
     expect(element.clockSkew).toBe(1000);
   });
 

@@ -36,8 +36,10 @@ const { createHttpsClient } = require('./httpsClient');
 const { isSafeUrl } = require('./addressSafety');
 const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
 const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const { SCHEME_KEYS, GATEWAY_KEYS, requestScheme } = require('./scheme');
 const { HMAC_SHA256 } = require('./verify');
 const { asItIs, format, loggable } = require('./format');
+const { trimWhitespace } = require('./text');
 const C = require('./constants');
 
 /**
@@ -122,6 +124,16 @@ function propertiesOf (outcome) {
 const ABSENT_PROPERTIES = Object.freeze(propertiesOf(absentOutcome()));
 Object.values(ABSENT_PROPERTIES).forEach(Object.freeze);
 
+// The answer for a request with a signature another server passed on, where
+// forwarded evidence is not trusted. It is made once, as the one above is.
+const PASSED_ON_PROPERTIES = Object.freeze(propertiesOf({
+  ...absentOutcome(),
+  status: C.STATUS_UNVERIFIED,
+  reason: C.REASON_FORWARDED_NOT_TRUSTED,
+  missingMessage: C.NO_VALUE_DETAIL_PASSED_ON
+}));
+Object.values(PASSED_ON_PROPERTIES).forEach(Object.freeze);
+
 /**
  * Reads the three HTTP headers an automated agent sends when it signs its
  * request under the IETF Web Bot Auth protocol, checks the signature against
@@ -153,6 +165,8 @@ class AgentSignatureElement extends FlowElement {
       boolOr(options.allowLegacySignatureAgent, true);
     this.allowInlineDirectory = boolOr(options.allowInlineDirectory, false);
     this.trustForwardedEvidence = boolOr(options.trustForwardedEvidence, false);
+    /** @type {string|null} */
+    this.fixedScheme = fixedSchemeOf(options);
     // These two are timed by a Node timer, which fires at once where it is set
     // for longer than it can run, so each is held to that.
     this.waitBudget = Math.min(C.MAXIMUM_TIMER_MS,
@@ -234,10 +248,33 @@ class AgentSignatureElement extends FlowElement {
     // query prefix, and a visitor could otherwise put a captured signature in
     // the address bar and have it checked in place of the request that arrived.
     const keys = sourceKeys(HEADER_SOURCE, HEADER_KEYS);
-    if (this.trustForwardedEvidence) {
-      keys.push(...sourceKeys(QUERY_SOURCE, QUERY_KEYS));
+    // The query keys are accepted and not published with the keys above, as a
+    // front server sends the header and never has to learn the query form.
+    const unlisted = this.trustForwardedEvidence
+      ? sourceKeys(QUERY_SOURCE, QUERY_KEYS)
+      : [];
+    // Where forwarded evidence is not trusted, two of them only say whether a
+    // signature was passed on.
+    const passedOn = this.trustForwardedEvidence
+      ? []
+      : [QUERY_KEYS.signature, QUERY_KEYS.input];
+    // What settles the scheme describes how the request reached this server, so
+    // it is not published either. Vary names the gateway's headers where they
+    // count. With a fixed scheme none is read.
+    const isSchemeRead = this.fixedScheme === null;
+    if (isSchemeRead) {
+      unlisted.push(...SCHEME_KEYS);
     }
-    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys);
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys, {
+      unlisted: [...unlisted, ...passedOn],
+      unlistedVary: isSchemeRead && this.trustForwardedEvidence ? GATEWAY_KEYS : []
+    });
+    // A core from another release can ignore the unlisted keys, and what they
+    // hold would then not be read. A signature that was passed on is then
+    // reported as none, which needs no refusal.
+    if (unlisted.some((key) => !this.evidenceKeyFilter.filterEvidenceKey(key))) {
+      throw new Error(C.ERROR_CORE_VERSION);
+    }
 
     this.properties = {
       [C.PROPERTY_STATUS]: { type: 'string', description: 'Whether the request carried a verifiable Web Bot Auth signature.' },
@@ -263,7 +300,11 @@ class AgentSignatureElement extends FlowElement {
     if (!hasSignatureHeader(evidence, HEADER_KEYS) &&
         !(this.trustForwardedEvidence &&
           hasSignatureHeader(evidence, QUERY_KEYS))) {
-      this.setProperties(flowData, ABSENT_PROPERTIES);
+      // Where forwarded evidence is trusted, one that was passed on has been
+      // found above and is checked below.
+      this.setProperties(flowData, wasPassedOn(evidence)
+        ? PASSED_ON_PROPERTIES
+        : ABSENT_PROPERTIES);
       return undefined;
     }
     return this.checkSignature(flowData);
@@ -292,11 +333,8 @@ class AgentSignatureElement extends FlowElement {
     // Gives a text as the elements of the request's pipeline change it.
     const textToLog = (text) => flowData.textToLog(text, undefined, this);
 
-    // A real request made through Evidence.addFromRequest carries the method,
-    // path and query on the request view, not where evidence get reads them
-    // directly, so a value absent there is looked for on the view, under the
-    // same key. Without this a signature covering the request line could never
-    // be rebuilt from a real request.
+    // A value that isn't in the evidence is looked for on the request view,
+    // under the same key.
     const requestView = flowData.evidence.get(HTTP_REQUEST_VIEW);
     const read = (key) => {
       const value = flowData.evidence.get(key);
@@ -332,6 +370,7 @@ class AgentSignatureElement extends FlowElement {
       agentHeader: readString(keys.agent),
       getEvidence: read,
       source,
+      scheme: requestScheme(read, this, useQuery),
       cache: this.cache,
       clock: this.clock,
       // One wait budget for the whole request, counted from here, shared
@@ -647,8 +686,35 @@ function quietly (write) {
  * @returns {boolean} Whether either is there.
  */
 function hasSignatureHeader (evidence, keys) {
-  return typeof evidence.get(keys.signature) === 'string' ||
-    typeof evidence.get(keys.input) === 'string';
+  return isThere(evidence.get(keys.signature)) ||
+    isThere(evidence.get(keys.input));
+}
+
+/**
+ * Whether a value was sent. One that is empty, or only spaces and tabs, was
+ * not, as RFC 9651 section 3.2 has it.
+ *
+ * @param {*} value The evidence value.
+ * @returns {boolean} Whether it is text that is not blank.
+ */
+function isThere (value) {
+  return typeof value === 'string' && trimWhitespace(value) !== '';
+}
+
+/**
+ * Whether another server passed a signature on in the query evidence. This
+ * looks for the tag's text only. Neither value is parsed, and anyone can send
+ * both, so it says nothing about the sender.
+ *
+ * @param {object} evidence The request's evidence.
+ * @returns {boolean} Whether both parameters are there and the input has the
+ * text.
+ */
+function wasPassedOn (evidence) {
+  // An ordinary request does not have the input, so it is looked at first.
+  const input = evidence.get(QUERY_KEYS.input);
+  return isThere(input) && isThere(evidence.get(QUERY_KEYS.signature)) &&
+    input.includes(C.TAG_WEB_BOT_AUTH);
 }
 
 /**
@@ -731,6 +797,25 @@ function sizeOf (options, name, fallback) {
     throw new RangeError(format(C.ERROR_SIZE, name, value));
   }
   return size;
+}
+
+/**
+ * The scheme every request to the site is taken to have, or null where the
+ * option is not set.
+ *
+ * @param {object} options The element's options.
+ * @returns {string|null} 'http', 'https', or null.
+ * @throws {RangeError} where the option is anything else
+ */
+function fixedSchemeOf (options) {
+  const value = options.fixedScheme;
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (value !== 'http' && value !== 'https') {
+    throw new RangeError(format(C.ERROR_SCHEME, 'fixedScheme', value));
+  }
+  return value;
 }
 
 /**
