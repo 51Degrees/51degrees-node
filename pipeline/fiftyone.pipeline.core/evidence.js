@@ -33,26 +33,60 @@ const requestLineKeys = [
 const formContentType = 'application/x-www-form-urlencoded';
 
 /**
- * The path and the query string of a request line's target, undecoded and
- * byte for byte as the request line carried them, being what comes before
- * and after the first question mark and, when the target is a full URL,
- * after its host. The query is empty where the target carries none.
+ * The host, the path, and the query string of a request line's target. The
+ * path and the query are undecoded and byte for byte as the request line
+ * carried them, being what comes before and after the first question mark
+ * and, when the target is a full URL, after its host. The query is empty where
+ * the target carries none.
+ *
+ * The host is that of a full URL, with its port and without any user name. It
+ * is empty for an http or https URL that names none, with or without slashes
+ * after its scheme, and null for any other target.
  *
  * @param {*} target the request target, such as /page?a=1
- * @returns {{path: string, query: string}} the two parts
+ * @returns {{host: string|null, path: string, query: string}} the three parts
  */
 const requestLineParts = function (target) {
   const text = typeof target === 'string' ? target : '';
-  const withoutScheme = text.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
-  const mark = withoutScheme.indexOf('?');
-  if (mark < 0) {
-    return { path: withoutScheme, query: '' };
+  const start =
+    /^(?:(https?):(?:\/\/([^/?#]*))?|[a-z][a-z0-9+.-]*:\/\/([^/?#]*))/i.exec(text);
+  let host = null;
+  if (start !== null) {
+    host = withoutUser(start[2] || start[3] || '');
+    if (host === '' && start[1] === undefined) {
+      host = null;
+    }
   }
+  const rest = start === null ? text : text.substring(start[0].length);
+  const mark = rest.indexOf('?');
   return {
-    path: withoutScheme.substring(0, mark),
-    query: withoutScheme.substring(mark + 1)
+    host,
+    path: mark < 0 ? rest : rest.substring(0, mark),
+    query: mark < 0 ? '' : rest.substring(mark + 1)
   };
 };
+
+/**
+ * An authority without its user name, being its host and any port.
+ *
+ * @param {string} authority the authority
+ * @returns {string} what comes after the last at sign
+ */
+const withoutUser = (authority) =>
+  authority.substring(authority.lastIndexOf('@') + 1);
+
+/**
+ * The target of the request line as it was sent. Express takes the path a
+ * router is mounted at off request.url, and keeps the whole target in
+ * request.originalUrl. A plain Node request has only request.url.
+ *
+ * @param {object} request an HTTP request object
+ * @returns {*} the request target
+ */
+const requestTarget = (request) =>
+  typeof request.originalUrl === 'string' && request.originalUrl !== ''
+    ? request.originalUrl
+    : request.url;
 
 /**
  * Whether the request is a POST whose body is a form.
@@ -281,6 +315,10 @@ class Evidence {
    * pseudo-headers of an HTTP/2 request, such as :path, are not headers, so
    * they are not added.
    *
+   * The host is the :authority of an HTTP/2 request, or the one in the request
+   * line's target where that is a full URL, and otherwise the Host header. An
+   * http or https URL that names no host gives none.
+   *
    * Form values are added as query evidence after the query string, so a
    * form value replaces a query string value of the same name. They are
    * read from request.body, which a framework's form parser sets, either as
@@ -297,7 +335,9 @@ class Evidence {
    * the request under the key it has as evidence, with the request line as
    * server.request-method, server.request-path and server.request-query, and
    * the scheme of the connection as server.request-scheme. Each of these four
-   * is evidence as well where an element accepts it. The object is there for
+   * is evidence as well where an element accepts it. The path and query are
+   * those of request.originalUrl where a framework gives it, as Express does,
+   * so they have the path a router is mounted at. The object is there for
    * elements that read the request without accepting evidence, such as the
    * usage sharing element, and so that what the request carried can be used
    * once processing is done, when the request's socket may have closed.
@@ -313,9 +353,20 @@ class Evidence {
       add: (key, value) => values.push([key, value])
     };
 
+    // The host the request itself names, which is used in place of the Host
+    // header (RFC 9112 section 3.2.2 and RFC 9113 section 8.3.1).
+    const requestLine = requestLineParts(requestTarget(request));
+    const authority = request.headers[':authority'];
+    const host = typeof authority === 'string' && authority !== ''
+      ? withoutUser(authority)
+      : requestLine.host;
+
     // Process headers
 
     Object.keys(request.headers).forEach(key => {
+      if (host !== null && key.toLowerCase() === 'host') {
+        return;
+      }
       // A name that starts with a colon is an HTTP/2 pseudo-header, such as
       // :path, which RFC 9113 section 8.3 says isn't a header.
       if (key.startsWith(':')) {
@@ -353,6 +404,10 @@ class Evidence {
         });
       }
     });
+
+    if (host) {
+      evidence.add('header.host', host);
+    }
 
     // Add protocol
 
@@ -407,6 +462,8 @@ class Evidence {
 
     // Get querystring data. The visitor's browser sends the request URL, so
     // one that cannot be read leaves out the query string, not the request.
+    // This reads request.url, as a site's own middleware can change the query
+    // there.
 
     let URL;
     try {
@@ -450,7 +507,6 @@ class Evidence {
     // request line has it. All three values are always on the view, with
     // the query empty where there was none, so an absent key says the
     // request line was not supplied rather than that it had no query.
-    const requestLine = requestLineParts(request.url);
     httpRequest['server.request-method'] =
       typeof request.method === 'string' ? request.method : '';
     httpRequest['server.request-path'] = requestLine.path;
