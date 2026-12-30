@@ -585,6 +585,28 @@ const renderScripts = async (hosts) => {
   return { scripts, errors };
 };
 
+// The callback goes to the host the request was for.
+test.each([
+  ['/p', 'http://h.example/json', { host: 'h.example' }],
+  ['http://h.example:8080/p', 'http://h.example:8080/json', {}]
+])('the callback of a request for %s is %s', async (target, expected, headers) => {
+  const pipeline = new core.PipelineBuilder({
+    javascriptBuilderSettings: { endPoint: '/json', minify: false }
+  })
+    .add(testEngine)
+    .build();
+  const flowData = pipeline.createFlowData();
+  flowData.evidence.addFromRequest({
+    method: 'GET',
+    url: target,
+    headers,
+    connection: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }
+  });
+  await flowData.process();
+  const urls = requestUrls(flowData.javascriptbuilder.javascript);
+  expect(new Set(urls)).toEqual(new Set([expected]));
+});
+
 // A host the check refuses gives a script with no callback, and the refusal
 // is logged as an error the first time only, whatever the requests in
 // between.
