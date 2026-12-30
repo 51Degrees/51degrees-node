@@ -37,6 +37,7 @@ const {
 } = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
+const { limitLiveRequests } = require('./liveCloud');
 
 const BASIC_KEY_NAME = '_51DEGREES_RESOURCE_KEY_BASIC';
 
@@ -44,7 +45,7 @@ const resource = keys.findKey(BASIC_KEY_NAME);
 
 describe('Human Confidence example on the staging cloud service with a ' +
   'key outside Bespoke', () => {
-  jest.setTimeout(30000);
+  limitLiveRequests(__dirname, 2);
 
   test('the cloud answers the source as null, with a reason', async () => {
     const api = live.stagingApi();

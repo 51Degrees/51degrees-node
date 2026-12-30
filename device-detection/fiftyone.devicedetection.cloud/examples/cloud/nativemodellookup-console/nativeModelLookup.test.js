@@ -37,6 +37,9 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 
 const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
 
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 4);
+
 describe('Examples', () => {
   needs.test(needsKey, 'cloud native model lookup', async () => {
     const resourceKey = keyUtils.getResourceKey(

@@ -47,19 +47,17 @@ const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
 
 // These tests check what the service answers, not how fast, so they wait
 // longer than the Cloud Request Engine's 2 second default, which is the one
-// customers get and is left as it is. On 26 December 2026 the slowest of
-// 2,880 answers, 240 on each entry of ci/options.json, took 0.47 seconds. The
-// limit is about 20 times that, because one answer on 23 December took more
-// than 2 seconds, and how much more isn't known.
-const cloudTimeoutSeconds = 10;
+// customers get. Each engine below is given the limit.
+const { SECONDS: cloudTimeoutSeconds } = require('./liveCloud');
 
 // A call waits for the two discovery requests, made together, and then for
 // its own. The longest test makes two calls, so it can wait for four time
 // limits in turn. The time limit of a test has to be longer than that, or it
 // would stop a slow request before the engine does.
-jest.setTimeout((4 * cloudTimeoutSeconds + 5) * 1000);
+jest.setTimeout((4 * cloudTimeoutSeconds + 15) * 1000);
 
-// What each request of this file asked for, and how long it took.
+// What each request of this file asked for, how it ended, and how long it took.
+// A line reads "started" until the request ends, so one that never does shows.
 const requestTimes = [];
 
 /**
@@ -72,13 +70,19 @@ const requestTimes = [];
  */
 const timed = function (method, url, send) {
   const started = performance.now();
+  // The address without its query, with the resource key as <key>.
+  const asked = url.split(myResourceKey).join('<key>').split('?')[0];
+  const line = requestTimes.push(`${method} ${asked} started`) - 1;
   const note = (outcome) => {
     const seconds = ((performance.now() - started) / 1000).toFixed(3);
-    const asked = url.split('?')[0].split(myResourceKey).join('<key>');
-    requestTimes.push(`${method} ${asked} ${outcome} in ${seconds} seconds`);
+    requestTimes[line] = `${method} ${asked} ${outcome} in ${seconds} seconds`;
   };
+  // A failure is noted by its code.
+  const reason = (error) => (error && (error.statusCode ||
+    (error.cause && error.cause.code) || error.name)) || 'no reason given';
   const request = send();
-  request.then(() => note('answered'), () => note('failed'));
+  request.then(() => note('answered'),
+    (error) => note(`failed (${reason(error)})`));
   return request;
 };
 
