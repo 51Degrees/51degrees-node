@@ -56,6 +56,7 @@ declare class JavaScriptBuilderElement extends FlowElement {
         minify: boolean;
     };
     evidenceKeyFilter: JSEvidenceKeyFilter;
+    keptEvidenceKeyFilter: QueryEvidenceKeyFilter;
     /**
      * The Evidence the element's specification lists as accepted, which
      * usage sharing counts as Evidence the Pipeline uses. The filter above
@@ -96,6 +97,12 @@ import FlowElement = require("./flowElement.js");
  */
 declare class JSEvidenceKeyFilter extends EvidenceKeyFilter {
     unlistedVary: string[];
+    filterEvidenceKey(key: any): boolean;
+}
+/**
+ * Matches every query evidence key, in any letter case.
+ */
+declare class QueryEvidenceKeyFilter extends EvidenceKeyFilter {
     filterEvidenceKey(key: any): boolean;
 }
 import EvidenceKeyFilter = require("./evidenceKeyFilter.js");
