@@ -179,7 +179,9 @@ class DerivedCloudEngine extends CloudEngine {
       (element) => element instanceof CloudRequestEngine)) {
       return text;
     }
-    return hiding.hiderOf([], humanConfidence.secretsIn(flowData.evidence),
+    const held = humanConfidence.licenseKeysIn(flowData.evidence);
+    return hiding.hiderOf(held.given,
+      humanConfidence.secretsIn(flowData.evidence).concat(held.sent),
       humanConfidence.hidden)(text);
   }
 }

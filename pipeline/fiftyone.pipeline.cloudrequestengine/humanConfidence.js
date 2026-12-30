@@ -25,6 +25,7 @@
 // HumanConfidence arrives sealed" and "Redeeming through the JSON call".
 
 const crypto = require('crypto');
+const hiding = require('./hiding');
 
 /**
  * @typedef {import('fiftyone.pipeline.core').Evidence} Evidence
@@ -105,6 +106,15 @@ const defaultLimit = 10000;
 // come under in Evidence.
 const secretNames = ['humanconfidence', 'transaction', 'challenge'];
 
+// The names a License Key comes under in Evidence.
+const licenseKeyNames = ['license-key', 'licence-key', 'license', 'licence'];
+
+// The prefixes of the Evidence that comes with a request.
+const requestPrefix = /^(?:query|header|cookie)\./i;
+
+// How many License Keys that came with a request are hidden.
+const maxRequestLicenseKeys = 20;
+
 /**
  * The Evidence a Flow Data holds, what an element in the Pipeline accepts
  * first and what none accepts after it.
@@ -162,6 +172,31 @@ function secretsIn (evidence) {
     .filter(([key]) => secretNames.includes(fieldName(key)))
     .map(([, value]) => textOf(value))
     .filter((text) => text !== undefined && !blank.test(text));
+}
+
+/**
+ * What to hide for each License Key in Evidence.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {{given: string[], sent: string[]}} the values for the keys your
+ * code gave, and for those that came with the request, which are for errors,
+ * warnings, and the log
+ */
+function licenseKeysIn (evidence) {
+  const keys = { given: [], sent: [] };
+  for (const store of storesOf(evidence)) {
+    for (const [key, value] of Object.entries(store)) {
+      const text = licenseKeyNames.includes(fieldName(key))
+        ? textOf(value)
+        : undefined;
+      if (text !== undefined && !blank.test(text)) {
+        const kind = requestPrefix.test(key) ? 'sent' : 'given';
+        keys[kind] = keys[kind].concat(hiding.licenseKeysOf(text));
+      }
+    }
+  }
+  keys.sent = keys.sent.slice(0, maxRequestLicenseKeys);
+  return keys;
 }
 
 /**
@@ -513,6 +548,7 @@ module.exports = {
   hidden,
   fieldName,
   secretsIn,
+  licenseKeysIn,
   secretsAmong,
   sealedResult,
   pageOf,
