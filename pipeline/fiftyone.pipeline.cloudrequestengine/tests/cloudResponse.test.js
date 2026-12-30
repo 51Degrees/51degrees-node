@@ -164,7 +164,6 @@ test('validate error handling JSON errors', async () => {
  */
 
 test('validate case when cloud unavailable', (done) => {
-  const SERVER_PORT = 3000;
   const errorMessage = 'Cloud server internal error';
 
   const server = http.createServer((req, res) => {
@@ -187,10 +186,10 @@ test('validate case when cloud unavailable', (done) => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify(error));
     });
-  }).listen(SERVER_PORT, () => {
+  }).listen(0, 'localhost', () => {
     const options = {
       hostname: 'localhost',
-      port: SERVER_PORT,
+      port: server.address().port,
       path: '/',
       method: 'GET'
     };
