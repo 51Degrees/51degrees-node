@@ -48,7 +48,7 @@ module.exports = {
   noDataRequestFailed: 'This is because an upstream cloud request failed, ' +
     'so no data was available to populate the property.',
   // warning message to be shown for conflicted evidences
-  evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
+  evidenceConflict: "WARNING: '%s' evidence conflicts with %s",
   // The error for an answer that is not JSON.
   answerNotJson: 'The cloud service gave an answer that is not JSON.',
   // Refused when the engine is built, each saying why the cloud service

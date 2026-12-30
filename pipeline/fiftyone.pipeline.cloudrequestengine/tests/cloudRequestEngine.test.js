@@ -230,11 +230,9 @@ each([
       if (shouldWarn === true) {
       // Verify warning is thrown.
         expect(warnings.length).toBe(1);
-        expect(warnings[0]).toContain(
+        expect(warnings[0]).toBe(
           util.format(errorMessages.evidenceConflict,
-            evidence1Parts[0],
-            evidence1Parts[1],
-            util.format('%s:%s', evidence2Parts[0], evidence2Parts[1])));
+            evidence1Parts[0], evidence2Parts[0]));
       } else {
         expect(warnings.length).toBe(0);
       }
