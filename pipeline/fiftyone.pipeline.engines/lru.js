@@ -48,6 +48,10 @@ class LRU {
   }
 
   write (key, value) {
+    // A limit below 1 holds nothing.
+    if (this.limit < 1) {
+      return;
+    }
     key = this.__convertKey(key);
     // A key holds one node, so writing a key already held replaces it.
     if (this.cache[key]) {
@@ -81,7 +85,7 @@ class LRU {
   }
 
   ensureLimit () {
-    if (this.size === this.limit) {
+    if (this.size >= this.limit) {
       this.remove(this.tail.key);
     }
   }

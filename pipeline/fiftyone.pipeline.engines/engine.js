@@ -33,6 +33,26 @@ const DataFileUpdateService = require('./dataFileUpdateService');
  */
 
 /**
+ * Logs an error of an engine's cache.
+ *
+ * @param {Engine} engine the engine
+ * @param {*} error the error
+ * @param {FlowData} flowData the flow data whose result was not stored
+ */
+const logCacheError = (engine, error, flowData) => {
+  try {
+    const text = `The result of '${engine.dataKey}' could not be stored in ` +
+      `the cache. ${error && error.stack ? error.stack : error}`;
+    // An earlier version of the core package has no textToLog.
+    engine._log('error', flowData.textToLog
+      ? flowData.textToLog(text, error, engine)
+      : `The result of '${engine.dataKey}' could not be stored in the cache.`);
+  } catch {
+    // An error from logging goes no further.
+  }
+};
+
+/**
  * An Engine is an extension of a FlowElement which adds
  * options such as restricting to a subset of properties
  * and a cache and the ability to load property data
@@ -182,16 +202,22 @@ class Engine extends FlowElement {
           // Data with a lazy property is cached once its tasks have given
           // their values, so a failed task is never served from the cache.
           // That includes a task that failed before processing returned.
+          // An error of the cache is logged.
           data.lazySettled().then(function (succeeded) {
             if (succeeded && engine.isCacheable(data)) {
-              engine.cache.put(key, data);
+              return engine.cache.put(key, data);
             }
-          });
+          }).catch((error) => logCacheError(engine, error, flowData));
         } else if (engine.isCacheable(data)) {
           // The cache shares the data with other requests, so it never
           // goes back to a pool.
           ElementDataPool.share(data);
-          engine.cache.put(key, data);
+          const stored = engine.cache.put(key, data);
+          // A cache can answer with a promise, whose error is logged.
+          if (stored && typeof stored.then === 'function') {
+            stored.then(undefined,
+              (error) => logCacheError(engine, error, flowData));
+          }
         }
       }
     });
