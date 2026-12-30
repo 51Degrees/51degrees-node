@@ -213,7 +213,7 @@ function componentResolver (
       return null;
     }
     const raw = get(source.prefix + '.' + name);
-    if (raw === undefined || raw === null) {
+    if (typeof raw !== 'string') {
       return null;
     }
     if (hasParameter(params, 'key')) {
@@ -235,7 +235,7 @@ function componentResolver (
     }
     let value = trimmed.get(name);
     if (value === undefined) {
-      value = trimWhitespace(String(raw));
+      value = trimWhitespace(raw);
       trimmed.set(name, value);
     }
     return value;
