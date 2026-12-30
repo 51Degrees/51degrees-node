@@ -43,6 +43,8 @@ const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetecti
 
 const fs = require('fs');
 const each = require('jest-each').default;
+require('../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
 
 const CSVDataFile = path.join(__dirname, '51Degrees.csv');
 const MobileUserAgent =

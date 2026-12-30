@@ -35,6 +35,12 @@
 
 const RequestClient = require('../requestClient');
 
+// These tests check what the service answers, not how fast, so each request
+// gets longer than the engine's 2 second default, which stays as it is for
+// customers. On 26 December 2026 the slowest of 60 answers from the staging
+// cloud took 0.64 seconds, on the runner the workflow uses.
+require('./liveCloud').raiseDefault(__dirname);
+
 // The CI-only name of the staging cloud's API base, ending /api/v4/.
 const ENDPOINT_NAME = 'CLOUD_STAGING_ENDPOINT';
 

@@ -37,6 +37,8 @@ const keyUtils = require(path.join(__dirname, '../../../../fiftyone.devicedetect
 
 // Load the example module
 const example = require(path.join(__dirname, '/gettingStarted.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 5);
 
 const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
 

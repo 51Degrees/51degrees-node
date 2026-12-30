@@ -40,6 +40,8 @@ const DeviceDetectionCloudPipelineBuilder =
 
 // Load the example module
 const example = require(path.join(__dirname, '/userAgentClientHintsWeb.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 8);
 
 // Each case runs the example with one key. A case whose key is not set is
 // skipped, and its name and a warning say which variable to set.
@@ -174,6 +176,6 @@ describe('Examples', () => {
             .toBe(true);
         }
       }
-    }, 10000);
+    });
   }
 });

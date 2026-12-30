@@ -41,6 +41,8 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 const OptionsExtension = shared.optionsExtension;
 const CloudRequestEngine =
   require51('fiftyone.pipeline.cloudrequestengine').CloudRequestEngine;
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 3);
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 

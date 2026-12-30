@@ -34,6 +34,8 @@ const IpIntelligenceCloudPipelineBuilder =
   require51('fiftyone.ipintelligence.cloud').IpIntelligenceCloudPipelineBuilder;
 const keyUtils = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).keyUtils;
 const tc = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).testConstants;
+require('../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 

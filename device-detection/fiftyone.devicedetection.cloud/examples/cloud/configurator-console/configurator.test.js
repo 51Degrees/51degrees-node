@@ -41,6 +41,8 @@ const CREATE_LINE = 'Some of these properties need a paid Resource Key. A ' +
   '?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
   '&utm_content=fiftyone.devicedetection.cloud-examples-cloud-' +
   'configurator-console-configurator.js&utm_term=paid-resource-key';
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
 
 const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
 

@@ -37,6 +37,7 @@ const {
 } = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
+const { limitLiveRequests } = require('./liveCloud');
 
 const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 
@@ -45,7 +46,7 @@ const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 const LEVELS = ['High', 'Medium', 'Low', 'Unknown'];
 
 describe('Human Confidence example against the staging cloud service', () => {
-  jest.setTimeout(30000);
+  limitLiveRequests(__dirname, 2);
 
   test('a call with the Resource Key alone gets a sealed result',
     async () => {

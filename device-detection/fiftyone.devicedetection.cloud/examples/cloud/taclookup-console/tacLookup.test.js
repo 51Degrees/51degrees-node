@@ -37,6 +37,8 @@ const OptionsExtension = shared.optionsExtension;
 
 const { checkHardwareLookupOutput } = require(
   path.join(__dirname, '..', '..', '..', 'tests', 'hardwareLookupOutput.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 4);
 
 const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
 

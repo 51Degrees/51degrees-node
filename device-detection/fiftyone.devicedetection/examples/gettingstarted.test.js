@@ -25,6 +25,8 @@
 // and with none it must say how to create a key.
 
 const childProcess = require('child_process');
+const { limitChild } =
+  require('../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud');
 
 const TIMEOUT_MS = 60000;
 // The name the example reads its resource key from, and the name the test
@@ -64,7 +66,7 @@ const answerTo = (output, question) => {
 
 describe('Examples', () => {
   test('cloud getting started', () => {
-    const env = Object.assign({}, process.env);
+    const env = limitChild(Object.assign({}, process.env));
     delete env.JEST_WORKER_ID;
     const key = process.env[TEST_KEY_NAME];
     delete env[EXAMPLE_KEY_NAME];
