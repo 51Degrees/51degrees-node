@@ -1690,8 +1690,11 @@ class CloudRequestEngine extends Engine {
    * @returns {string} the text to log
    */
   errorLogText (text, flowData, error, failed) {
-    return hiding.hiderOf(everyLicenseKey(this, flowData.pipeline),
-      everySecret(this, flowData), humanConfidence.hidden)(text);
+    const held = humanConfidence.licenseKeysIn(flowData.evidence);
+    return hiding.hiderOf(
+      everyLicenseKey(this, flowData.pipeline).concat(held.given),
+      everySecret(this, flowData).concat(held.sent),
+      humanConfidence.hidden)(text);
   }
 
   /**
@@ -1728,10 +1731,12 @@ class CloudRequestEngine extends Engine {
    * Key left out of each name and value.
    *
    * @param {*} headers the headers
+   * @param {string[]} [keys] what to hide for the License Keys, the engine's
+   * own by default
    * @returns {*} the headers without the key
    */
-  hideInHeaders (headers) {
-    if (this.licenseKey === '' || headers === null ||
+  hideInHeaders (headers, keys = licenseKeys(this)) {
+    if (keys.length === 0 || headers === null ||
       typeof headers !== 'object') {
       return headers;
     }
@@ -1739,7 +1744,7 @@ class CloudRequestEngine extends Engine {
     // nothing in it is hidden.
     const hide = (value) => {
       const text = String(value);
-      const shown = this.hideSecrets(text);
+      const shown = this.hideSecrets(text, [], keys);
       return shown === text ? value : shown;
     };
     return Object.fromEntries(Object.entries(headers).map(
@@ -1812,7 +1817,7 @@ class CloudRequestEngine extends Engine {
         this.hideSecrets(`Cloud service at '${url}' returned status code ` +
           `'${response.statusCode}', a redirect, which is not followed.`,
         withheld.concat(this.resourceKey), keys),
-        this.hideInHeaders(headers),
+        this.hideInHeaders(headers, keys),
         response.statusCode)];
     }
 
@@ -1823,7 +1828,7 @@ class CloudRequestEngine extends Engine {
     errors.forEach((errorText) => {
       cloudErrors.push(new CloudRequestError(
         this.hideSecrets(errorText, withheld, keys),
-        this.hideInHeaders(answer.headers),
+        this.hideInHeaders(answer.headers, keys),
         answer.statusCode));
     });
 
@@ -1842,7 +1847,7 @@ class CloudRequestEngine extends Engine {
       }
       cloudErrors.push(new CloudRequestError(
         this.hideSecrets(message, withheld, keys),
-        this.hideInHeaders(answer.headers),
+        this.hideInHeaders(answer.headers, keys),
         answer.statusCode));
     }
 
@@ -1999,8 +2004,11 @@ class CloudRequestEngine extends Engine {
     const accepted = sealed !== undefined && acceptsSealedResult(flowData);
     // These are left out of every message, as the License Key is.
     keepSecrets(this, flowData);
-    const withheld = everySecret(this, flowData);
-    const keys = everyLicenseKey(this, flowData.pipeline);
+    const held = humanConfidence.licenseKeysIn(flowData.evidence);
+    const own = everySecret(this, flowData);
+    const withheld = own.concat(held.sent);
+    const everyKey = everyLicenseKey(this, flowData.pipeline);
+    const keys = everyKey.concat(held.given);
     let transaction;
     if (accepted && this.licenseKey !== '') {
       transaction = transactionStores.get(this)
@@ -2094,7 +2102,14 @@ class CloudRequestEngine extends Engine {
           // For a request with any of these values, a null reason has the
           // same left out as a log entry of that request.
           if (answer !== undefined) {
-            const shown = nullReasonsWithout(withheld.concat(sent), keys)(body);
+            // The keys your code gave as Evidence are left out first, and
+            // the answer can still be stored.
+            const hidden = nullReasonsWithout(held.given, [])(body);
+            if (hidden !== body) {
+              body = hidden;
+              answer = JSON.parse(body);
+            }
+            const shown = nullReasonsWithout(own.concat(sent), everyKey)(body);
             if (shown !== body) {
               sentSecrets.add(flowData);
               body = shown;
