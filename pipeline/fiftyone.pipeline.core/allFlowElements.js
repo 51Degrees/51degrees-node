@@ -26,9 +26,10 @@
  */
 
 /**
- * Every element of a Pipeline, each once. A Pipeline made by hand, or by an
- * earlier version of this package, can have only flowElements, which holds
- * the last of the elements that share a data key.
+ * Every element of a Pipeline, each once. A Pipeline from an earlier version of
+ * this package, or an object used in place of one, has no such list. Its
+ * flowElements are used then, which hold the last of the elements that share a
+ * data key.
  *
  * @param {Pipeline} pipeline the Pipeline
  * @returns {ReadonlyArray<FlowElement>} the elements

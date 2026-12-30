@@ -94,7 +94,9 @@ $failed = @()
 # Cloud example. It reads its resource key from _51DEGREES_RESOURCE_KEY, as
 # a person running it sets it, so that is set for this run to the key the
 # tests use. It calls the cloud service _51DEGREES_CLOUD_ENDPOINT names, or
-# the public one when that is not set.
+# the public one when that is not set. Each of its requests gets the time limit
+# of the live tests, and not the engine's default.
+$liveCloud = "$PSScriptRoot/../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloudChild.js".Replace('\', '/')
 if ($env:_51DEGREES_RESOURCE_KEY_BESPOKE) {
     try {
         Invoke-ContractTests `
@@ -103,6 +105,7 @@ if ($env:_51DEGREES_RESOURCE_KEY_BESPOKE) {
         -Port 8096 `
         -Environment @{
             '_51DEGREES_RESOURCE_KEY' = $env:_51DEGREES_RESOURCE_KEY_BESPOKE
+            'NODE_OPTIONS' = "$env:NODE_OPTIONS --require `"$liveCloud`"".Trim()
         }
     } catch { $failed += 'cloud' }
 } else {
