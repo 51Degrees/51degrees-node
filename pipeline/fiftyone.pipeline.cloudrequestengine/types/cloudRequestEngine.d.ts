@@ -240,9 +240,11 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * Key left out of each name and value.
      *
      * @param {*} headers the headers
+     * @param {string[]} [keys] what to hide for the License Keys, the engine's
+     * own by default
      * @returns {*} the headers without the key
      */
-    hideInHeaders(headers: any): any;
+    hideInHeaders(headers: any, keys?: string[]): any;
     /**
      * Logs each entry of the warnings array of a cloud response as a warning,
      * with the License Key left out, because the cloud's text can name the
