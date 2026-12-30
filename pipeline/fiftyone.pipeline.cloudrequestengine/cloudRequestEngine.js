@@ -58,12 +58,6 @@ const reservedFields = [
 // an ordinary call.
 const transactionFields = ['transaction', 'challenge'];
 
-// Names whose values are never written to a log entry: the sealed Human
-// Confidence result, the transaction and the License Key.
-const secretFields = [
-  'humanconfidence', 'transaction', 'challenge', 'license', 'licence'
-];
-
 // The transactions each engine has given to pages, kept where no consumer
 // can read them.
 const transactionStores = new WeakMap();
@@ -2387,35 +2381,19 @@ class CloudRequestEngine extends Engine {
         queryData[suffix] = evidenceValue;
       } else {
         // If the queryParameter exists already.
-        // Get the conflicting pieces of evidence and then log a
-        // warning, if the evidence prefix is not query. Otherwise a
-        // warning is not needed as query evidence is expected
+        // Get the keys of the conflicting pieces of evidence and then log
+        // a warning that names them, if the evidence prefix is not query.
+        // Otherwise a warning is not needed as query evidence is expected
         // to overwrite any existing evidence with the same suffix.
         if (prefix.toLowerCase() !== 'query') {
-          const conflicts = {};
-          for (const [key, value] of Object.entries(allEvidence)) {
-            if (key.toLowerCase() !== evidenceKey.toLowerCase() &&
-              key.toLowerCase().includes(lowerSuffix)) {
-              conflicts[key] = shownValue(key, value);
-            }
-          }
-
-          let conflictStr = '';
-          for (const [key, value] of Object.entries(conflicts)) {
-            if (conflictStr.length > 0) {
-              conflictStr += ', ';
-            }
-            conflictStr += util.format('%s:%s', key, value);
-          }
+          const conflicts = Object.keys(allEvidence).filter((key) =>
+            key.toLowerCase() !== evidenceKey.toLowerCase() &&
+            key.toLowerCase().includes(lowerSuffix));
 
           const warningMessage = util.format(
             errorMessages.evidenceConflict,
             evidenceKey,
-            shownValue(evidenceKey, evidenceValue),
-            conflictStr);
-          // A value under any other name may still be the sealed result,
-          // the transaction or the License Key, so each is left out by its
-          // value as well.
+            conflicts.join(', '));
           flowData.pipeline.log('warn',
             this.errorLogText(warningMessage, flowData));
         }
@@ -2474,18 +2452,6 @@ class CloudRequestEngine extends Engine {
   hasKeyPrefix (itemKey, prefix) {
     return itemKey.toLowerCase().startsWith(prefix.toLowerCase() + '.');
   }
-}
-
-/**
- * The value of an evidence key as a log entry shows it. A sealed Human
- * Confidence result, a transaction and a License Key are never shown.
- *
- * @param {string} key the evidence key
- * @param {*} value its value
- * @returns {*} the value, or a placeholder for one that is never shown
- */
-function shownValue (key, value) {
-  return secretFields.includes(fieldName(key)) ? humanConfidence.hidden : value;
 }
 
 /**

@@ -1801,13 +1801,16 @@ describe('the sealed result, the transaction and the License Key', () => {
     const logs = [];
     pipeline.on('warn', (entry) => logs.push(entry));
     await run(pipeline, {
-      'header.k': key, 'server.k': key, 'query.transaction': 'Q'
+      [`header.k-${key}`]: 'first',
+      [`server.k-${key}`]: 'second',
+      'query.transaction': 'Q'
     });
     const warnings = logs.filter((log) => /conflicts with/.test(String(log)));
     expect(warnings).toHaveLength(2);
     for (const warning of warnings) {
-      expect(warning).toContain('[hidden]');
-      expect(warning).not.toMatch(/NDKEY|5678/);
+      expect(warning).toBe(
+        "WARNING: 'header.k-[hidden]' evidence conflicts with " +
+        'server.k-[hidden]');
     }
   });
 
