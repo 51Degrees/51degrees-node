@@ -20,11 +20,21 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
 const { performance } = require('perf_hooks');
 const engines = require('fiftyone.pipeline.engines');
 
 const Tracker = engines.Tracker;
 const LRU = engines.Lru;
+
+/**
+ * The key an entry is held under, being a digest of the evidence.
+ *
+ * @param {object} cacheKey key value store of evidence
+ * @returns {string} the digest
+ */
+const digestOf = (cacheKey) => crypto.createHash('sha256')
+  .update(JSON.stringify(cacheKey)).digest('base64');
 
 /**
  * The ShareUsageTracker is used by the ShareUsageElement to determine
@@ -75,7 +85,7 @@ class ShareUsageTracker extends Tracker {
    * @returns {*} value stored in cache
    **/
   get (cacheKey) {
-    return this.cache.read(cacheKey);
+    return this.cache.read(digestOf(cacheKey));
   }
 
   /**
@@ -85,7 +95,7 @@ class ShareUsageTracker extends Tracker {
    * to place in cache
    **/
   put (cacheKey) {
-    this.cache.write(cacheKey, performance.now());
+    this.cache.write(digestOf(cacheKey), performance.now());
   }
 }
 

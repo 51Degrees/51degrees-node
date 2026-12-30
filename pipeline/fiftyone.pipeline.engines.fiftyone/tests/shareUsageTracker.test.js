@@ -108,3 +108,11 @@ test.each([
     expect(shareAt(tracker, 'a', INTERVAL_MILLISECONDS - 1)).toBe(false);
     expect(shareAt(tracker, 'a', INTERVAL_MILLISECONDS)).toBe(true);
   });
+
+test('share usage tracker - evidence is matched on its keys and values', () => {
+  const tracker = new ShareUsageTracker({ interval: INTERVAL_MILLISECONDS });
+  expect(shareAt(tracker, { a: '1', b: '2' }, 0)).toBe(true);
+  expect(shareAt(tracker, { a: '1', b: '2' }, 1)).toBe(false);
+  expect(shareAt(tracker, { a: '1', b: '3' }, 1)).toBe(true);
+  expect(shareAt(tracker, { a: '1' }, 1)).toBe(true);
+});

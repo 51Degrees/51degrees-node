@@ -61,7 +61,10 @@ declare class ShareUsage extends ShareUsage_base {
      * true.
      * @param {number} options.maximumQueueSize The most entries held while
      * waiting to be sent. When the queue is full, new entries are dropped. The
-     * default is 1000, or ten times requestedPackageSize if that is larger.
+     * default is 1000, or ten times requestedPackageSize if that is larger. The
+     * queue is also full when its entries hold 64 Mi characters together, or
+     * 8,192 for each entry it may hold if that is more, up to 256 million. An
+     * entry longer than that divided by requestedPackageSize is dropped.
      * @param {number} options.requestTimeout The time in milliseconds to wait
      * for the service to answer before the send counts as failed. 60000 by
      * default.
@@ -109,8 +112,11 @@ declare class ShareUsage extends ShareUsage_base {
     requestedPackageSize: number;
     sharePercentage: number;
     shareData: any[];
+    queuedCharacters: number;
     dropped: number;
     maximumQueueSize: number;
+    maximumQueueCharacters: number;
+    maximumEntryCharacters: number;
     requestTimeout: number;
     backOff: ShareUsageBackOff;
     sending: boolean;
@@ -177,6 +183,13 @@ declare class ShareUsage extends ShareUsage_base {
      * evidence in FlowData (filtered by the ShareUsageEvidenceKeyFilter)
      */
     addToShareUsage(data: object): void;
+    /**
+     * Counts an entry that is dropped, and logs the first and then one in every
+     * QUEUE_FULL_LOG_EVERY.
+     *
+     * @param {string} reason why the entry is dropped
+     */
+    drop(reason?: string): void;
     /**
      * Internal method to start sending the share usage bundle to the 51Degrees
      * servers. Nothing starts if a message is already being sent, if fewer

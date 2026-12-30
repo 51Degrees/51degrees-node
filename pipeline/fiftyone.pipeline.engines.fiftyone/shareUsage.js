@@ -76,6 +76,15 @@ const PACKAGE_SIZE_DEFAULT = 50;
 const MAX_QUEUE_SIZE_DEFAULT = 1000;
 
 /**
+ * The most characters the entries waiting to be sent hold together, or
+ * QUEUE_CHARACTERS_PER_ENTRY for each entry the queue may hold where that is
+ * more, up to QUEUE_CHARACTERS_LIMIT.
+ */
+const QUEUE_CHARACTERS_DEFAULT = 64 * 1024 * 1024;
+const QUEUE_CHARACTERS_PER_ENTRY = 8 * 1024;
+const QUEUE_CHARACTERS_LIMIT = 256 * 1000 * 1000;
+
+/**
  * While the queue is full, a message is logged for the first entry dropped
  * and then once for every this many more, never one for each entry.
  */
@@ -169,7 +178,10 @@ class ShareUsage extends Engine {
    * true.
    * @param {number} options.maximumQueueSize The most entries held while
    * waiting to be sent. When the queue is full, new entries are dropped. The
-   * default is 1000, or ten times requestedPackageSize if that is larger.
+   * default is 1000, or ten times requestedPackageSize if that is larger. The
+   * queue is also full when its entries hold 64 Mi characters together, or
+   * 8,192 for each entry it may hold if that is more, up to 256 million. An
+   * entry longer than that divided by requestedPackageSize is dropped.
    * @param {number} options.requestTimeout The time in milliseconds to wait
    * for the service to answer before the send counts as failed. 60000 by
    * default.
@@ -256,7 +268,10 @@ class ShareUsage extends Engine {
     // The entries waiting to be sent, oldest first.
     this.shareData = [];
 
-    // The entries dropped since the queue last had room.
+    // The characters the entries waiting to be sent hold together.
+    this.queuedCharacters = 0;
+
+    // The entries dropped since any were last taken from the queue.
     this.dropped = 0;
 
     this.maximumQueueSize = maximumQueueSize === undefined
@@ -266,6 +281,15 @@ class ShareUsage extends Engine {
       throw new RangeError(
         'maximumQueueSize cannot be smaller than requestedPackageSize.');
     }
+
+    this.maximumQueueCharacters = Math.min(QUEUE_CHARACTERS_LIMIT,
+      Math.max(QUEUE_CHARACTERS_DEFAULT,
+        QUEUE_CHARACTERS_PER_ENTRY * this.maximumQueueSize));
+
+    // The most characters in one entry, being its share of the queue when
+    // the queue has just enough entries for a message.
+    this.maximumEntryCharacters = Math.floor(
+      this.maximumQueueCharacters / this.requestedPackageSize);
 
     this.requestTimeout = requestTimeout;
 
@@ -534,16 +558,9 @@ class ShareUsage extends Engine {
   addToShareUsage (data) {
     // When the queue is full, the newest entries are dropped.
     if (this.shareData.length >= this.maximumQueueSize) {
-      this.dropped++;
-      if (this.dropped === 1 || this.dropped % QUEUE_FULL_LOG_EVERY === 0) {
-        warn(this, 'The usage sharing queue is full at ' +
-          `${this.maximumQueueSize} entries, so usage data is being ` +
-          `dropped. ${this.dropped} entries have been dropped since the ` +
-          'queue last had room.');
-      }
+      this.drop();
       return;
     }
-    this.dropped = 0;
 
     let xml = '';
 
@@ -570,7 +587,6 @@ class ShareUsage extends Engine {
     if (this.invariantWrittenAt === null ||
       now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
       invariant = this.getConstantXml();
-      this.invariantWrittenAt = now;
     }
     const server = invariant.indexOf('<ServerIP>');
     const split = server < 0 ? invariant.length : server;
@@ -615,9 +631,42 @@ class ShareUsage extends Engine {
 
     xml += '</Device>';
 
-    this.shareData.push(xml);
+    if (this.shareData.length === 0) {
+      this.queuedCharacters = 0;
+    }
+    if (xml.length > this.maximumEntryCharacters) {
+      this.drop('A usage sharing entry is longer than the ' +
+        `${this.maximumEntryCharacters} characters allowed`);
+      return;
+    }
+    if (this.queuedCharacters + xml.length > this.maximumQueueCharacters) {
+      this.drop();
+      return;
+    }
+    this.queuedCharacters += xml.length;
+    // Held as one piece of text, not the pieces it was built from.
+    this.shareData.push(Buffer.from(xml, 'utf8').toString('utf8'));
+    if (invariant !== '') {
+      this.invariantWrittenAt = now;
+    }
 
     this.sendShareUsage();
+  }
+
+  /**
+   * Counts an entry that is dropped, and logs the first and then one in every
+   * QUEUE_FULL_LOG_EVERY.
+   *
+   * @param {string} reason why the entry is dropped
+   */
+  drop (reason = 'The usage sharing queue is full at ' +
+    `${this.shareData.length} entries`) {
+    this.dropped++;
+    if (this.dropped === 1 || this.dropped % QUEUE_FULL_LOG_EVERY === 0) {
+      warn(this, `${reason}, so usage data is being dropped. ` +
+        `${this.dropped} entries have been dropped since a message was last ` +
+        'taken from the queue.');
+    }
   }
 
   /**
@@ -667,8 +716,11 @@ class ShareUsage extends Engine {
    */
   sendNext () {
     const shareData = this.shareData.splice(0, 2 * this.requestedPackageSize);
-    const data = `<Devices>${shareData.join('')}</Devices>`;
-    this.post(data, accepted => {
+    for (const entry of shareData) {
+      this.queuedCharacters -= entry.length;
+    }
+    this.dropped = 0;
+    const done = accepted => {
       let pause = 0;
       if (accepted) {
         if (this.backOff.succeeded()) {
@@ -689,7 +741,17 @@ class ShareUsage extends Engine {
         return;
       }
       this.sendNext();
-    });
+    };
+    // An error here counts as a failed send.
+    let data;
+    try {
+      data = `<Devices>${shareData.join('')}</Devices>`;
+    } catch (e) {
+      warn(this, e);
+      done(false);
+      return;
+    }
+    this.post(data, done);
   }
 
   /**
@@ -718,7 +780,7 @@ class ShareUsage extends Engine {
       timeout: this.requestTimeout
     };
 
-    zlib.gzip(data, function (err, buffer) {
+    const send = function (err, buffer) {
       if (err) {
         warn(usageEngine, err);
         finish(false);
@@ -767,7 +829,13 @@ class ShareUsage extends Engine {
         warn(usageEngine, e);
         finish(false);
       }
-    });
+    };
+    try {
+      zlib.gzip(data, send);
+    } catch (e) {
+      warn(this, e);
+      finish(false);
+    }
   }
 
   /**
@@ -832,18 +900,13 @@ function serverAddress () {
 }
 
 /**
- * Whether a character is allowed in XML 1.0, which allows tab, line feed,
+ * The characters that are written another way, being the special characters
+ * of XML and every one that XML 1.0 does not allow. It allows tab, line feed,
  * carriage return, and the ranges U+0020 to U+D7FF, U+E000 to U+FFFD and
  * U+10000 to U+10FFFF.
- *
- * @param {number} code the UTF-16 code unit
- * @returns {boolean} true if the character is allowed
  */
-function isValidXmlChar (code) {
-  return code === 0x9 || code === 0xA || code === 0xD ||
-    (code >= 0x20 && code <= 0xD7FF) ||
-    (code >= 0xE000 && code <= 0xFFFD);
-}
+const REPLACED_CHARS =
+  /[&"'<>]|[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 
 /**
  * Prepares a value for the XML. A value that is not a string is written as
@@ -867,21 +930,14 @@ class ReplacedString {
         value = points.slice(0, SHARE_USAGE_MAX_EVIDENCE_CODE_POINTS)
           .join('');
       }
-      for (let i = 0; i < value.length; i++) {
-        const code = value.charCodeAt(i);
-        if (code >= 0xD800 && code <= 0xDBFF &&
-          i + 1 < value.length &&
-          value.charCodeAt(i + 1) >= 0xDC00 &&
-          value.charCodeAt(i + 1) <= 0xDFFF) {
-          this.result += value.substring(i, i + 2);
-          i++;
-        } else if (isValidXmlChar(code)) {
-          this.result += ESCAPED_CHARS[value[i]] || value[i];
-        } else {
-          this.result += '\\x' + code.toString(16).padStart(4, '0');
-          this.escaped = true;
+      this.result = value.replace(REPLACED_CHARS, (char) => {
+        const known = ESCAPED_CHARS[char];
+        if (known !== undefined) {
+          return known;
         }
-      }
+        this.escaped = true;
+        return '\\x' + char.charCodeAt(0).toString(16).padStart(4, '0');
+      });
     }
   }
 }
