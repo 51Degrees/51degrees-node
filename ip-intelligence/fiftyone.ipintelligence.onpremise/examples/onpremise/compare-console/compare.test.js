@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const { execFile } = require('child_process');
+const { once } = require('events');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -66,22 +67,29 @@ const getEvidenceFilePath = function () {
 };
 
 describe('Examples', () => {
-  // Ends an example that is still running when the test has reached its limit.
-  afterEach(() => example && example.kill());
+  let folder;
+
+  beforeEach(() => {
+    folder = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
+  });
+
+  // Ends an example that is still running when the test has reached its limit,
+  // and waits for it to let go of its files before the folder is removed.
+  afterEach(async () => {
+    if (example && example.exitCode === null && example.signalCode === null) {
+      const ended = once(example, 'exit');
+      example.kill();
+      await ended;
+    }
+    fs.rmSync(folder, { recursive: true, force: true });
+  });
 
   test('onpremise compare', async () => {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'compare-'));
     const outputFile = path.join(folder, 'compare-output.csv');
-    let stdout;
-    let lines;
-    try {
-      // CI holds the whole file in memory, and LowMemory is about 3x slower.
-      stdout = await runExample(getTestDataFile(), getEvidenceFilePath(),
-        outputFile, 'MaxPerformance');
-      lines = fs.readFileSync(outputFile, 'utf8').trim().split('\n');
-    } finally {
-      fs.rmSync(folder, { recursive: true, force: true });
-    }
+    // CI holds the whole file in memory, and LowMemory is about 3x slower.
+    const stdout = await runExample(getTestDataFile(), getEvidenceFilePath(),
+      outputFile, 'MaxPerformance');
+    const lines = fs.readFileSync(outputFile, 'utf8').trim().split('\n');
     // The free data file has no locations to compare.
     if (stdout.includes('Output written to')) {
       expect(lines[0].split(',').slice(-RESULT_FIELDS.length))
