@@ -32,7 +32,7 @@
  * - [fiftyone.devicedetection.onpremise](https://www.npmjs.com/package/fiftyone.devicedetection.onpremise)
  */
 
-import { DeviceDetectionOnPremisePipelineBuilder } from '../../../';
+import { DeviceDetectionOnPremisePipelineBuilder } from 'fiftyone.devicedetection.onpremise';
 import { dataExtension, exampleConstants } from '../../../../fiftyone.devicedetection.shared';
 import * as fiftyone from 'fiftyone.pipeline.core';
 import { ExampleUtils as _eu, NEEDS_ENTERPRISE } from '../exampleUtils';

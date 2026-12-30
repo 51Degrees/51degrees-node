@@ -25,9 +25,10 @@
 // product (cloud-aspect-engine.md, Accepted Evidence and Start-up activity).
 
 const exported = require('..');
-const core = require('../../pipeline/fiftyone.pipeline.core');
-const { CloudRequestEngine } =
-  require('../../pipeline/fiftyone.pipeline.cloudrequestengine');
+// By name, as the package itself loads them, so there's one copy of each where
+// the packages are installed.
+const core = require('fiftyone.pipeline.core');
+const { CloudRequestEngine } = require('fiftyone.pipeline.cloudrequestengine');
 const MockRequestClient = require(
   '../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/classes/mockRequestClient');
 const { elementNames, expectContract } =

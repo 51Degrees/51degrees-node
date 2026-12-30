@@ -25,7 +25,7 @@
 // populates, and the string Data Key its Element Data is found under. Each
 // package's own elementContract.test.js calls these for its elements.
 
-const core = require('../../fiftyone.pipeline.core');
+const core = require('fiftyone.pipeline.core');
 
 /**
  * The names of a package's exports that are Flow Elements.
