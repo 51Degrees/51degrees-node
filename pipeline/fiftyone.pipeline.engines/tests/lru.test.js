@@ -67,3 +67,21 @@ test('a full cache whose keys are rewritten keeps working', () => {
     expect(Object.keys(lru.cache).sort()).toEqual(listed(lru).sort());
   }
 });
+
+test('a limit below 1 holds nothing', () => {
+  for (const limit of [0, -1]) {
+    const lru = new LRU(limit);
+    lru.write('a', 1);
+    expect(lru.size).toBe(0);
+    expect(lru.read('a')).toBeNull();
+    expect(listed(lru)).toEqual([]);
+  }
+});
+
+test('a limit given as text is kept to', () => {
+  const lru = new LRU('3');
+  for (const key of ['a', 'b', 'c', 'd']) {
+    lru.write(key, 1);
+  }
+  expect(listed(lru)).toEqual(['d', 'c', 'b']);
+});
