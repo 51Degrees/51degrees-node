@@ -147,6 +147,67 @@ describe('The HTTPS client against the real request', () => {
   });
 });
 
+// The pieces of a body, each of `size` bytes but the last, which has the rest.
+const inPieces = (body, size) => {
+  const pieces = [];
+  for (let start = 0; start < body.length; start += size) {
+    pieces.push(body.subarray(start, start + size));
+  }
+  return pieces;
+};
+
+// The body the client reads where a response comes in these pieces.
+const bodyOf = async (chunks, maxResponseBytes) =>
+  (await createHttpsClient({ request: fakeRequest({ chunks }) })
+    .get({ ...GET, maxResponseBytes })).body;
+
+describe('The body of a response', () => {
+  // Characters of one, two, three and four bytes in UTF-8.
+  const text = 'a\u00e9\u20ac\u{1f511}'.repeat(500);
+  const body = Buffer.from(text);
+
+  test.each([7, 16, 256, 4999, 5000, 16384])(
+    'is the same in equal pieces (case %#)', async (size) => {
+      const read = await bodyOf(inPieces(body, size), 8192);
+      expect(read.equals(body)).toBe(true);
+      expect(read.toString('utf8')).toBe(text);
+    });
+
+  test('is the same in pieces of mixed sizes, some of them empty', async () => {
+    const chunks = [
+      body.subarray(0, 1), Buffer.alloc(0), body.subarray(1, 3000),
+      body.subarray(3000, 3001), body.subarray(3001), Buffer.alloc(0)
+    ];
+    expect((await bodyOf(chunks, 8192)).equals(body)).toBe(true);
+  });
+
+  test.each([999, 5000])(
+    'is read whole at exactly the limit (case %#)',
+    async (size) => {
+      const read = await bodyOf(inPieces(body, size), body.length);
+      expect(read.equals(body)).toBe(true);
+    });
+
+  test.each([999, 5000])(
+    'is given with the piece that takes it over the limit (case %#)',
+    async (size) => {
+      const read = await bodyOf(inPieces(body, size), body.length - 1);
+      expect(read.equals(body)).toBe(true);
+    });
+
+  test('is given up to the piece that takes it over the limit', async () => {
+    const read = await bodyOf(inPieces(body, 60), 100);
+    expect(read.equals(body.subarray(0, 120))).toBe(true);
+  });
+
+  test.each([[[]], [[Buffer.alloc(0)]]])(
+    'is empty where nothing was sent', async (chunks) => {
+      const read = await bodyOf(chunks, 100);
+      expect(Buffer.isBuffer(read)).toBe(true);
+      expect(read.length).toBe(0);
+    });
+});
+
 describe('The HTTPS client', () => {
   test('reads a normal response', async () => {
     const client = createHttpsClient({
