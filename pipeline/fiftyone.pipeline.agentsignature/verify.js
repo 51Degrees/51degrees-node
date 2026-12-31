@@ -34,6 +34,12 @@ const HMAC_SHA256 = 'hmac-sha256';
 const MIN_RSA_MODULUS_BITS = 2048;
 const MAX_RSA_MODULUS_BITS = 8192;
 
+// The public exponents of an RSA key that is verified:
+// an odd value from 3 to 2^31 - 1, written in at most four bytes.
+const MIN_RSA_EXPONENT = 3;
+const MAX_RSA_EXPONENT = 2147483647;
+const MAX_RSA_EXPONENT_BYTES = 4;
+
 // The length of each coordinate of a P-256 key, in bytes.
 const P256_COORDINATE_BYTES = 32;
 
@@ -194,6 +200,24 @@ function isRsaModulus (value) {
 }
 
 /**
+ * Whether the public exponent of an RSA key is one the element accepts, which
+ * is an odd value from 3 to 2^31 - 1, written in one to four bytes.
+ *
+ * @param {string} value The base64url text of the public exponent.
+ * @returns {boolean} Whether the public exponent is accepted.
+ */
+function isRsaExponent (value) {
+  const bytes = Buffer.from(value, 'base64url');
+  if (bytes.length === 0 || bytes.length > MAX_RSA_EXPONENT_BYTES) {
+    return false;
+  }
+  const exponent = bytes.readUIntBE(0, bytes.length);
+  return exponent % 2 === 1 &&
+    exponent >= MIN_RSA_EXPONENT &&
+    exponent <= MAX_RSA_EXPONENT;
+}
+
+/**
  * Whether `signature` is a valid `algorithm` signature of `base` under `jwk`.
  * False for any failure, including a key that cannot be read, because a
  * signature that cannot be checked has not been checked.
@@ -227,8 +251,9 @@ function verify (algorithm, base, signature, jwk) {
       case RSA_PSS_SHA512:
         // RFC 9421 section 3.3.1: SHA-512 for the hash and the MGF1, and a
         // salt the length of the hash. The key must be RSA, and of a size
-        // that is verified.
+        // and with a public exponent that are verified.
         if (jwk.kty !== 'RSA' || !isRsaModulus(jwk.n) ||
+            !isRsaExponent(jwk.e) ||
             modulusLength(key) < MIN_RSA_MODULUS_BITS ||
             modulusLength(key) > MAX_RSA_MODULUS_BITS) {
           return false;

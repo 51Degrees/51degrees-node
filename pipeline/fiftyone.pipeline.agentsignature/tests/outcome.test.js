@@ -261,6 +261,67 @@ describe('Directory and key outcomes', () => {
   });
 });
 
+describe('The public exponent of an RSA key', () => {
+  const { buildSignatureBase, componentResolver, asciiBytes } =
+    require('../signatureBase');
+  const { tryBuildCandidates } = require('../signatureInput');
+  const { tryParseDictionary } = require('../structuredFieldParser');
+
+  // A key with the exponent, and a request signed with it that names it.
+  const signedWith = (kid, publicExponent) => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa',
+      { modulusLength: 2048, publicExponent });
+    const inputText = input(
+      '"@authority" "@method" "@path" "signature-agent";key="agent1"',
+      `created=1735689600;expires=4889289600;keyid="${kid}";` +
+      'alg="rsa-pss-sha512";tag="web-bot-auth"');
+    // The base does not hold the signature, so any will do to build it.
+    const candidate = tryBuildCandidates(
+      tryParseDictionary(inputText).value,
+      tryParseDictionary(SIGNATURE).value).value[0];
+    const base = buildSignatureBase(candidate, componentResolver(
+      (key) => PARITY_EVIDENCE[key], HEADER_SOURCE, 'https'));
+    const signature = crypto.sign('sha512', asciiBytes(base.text), {
+      key: privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+    return {
+      jwk: { ...publicKey.export({ format: 'jwk' }), kid },
+      request: {
+        inputText,
+        signatureText: `sig1=:${signature.toString('base64')}:`
+      }
+    };
+  };
+  const accepted = signedWith('accepted', 65537);
+  const notAccepted = signedWith('not-accepted', 2147483649);
+  const read = ({ request }, ...keys) => evaluate(ctx({
+    ...request,
+    cache: okCache(JSON.stringify({ keys: keys.map(({ jwk }) => jwk) }))
+  }));
+
+  test('a key with 65537 is Verified', async () => {
+    const outcome = await read(accepted, accepted);
+    expect(outcome.status).toBe('Verified');
+    expect(outcome.reason).toBe('Verified');
+  });
+
+  test('a key with an exponent not accepted is SignatureMismatch', async () => {
+    const outcome = await read(notAccepted, notAccepted);
+    expect(outcome.status).toBe('Invalid');
+    expect(outcome.reason).toBe('SignatureMismatch');
+    expect(outcome.algorithm).toBe('rsa-pss-sha512');
+  });
+
+  test('the other key of the same directory is still Verified', async () => {
+    const outcome = await read(accepted, notAccepted, accepted);
+    expect(outcome.status).toBe('Verified');
+    expect((await read(notAccepted, notAccepted, accepted)).reason)
+      .toBe('SignatureMismatch');
+  });
+});
+
 describe('Card properties', () => {
   const CARD = {
     clientName: 'Agent',
