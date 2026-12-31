@@ -1,7 +1,7 @@
 /**
  * The key directory cache. It is bounded by the number of directories and by
- * the bytes they take, dropping the least recently used to keep within both. It
- * ages entries itself so a stale directory keeps answering whilst a fresh copy
+ * the bytes they take, dropping some to keep within both, in the order `spare`
+ * gives. It ages entries itself so a stale directory keeps answering whilst a fresh copy
  * is fetched.
  * A failed fetch is remembered for the shorter negative lifetime, and keys
  * already held answer for at most one further lifetime, whether refreshes keep
@@ -28,6 +28,8 @@ export class DirectoryCache {
      * @param {object} options.times The cache periods, all in milliseconds:
      * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
      * @param {number} [options.maxFetchesRunning] The most fetches run at once.
+     * @param {number} [options.maxFetchesPerSecond] The most that start in a
+     * second, once as many as may run at once have started.
      */
     constructor(options: {
         fetcher: object;
@@ -38,6 +40,7 @@ export class DirectoryCache {
         fetchBytes?: number;
         times: object;
         maxFetchesRunning?: number;
+        maxFetchesPerSecond?: number;
     });
     fetcher: object;
     clock: Function;
@@ -47,7 +50,16 @@ export class DirectoryCache {
     fetchBytes: number;
     times: object;
     maxFetchesRunning: number;
+    maxFetchesPerSecond: number;
     slots: Map<any, any>;
+    withoutKeys: Set<any>;
+    withKeys: Set<any>;
+    sites: Map<any, any>;
+    places: Set<any>;
+    starts: any;
+    startsAt: number;
+    startsBySite: Map<any, any>;
+    secondAt: number;
     heldBytes: number;
     running: number;
     /**
@@ -78,24 +90,52 @@ export class DirectoryCache {
      */
     slot(url: string, agentType: string): Slot;
     /**
+     * Add a slot to the most recently used end of the slots it belongs with.
+     *
+     * @param {Slot} slot A slot in the map.
+     */
+    joinQueue(slot: Slot): void;
+    /**
+     * Take a slot out of the slots it is with. Its counted bytes and whether it
+     * has given keys are as they were when it joined them.
+     *
+     * @param {Slot} slot A slot in the map.
+     */
+    leaveQueue(slot: Slot): void;
+    /**
+     * The slot to drop to make room for another. Addresses that have given no
+     * keys go first where they have more than their share of the slots, and of
+     * those one whose fetch has ended. Then a site with more than its share of the
+     * directories gives up one of its own for its own. Otherwise it is the one used
+     * least recently of those that have given keys.
+     *
+     * @param {Slot} slot The slot to make room for, which is the last choice.
+     * @param {boolean} keepsFetching Whether a slot with a fetch running and no
+     * directory read yet is passed over.
+     * @returns {Slot|undefined} The slot to drop, if there is one.
+     */
+    spare(slot: Slot, keepsFetching: boolean): Slot | undefined;
+    /**
      * Take a slot out of the cache, with the bytes counted for it.
      *
      * @param {Slot} slot A slot in the map.
      */
     drop(slot: Slot): void;
     /**
-     * Drop the least recently used slots until the rest, with the fetches that
-     * are running, are within the bytes allowed. The fetches count for no more
-     * than half of them, so there is always room to hold directories. A slot
-     * with a fetch running and no directory read yet is passed over, so requests
-     * for its address share the one fetch.
+     * Drop slots until the rest, with the fetches that are running, are within
+     * the bytes allowed. The fetches count for no more than half of them, so there
+     * is always room to hold directories. A slot with a fetch running and no
+     * directory read yet is passed over, so requests for its address share the one
+     * fetch.
+     *
+     * @param {Slot} slot The slot the room is for, which is the last choice.
      */
-    trim(): void;
+    trim(slot: Slot): void;
     /**
      * Give a slot the result of its fetch, and count what it now holds. A slot
      * that takes more than half of `maxBytes`, the least that `trim` allows, is
-     * dropped, and otherwise the least recently used are. One dropped while its
-     * fetch ran is not put back.
+     * dropped, and otherwise `trim` chooses. One dropped while its fetch ran is
+     * not put back.
      *
      * @param {Slot} slot The slot the fetch was for.
      * @param {object} entry The directory entry.
@@ -103,9 +143,24 @@ export class DirectoryCache {
      */
     finish(slot: Slot, entry: object): object;
     /**
+     * Whether a fetch for a site may start now. When fewer are left, a site that
+     * has had its share waits, so the rest are there for other sites.
+     *
+     * @param {string} site The site the fetch is for.
+     * @returns {boolean} Whether it may, in which case it is counted.
+     */
+    mayStart(site: string): boolean;
+    /**
+     * End a running fetch where there is no place for another. It is the one
+     * started first of the site with the most, where that has more than its share,
+     * and otherwise the one started first of all.
+     */
+    makePlace(): void;
+    /**
      * Fetch one directory, taking one of the places among the fetches allowed to
-     * run at once. A fetch that cannot start is a failure dated the earliest
-     * time there is, so the next request tries again.
+     * run at once, or the place of one that is ended, as makePlace does. A fetch
+     * that was ended, or that cannot start, is a failure dated the earliest time
+     * there is, so the next request tries again.
      *
      * @param {Slot} slot The slot the fetch is for.
      * @param {string} url The address.
@@ -160,7 +215,6 @@ export class Pending {
  * @returns {Promise<object>} The directory entry.
  */
 export function fetchWithLimit(promise: Promise<object>, limitMs: number, abandoned: Function): Promise<object>;
-export const MAXIMUM_FETCHES_RUNNING: 64;
 /**
  * What the cache holds for one address: the latest fetch, and the last fetch
  * that read the directory, which answers whilst a refresh runs or keeps
@@ -179,6 +233,7 @@ declare class Slot {
     key: string;
     emptyBytes: number;
     countedBytes: number;
+    site: string;
     load: Function;
     isFetching: boolean;
     current: Pending;

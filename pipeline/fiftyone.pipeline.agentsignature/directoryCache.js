@@ -25,14 +25,22 @@ const {
   DEFAULT_MAX_CACHE_BYTES,
   DEFAULT_MAX_RESPONSE_BYTES,
   MAXIMUM_TIMER_MS,
+  DEFAULT_MAX_FETCHES,
+  DEFAULT_MAX_FETCHES_PER_SECOND,
   MESSAGE_DIRECTORY_FETCH_FAILED
 } = require('./constants');
 const { failed } = require('./fetcher');
 const { bytesOfEntry, bytesOfSlot } = require('./heldBytes');
+const { siteOf } = require('./site');
 
-// No more than this many fetches run at once, because the sender chooses the
-// address and each fetch holds a connection.
-const MAXIMUM_FETCHES_RUNNING = 64;
+// The part of the fetches that run, and of the directories held, that one site
+// has before it gives up one of its own first.
+const SITE_SHARE = 1 / 8;
+
+// The part of the slots that may be of addresses that have given no keys.
+const WITHOUT_KEYS_SHARE = 1 / 4;
+
+const PLACE_TAKEN = 'another fetch took its place';
 
 // The earliest time there is, which a fetch that could not even start is dated
 // to, so the entry counts as old at once and the next request tries again.
@@ -101,8 +109,8 @@ const TIMED_OUT = Symbol('timed-out');
 
 /**
  * The key directory cache. It is bounded by the number of directories and by
- * the bytes they take, dropping the least recently used to keep within both. It
- * ages entries itself so a stale directory keeps answering whilst a fresh copy
+ * the bytes they take, dropping some to keep within both, in the order `spare`
+ * gives. It ages entries itself so a stale directory keeps answering whilst a fresh copy
  * is fetched.
  * A failed fetch is remembered for the shorter negative lifetime, and keys
  * already held answer for at most one further lifetime, whether refreshes keep
@@ -129,6 +137,8 @@ class DirectoryCache {
    * @param {object} options.times The cache periods, all in milliseconds:
    * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
    * @param {number} [options.maxFetchesRunning] The most fetches run at once.
+   * @param {number} [options.maxFetchesPerSecond] The most that start in a
+   * second, once as many as may run at once have started.
    */
   constructor (options) {
     this.fetcher = options.fetcher;
@@ -143,11 +153,28 @@ class DirectoryCache {
       : options.fetchBytes;
     this.times = options.times;
     this.maxFetchesRunning = options.maxFetchesRunning === undefined
-      ? MAXIMUM_FETCHES_RUNNING
+      ? DEFAULT_MAX_FETCHES
       : options.maxFetchesRunning;
+    this.maxFetchesPerSecond = options.maxFetchesPerSecond === undefined
+      ? DEFAULT_MAX_FETCHES_PER_SECOND
+      : options.maxFetchesPerSecond;
     // A Map keeps insertion order, so the least recently used slot is the
-    // first key, which is dropped when the cache is full.
+    // first key.
     this.slots = new Map();
+    // The same slots, apart, each in the same order: those that have given no
+    // keys, those that have, and the latter by site.
+    this.withoutKeys = new Set();
+    this.withKeys = new Set();
+    this.sites = new Map();
+    // The fetches that are running, the first started first.
+    this.places = new Set();
+    // How many fetches may start now, null until the first, and when that was
+    // worked out.
+    this.starts = null;
+    this.startsAt = 0;
+    // How many each site has started in the second that began at secondAt.
+    this.startsBySite = new Map();
+    this.secondAt = -Infinity;
     // The sum of the bytes counted for each slot in the map.
     this.heldBytes = 0;
     this.running = 0;
@@ -191,16 +218,96 @@ class DirectoryCache {
       // Move it to the most recently used end.
       this.slots.delete(key);
       this.slots.set(key, existing);
+      this.leaveQueue(existing);
+      this.joinQueue(existing);
       return existing;
     }
     const slot = new Slot(key, bytesOfSlot(key, url),
       (textToLog) => this.load(slot, url, agentType, textToLog));
+    slot.site = siteOf(url);
     this.slots.set(key, slot);
+    this.joinQueue(slot);
     this.heldBytes += slot.countedBytes;
     while (this.slots.size > this.size) {
-      this.drop(this.slots.values().next().value);
+      this.drop(this.spare(slot, false));
     }
     return slot;
+  }
+
+  /**
+   * Add a slot to the most recently used end of the slots it belongs with.
+   *
+   * @param {Slot} slot A slot in the map.
+   */
+  joinQueue (slot) {
+    if (slot.lastSuccess === null) {
+      this.withoutKeys.add(slot);
+      return;
+    }
+    this.withKeys.add(slot);
+    let own = this.sites.get(slot.site);
+    if (own === undefined) {
+      own = { slots: new Set(), bytes: 0 };
+      this.sites.set(slot.site, own);
+    }
+    own.slots.add(slot);
+    own.bytes += slot.countedBytes;
+  }
+
+  /**
+   * Take a slot out of the slots it is with. Its counted bytes and whether it
+   * has given keys are as they were when it joined them.
+   *
+   * @param {Slot} slot A slot in the map.
+   */
+  leaveQueue (slot) {
+    if (this.withoutKeys.delete(slot)) {
+      return;
+    }
+    this.withKeys.delete(slot);
+    const own = this.sites.get(slot.site);
+    own.slots.delete(slot);
+    own.bytes -= slot.countedBytes;
+    if (own.slots.size === 0) {
+      this.sites.delete(slot.site);
+    }
+  }
+
+  /**
+   * The slot to drop to make room for another. Addresses that have given no
+   * keys go first where they have more than their share of the slots, and of
+   * those one whose fetch has ended. Then a site with more than its share of the
+   * directories gives up one of its own for its own. Otherwise it is the one used
+   * least recently of those that have given keys.
+   *
+   * @param {Slot} slot The slot to make room for, which is the last choice.
+   * @param {boolean} keepsFetching Whether a slot with a fetch running and no
+   * directory read yet is passed over.
+   * @returns {Slot|undefined} The slot to drop, if there is one.
+   */
+  spare (slot, keepsFetching) {
+    const isKept = (each) => each.isFetching && each.lastSuccess === null;
+    const first = (slots, passesOver) => {
+      for (const each of slots) {
+        if (each !== slot && !(passesOver && isKept(each))) {
+          return each;
+        }
+      }
+      return undefined;
+    };
+    const share = Math.max(1, Math.floor(this.size * WITHOUT_KEYS_SHARE));
+    const without = () => first(this.withoutKeys, true) ||
+      (keepsFetching ? undefined : first(this.withoutKeys, false));
+    const own = this.sites.get(slot.site);
+    const isOver = own !== undefined && (
+      own.slots.size > Math.max(1, this.size * SITE_SHARE) ||
+      own.bytes > this.maxBytes * SITE_SHARE);
+    return (this.withoutKeys.size > share ? without() : undefined) ||
+      (isOver ? first(own.slots, false) : undefined) ||
+      first(this.withKeys, false) || without() ||
+      (this.slots.get(slot.key) !== slot || (keepsFetching && isKept(slot))
+        ? undefined
+        : slot);
   }
 
   /**
@@ -210,56 +317,125 @@ class DirectoryCache {
    */
   drop (slot) {
     this.slots.delete(slot.key);
+    this.leaveQueue(slot);
     this.heldBytes -= slot.countedBytes;
   }
 
   /**
-   * Drop the least recently used slots until the rest, with the fetches that
-   * are running, are within the bytes allowed. The fetches count for no more
-   * than half of them, so there is always room to hold directories. A slot
-   * with a fetch running and no directory read yet is passed over, so requests
-   * for its address share the one fetch.
+   * Drop slots until the rest, with the fetches that are running, are within
+   * the bytes allowed. The fetches count for no more than half of them, so there
+   * is always room to hold directories. A slot with a fetch running and no
+   * directory read yet is passed over, so requests for its address share the one
+   * fetch.
+   *
+   * @param {Slot} slot The slot the room is for, which is the last choice.
    */
-  trim () {
+  trim (slot) {
     const allowed = this.maxBytes -
       Math.min(this.running * this.fetchBytes, this.maxBytes / 2);
-    for (const slot of this.slots.values()) {
-      if (this.heldBytes <= allowed) {
+    while (this.heldBytes > allowed) {
+      const spare = this.spare(slot, true);
+      if (spare === undefined) {
         return;
       }
-      if (!slot.isFetching || slot.lastSuccess !== null) {
-        this.drop(slot);
-      }
+      this.drop(spare);
     }
   }
 
   /**
    * Give a slot the result of its fetch, and count what it now holds. A slot
    * that takes more than half of `maxBytes`, the least that `trim` allows, is
-   * dropped, and otherwise the least recently used are. One dropped while its
-   * fetch ran is not put back.
+   * dropped, and otherwise `trim` chooses. One dropped while its fetch ran is
+   * not put back.
    *
    * @param {Slot} slot The slot the fetch was for.
    * @param {object} entry The directory entry.
    * @returns {object} The directory entry.
    */
   finish (slot, entry) {
+    const isHeld = this.slots.get(slot.key) === slot;
+    if (isHeld) {
+      this.leaveQueue(slot);
+    }
     const bytes = slot.remember(entry);
-    if (this.slots.get(slot.key) === slot) {
+    if (isHeld) {
       this.heldBytes += bytes - slot.countedBytes;
       slot.countedBytes = bytes;
+      this.joinQueue(slot);
       if (bytes > this.maxBytes / 2) {
         this.drop(slot);
       }
     }
-    this.trim();
+    this.trim(slot);
     return entry;
   }
 
   /**
+   * Whether a fetch for a site may start now. When fewer are left, a site that
+   * has had its share waits, so the rest are there for other sites.
+   *
+   * @param {string} site The site the fetch is for.
+   * @returns {boolean} Whether it may, in which case it is counted.
+   */
+  mayStart (site) {
+    const most = this.maxFetchesRunning;
+    if (most < 1) {
+      return false;
+    }
+    const perSecond = this.maxFetchesPerSecond;
+    const now = this.monotonicClock();
+    this.starts = Math.min(most, this.starts === null
+      ? most
+      : this.starts + (now - this.startsAt) / 1000 * perSecond);
+    this.startsAt = now;
+    if (now - this.secondAt >= 1000) {
+      this.secondAt = now;
+      this.startsBySite.clear();
+    }
+    const own = this.startsBySite.get(site) || 0;
+    const share = Math.max(1, Math.min(perSecond, most / 2) * SITE_SHARE);
+    if (this.starts < 1 || (this.starts < most / 2 && own >= share)) {
+      return false;
+    }
+    this.starts--;
+    this.startsBySite.set(site, own + 1);
+    return true;
+  }
+
+  /**
+   * End a running fetch where there is no place for another. It is the one
+   * started first of the site with the most, where that has more than its share,
+   * and otherwise the one started first of all.
+   */
+  makePlace () {
+    if (this.places.size < this.maxFetchesRunning) {
+      return;
+    }
+    let most = null;
+    const counts = new Map();
+    for (const { site } of this.places) {
+      const count = (counts.get(site) || 0) + 1;
+      counts.set(site, count);
+      if (most === null || count > counts.get(most)) {
+        most = site;
+      }
+    }
+    const isOver =
+      counts.get(most) > Math.max(1, this.maxFetchesRunning * SITE_SHARE);
+    for (const place of this.places) {
+      if (!isOver || place.site === most) {
+        this.places.delete(place);
+        place.end();
+        return;
+      }
+    }
+  }
+
+  /**
    * Fetch one directory, taking one of the places among the fetches allowed to
-   * run at once. A fetch that cannot start is a failure dated the earliest
-   * time there is, so the next request tries again.
+   * run at once, or the place of one that is ended, as makePlace does. A fetch
+   * that was ended, or that cannot start, is a failure dated the earliest time
+   * there is, so the next request tries again.
    *
    * @param {Slot} slot The slot the fetch is for.
    * @param {string} url The address.
@@ -269,28 +445,47 @@ class DirectoryCache {
    * @returns {Promise<object>} The directory entry.
    */
   async load (slot, url, agentType, textToLog) {
-    if (this.running >= this.maxFetchesRunning) {
-      const reason = `${this.maxFetchesRunning} fetches were already running`;
+    if (!this.mayStart(slot.site)) {
+      const reason = 'too many fetches had started';
       this.fetcher.logUnread(
         MESSAGE_DIRECTORY_FETCH_FAILED, { url, agentType, textToLog }, reason,
         false);
       return this.finish(slot, failed(EARLIEST_TIME, reason));
     }
+    this.makePlace();
+    const controller = new AbortController();
+    const attempt = { textToLog, signal: controller.signal };
+    const place = { site: slot.site, end: null };
+    const ended = new Promise((resolve) => {
+      place.end = () => {
+        // The fetch logs nothing of its own after this.
+        attempt.stopped = true;
+        controller.abort();
+        this.fetcher.logUnread(MESSAGE_DIRECTORY_FETCH_FAILED,
+          { url, agentType, textToLog }, PLACE_TAKEN, false);
+        resolve(failed(EARLIEST_TIME, PLACE_TAKEN));
+      };
+    });
+    this.places.add(place);
     this.running++;
     slot.isFetching = true;
-    this.trim();
+    this.trim(slot);
     let entry;
     try {
       const deadline = this.monotonicClock() + this.times.fetchTimeout;
       // The fetch is bounded by the fetch timeout here as well as in the
       // client, so a client that never settles frees its slot all the same,
       // rather than holding it for the life of the process.
-      const attempt = { textToLog };
-      entry = await fetchWithLimit(
+      entry = await Promise.race([fetchWithLimit(
         this.fetcher.fetch(url, agentType, deadline, attempt),
         this.times.fetchTimeout,
-        (reason) => this.fetcher.abandoned(attempt, reason));
+        (reason) => {
+          const entry = this.fetcher.abandoned(attempt, reason);
+          controller.abort();
+          return entry;
+        }), ended]);
     } finally {
+      this.places.delete(place);
       this.running--;
       slot.isFetching = false;
     }
@@ -316,6 +511,7 @@ class Slot {
     this.key = key;
     this.emptyBytes = emptyBytes;
     this.countedBytes = emptyBytes;
+    this.site = '';
     this.load = load;
     this.isFetching = false;
     this.current = null;
@@ -482,6 +678,5 @@ function fetchWithLimit (promise, limitMs, abandoned) {
 module.exports = {
   DirectoryCache,
   Pending,
-  fetchWithLimit,
-  MAXIMUM_FETCHES_RUNNING
+  fetchWithLimit
 };

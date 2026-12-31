@@ -63,6 +63,26 @@ const newFetcher = (client, maxResponseBytes = 262144) => {
   return new Fetcher({ client, clock: () => 1000, monotonicClock: () => 1000, maxResponseBytes });
 };
 
+describe('The signal of a fetch', () => {
+  test('is given to the client', async () => {
+    const client = clientReturning(directoryResponse());
+    const { signal } = new AbortController();
+    await newFetcher(client).fetch(URL_DIRECTORY, 'directory', 9999, { signal });
+    expect(client.calls).toHaveLength(1);
+    expect(client.calls[0].signal).toBe(signal);
+  });
+
+  test('stops a request being made once it is aborted', async () => {
+    const client = clientReturning(directoryResponse());
+    const controller = new AbortController();
+    controller.abort();
+    const entry = await newFetcher(client).fetch(URL_DIRECTORY, 'directory',
+      9999, { signal: controller.signal });
+    expect(entry.isSuccess).toBe(false);
+    expect(client.calls).toHaveLength(0);
+  });
+});
+
 describe('Fetching a key directory', () => {
   test('reads a directory from a 200 with the directory media type', async () => {
     const client = clientReturning(directoryResponse());

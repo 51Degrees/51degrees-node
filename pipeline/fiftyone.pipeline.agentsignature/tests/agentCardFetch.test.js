@@ -57,6 +57,25 @@ const fetchCimd = (routes) => {
 };
 
 describe('Fetching a cimd agent card', () => {
+  test('gives the signal of the fetch to the client', async () => {
+    const signals = [];
+    const client = clientFor({});
+    const fetcher = new Fetcher({
+      client: {
+        get (request) {
+          signals.push(request.signal);
+          return client.get(request);
+        }
+      },
+      clock: () => 1000,
+      monotonicClock: () => 1000,
+      maxResponseBytes: 262144
+    });
+    const { signal } = new AbortController();
+    await fetcher.fetch(CARD_URL, 'cimd', 9999, { signal });
+    expect(signals).toEqual([signal]);
+  });
+
   test('reads a card that names its keys by address, then fetches them', async () => {
     const card = JSON.stringify({
       client_id: CARD_URL,

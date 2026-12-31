@@ -248,7 +248,8 @@ class Fetcher {
     const { url, agentType } = attempt;
     let response;
     try {
-      response = await this.send(url, DIRECTORY_MEDIA_TYPE, deadline);
+      response = await this.send(
+        url, DIRECTORY_MEDIA_TYPE, deadline, attempt.signal);
     } catch (reason) {
       return this.failed(attempt, reasonText(reason), wasTried(reason));
     }
@@ -289,7 +290,8 @@ class Fetcher {
    */
   async fetchCardAndKeys (attempt, deadline) {
     const { url } = attempt;
-    const { card, reason, tried } = await this.readCard(url, deadline);
+    const { card, reason, tried } =
+      await this.readCard(url, deadline, attempt.signal);
     if (card === null) {
       return this.failed(
         attempt, `the agent card could not be read because ${reason}`, tried);
@@ -357,14 +359,15 @@ class Fetcher {
    * @param {string} url The agent card's address.
    * @param {number} deadline The time the fetch is abandoned at, in
    * milliseconds of the monotonic clock.
+   * @param {AbortSignal} [signal] Ends the fetch sooner.
    * @returns {Promise<{card: (object|null), reason: (string|null),
    * tried: boolean}>} The card, or null and the reason it could not be read, and
    * whether a fetch of it was tried.
    */
-  async readCard (url, deadline) {
+  async readCard (url, deadline, signal) {
     let response;
     try {
-      response = await this.send(url, JSON_MEDIA_TYPE, deadline);
+      response = await this.send(url, JSON_MEDIA_TYPE, deadline, signal);
     } catch (reason) {
       return {
         card: null,
@@ -429,7 +432,20 @@ class Fetcher {
     }
   }
 
-  async send (url, accept, deadline) {
+  /**
+   * Ask the client for a document.
+   *
+   * @param {string} url The address.
+   * @param {string} accept The media type asked for.
+   * @param {number} deadline The time the fetch is abandoned at, in
+   * milliseconds of the monotonic clock.
+   * @param {AbortSignal} [signal] Ends the fetch sooner, where it can be.
+   * @returns {Promise<object>} The response.
+   */
+  async send (url, accept, deadline, signal) {
+    if (signal !== undefined && signal.aborted) {
+      throw new OutOfTime('the fetch was ended');
+    }
     const timeout = deadline - this.monotonicClock();
     if (timeout <= 0) {
       throw new OutOfTime('the fetch timed out');
@@ -442,7 +458,8 @@ class Fetcher {
       // other. It's rounded up, so it's never 0, and an answer after the
       // deadline is refused below.
       timeout: Math.ceil(timeout),
-      maxResponseBytes: this.maxResponseBytes
+      maxResponseBytes: this.maxResponseBytes,
+      ...(signal === undefined ? {} : { signal })
     });
     // A client that holds the thread answers before the timer that ends the
     // fetch can run, so the time is checked here as well.

@@ -156,6 +156,12 @@ module.exports = {
   // The default periods, in milliseconds, and sizes.
   DEFAULT_CACHE_SIZE: 1000,
   DEFAULT_MAX_CACHE_BYTES: 32 * 1024 * 1024,
+  // The most fetches of key directories that run at once. The sender chooses the
+  // address, and each fetch holds a connection.
+  DEFAULT_MAX_FETCHES: 256,
+  // The most of those that start in a second, once as many as may run at once
+  // have started.
+  DEFAULT_MAX_FETCHES_PER_SECOND: 128,
   // The least maxCacheBytes may be set to.
   MINIMUM_MAX_CACHE_BYTES: 256 * 1024,
   DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,

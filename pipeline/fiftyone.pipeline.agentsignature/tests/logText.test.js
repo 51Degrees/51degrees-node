@@ -170,12 +170,12 @@ describe.each(EACH)('The %s, with the Cloud Request Engine %s the element,',
         'https://10.0.0.1/[hidden]', 'the address may not be fetched')]]);
     });
 
-    test('is left out where too many fetches are running', async () => {
+    test('is left out where too many fetches have started', async () => {
       const { element, request, logged, values } = await setUp({}, place);
       element.cache.maxFetchesRunning = 0;
       await request(at(`https://agent.example/${values[name]}`));
       expect(logged()).toEqual([['debug', failure(
-        'https://agent.example/[hidden]', '0 fetches were already running')]]);
+        'https://agent.example/[hidden]', 'too many fetches had started')]]);
     });
 
     test('is left out of the media type in a line', async () => {
