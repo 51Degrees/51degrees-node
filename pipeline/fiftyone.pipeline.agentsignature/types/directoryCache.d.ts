@@ -87,14 +87,15 @@ export class DirectoryCache {
      * Drop the least recently used slots until the rest, with the fetches that
      * are running, are within the bytes allowed. The fetches count for no more
      * than half of them, so there is always room to hold directories. A slot
-     * whose first fetch is running holds no directory and is passed over, so
-     * requests for its address share the one fetch.
+     * with a fetch running and no directory read yet is passed over, so requests
+     * for its address share the one fetch.
      */
     trim(): void;
     /**
      * Give a slot the result of its fetch, and count what it now holds. A slot
-     * over the bytes allowed on its own is dropped, and otherwise the least
-     * recently used are. One dropped while its fetch ran is not put back.
+     * that takes more than half of `maxBytes`, the least that `trim` allows, is
+     * dropped, and otherwise the least recently used are. One dropped while its
+     * fetch ran is not put back.
      *
      * @param {Slot} slot The slot the fetch was for.
      * @param {object} entry The directory entry.

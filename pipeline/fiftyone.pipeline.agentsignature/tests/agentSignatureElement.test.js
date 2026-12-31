@@ -390,7 +390,7 @@ describe('Agent signature element validates its options', () => {
     }
   });
 
-  test.each(['cacheSize', 'maxCacheBytes', 'maxResponseBytes'])(
+  test.each(['cacheSize', 'maxResponseBytes'])(
     'a %s below one is refused', (name) => {
       for (const value of [0, -1, NaN, Infinity, 'many']) {
         expect(() => new AgentSignatureElement({ [name]: value }))
@@ -398,6 +398,19 @@ describe('Agent signature element validates its options', () => {
       }
       expect(() => new AgentSignatureElement({ [name]: '1' })).not.toThrow();
     });
+
+  test('a maxCacheBytes below 262,144 is refused', () => {
+    for (const value of [0, -1, 1, 32, 262143, '262143', NaN, Infinity, 'many']) {
+      expect(() => new AgentSignatureElement({ maxCacheBytes: value }))
+        .toThrow(RangeError);
+      expect(() => new AgentSignatureElement({ maxCacheBytes: value }))
+        .toThrow(/'maxCacheBytes'.*size.*at least 262144\./);
+    }
+    for (const value of [262144, '262144']) {
+      expect(new AgentSignatureElement({ maxCacheBytes: value }).cache.maxBytes)
+        .toBe(262144);
+    }
+  });
 
   test('an option that is not set uses its default', () => {
     const element = new AgentSignatureElement({

@@ -476,6 +476,39 @@ describe('The number of directories held', () => {
   });
 });
 
+describe('What is kept of a fetch', () => {
+  const look = (cache, host) =>
+    cache.lookup({ ...AGENT, keyUrl: `https://${host}/` });
+
+  test('leaves out a directory that takes over half of maxBytes', async () => {
+    const fetcher = fakeFetcher(() => 1000);
+    const cache = newCache(fetcher, () => 1000, { maxBytes: 10000 });
+    const directoryOf = (kid) =>
+      ({ make: (c) => succeeded({ keys: [{ kid }] }, c(), null), delayMs: 0 });
+    fetcher.plans.push(directoryOf('a'.repeat(1000)));
+    fetcher.plans.push(directoryOf('b'.repeat(2500)));
+    await look(cache, 'a.example');
+    const result = await look(cache, 'b.example');
+    expect(result.resolved.directory.keys[0].kid).toMatch(/^b+$/);
+    await look(cache, 'a.example');
+    expect(fetcher.fetchCalls).toBe(2);
+    await look(cache, 'b.example');
+    expect(fetcher.fetchCalls).toBe(3);
+  });
+
+  test('drops a failed fetch as it does a directory', async () => {
+    const fetcher = fakeFetcher(() => 1000);
+    const cache = newCache(fetcher, () => 1000, { size: 1 });
+    fetcher.plans.push({ make: (c) => failed(c(), 'planned'), delayMs: 0 });
+    await look(cache, 'a.example');
+    await look(cache, 'a.example');
+    expect(fetcher.fetchCalls).toBe(1);
+    await look(cache, 'b.example');
+    await look(cache, 'a.example');
+    expect(fetcher.fetchCalls).toBe(3);
+  });
+});
+
 describe('A period longer than a Node timer can run for', () => {
   // Thirty days, where a Node timer runs for at most about 24.8.
   const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;

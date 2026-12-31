@@ -49,14 +49,14 @@ A site behind a gateway that takes HTTPS and passes requests on over HTTP needs 
 
 Without a fixed scheme, `server.request-scheme` and those three headers are part of the `ETag` of a client-side response. They are not in the list of accepted evidence. `Vary` names the three headers only where `trustForwardedEvidence` is on.
 
-These periods and sizes can be set too. A period is a number of milliseconds from 0 to a year, and a size is at least 1. Building the element with any other value throws a `RangeError`.
+These periods and sizes can be set too. A period is a number of milliseconds from 0 to a year, and a size is at least 1, or at least 262,144 (256 KB) for `maxCacheBytes`. Building the element with any other value throws a `RangeError`.
 
 | Option | Default | What it sets |
 |---|---|---|
 | `cacheSize` | 1,000 | The most key directories held. |
-| `maxCacheBytes` | 33,554,432 (32 MB) | The most bytes the key directories held may take in all. Each is counted from the keys and text it holds once read, which can take more than the document did. Each fetch that is running counts as `maxResponseBytes`, up to half of this for them all. The directories used least recently are dropped to make room. One that takes more than this on its own is used for the request and not kept, so the next request fetches it again. `cacheSize` applies as well. |
+| `maxCacheBytes` | 33,554,432 (32 MB) | The most bytes the key directories held may take in all. Each is counted from the keys and text it holds once read, which can take more than the document did. Each fetch that is running counts as `maxResponseBytes`, up to half of this for them all. The directories used least recently are dropped to make room. One that takes more than half of this on its own is used for the request and not kept, so the next request fetches it again. `cacheSize` applies as well. |
 | `cacheLifetime` | 86,400,000 (24 hours) | How long a directory is used before it is fetched again. A response that asks for less with `max-age` gets less. A directory past this answers while a fresh copy is fetched, until it is two lifetimes old. |
-| `negativeCacheLifetime` | 300,000 (five minutes) | How long a failed fetch is remembered. |
+| `negativeCacheLifetime` | 300,000 (five minutes) | How long a failed fetch is remembered. A failed fetch is held in the cache as a directory is, so it can be dropped sooner to keep within `cacheSize` and `maxCacheBytes`. |
 | `waitBudget` | 350 | The longest one request waits for keys and cards in all. More than 2,147,483,647 (about 24.8 days) counts as that. |
 | `fetchTimeout` | 5,000 | The longest one fetch may take. More than 2,147,483,647 (about 24.8 days) counts as that. |
 | `clockSkew` | 60,000 | How far the created and expires times may be from this machine's clock. |
