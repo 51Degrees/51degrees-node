@@ -206,7 +206,8 @@ class AgentSignatureElement extends FlowElement {
       clock: this.clock,
       monotonicClock: this.monotonicClock,
       size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
-      maxBytes: sizeOf(options, 'maxCacheBytes', C.DEFAULT_MAX_CACHE_BYTES),
+      maxBytes: sizeOf(options, 'maxCacheBytes', C.DEFAULT_MAX_CACHE_BYTES,
+        C.MINIMUM_MAX_CACHE_BYTES),
       fetchBytes: maxResponseBytes,
       times: {
         lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),
@@ -653,17 +654,18 @@ function periodOf (options, name, fallback) {
  * @param {object} options The element's options.
  * @param {string} name The option name.
  * @param {number} fallback The default.
+ * @param {number} [least] The least the size may be, being one unless given.
  * @returns {number} The size.
- * @throws {RangeError} where the option is not a number of at least one
+ * @throws {RangeError} where the option is not a number of at least `least`
  */
-function sizeOf (options, name, fallback) {
+function sizeOf (options, name, fallback, least = 1) {
   const value = options[name];
   if (value === undefined || value === null) {
     return fallback;
   }
   const size = toNumber(value);
-  if (!(size >= 1 && Number.isFinite(size))) {
-    throw new RangeError(format(C.ERROR_SIZE, name, value));
+  if (!(size >= least && Number.isFinite(size))) {
+    throw new RangeError(format(C.ERROR_SIZE, name, value, least));
   }
   return size;
 }

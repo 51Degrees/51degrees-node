@@ -38,11 +38,14 @@ const NUMBER = 16;
  * The bytes a text takes.
  *
  * @param {*} text The text, or null or undefined for none.
- * @returns {number} The bytes, being none for an empty text, which is shared.
+ * @returns {number} The bytes, being none for an empty text, which is shared,
+ * and for anything that is not a string.
  */
 function bytesOfText (text) {
   // An object takes a whole number of eight bytes.
-  return text ? Math.ceil((TEXT + 2 * text.length) / 8) * 8 : 0;
+  return typeof text === 'string' && text !== ''
+    ? Math.ceil((TEXT + 2 * text.length) / 8) * 8
+    : 0;
 }
 
 /**

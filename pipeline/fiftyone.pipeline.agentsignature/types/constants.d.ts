@@ -78,6 +78,7 @@ export let MAXIMUM_PERIOD_MS: number;
 export let MAXIMUM_TIMER_MS: number;
 export let DEFAULT_CACHE_SIZE: number;
 export let DEFAULT_MAX_CACHE_BYTES: number;
+export let MINIMUM_MAX_CACHE_BYTES: number;
 export let DEFAULT_CACHE_LIFETIME: number;
 export let DEFAULT_NEGATIVE_CACHE_LIFETIME: number;
 export let DEFAULT_WAIT_BUDGET: number;

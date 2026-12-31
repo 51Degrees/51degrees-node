@@ -144,7 +144,7 @@ module.exports = {
 
   // The errors a setting that cannot be used is refused with.
   ERROR_PERIOD: "The agent signature setting '{0}' is '{1}'. A period must be a number of milliseconds that is not negative and is not longer than {2}, which is a year.",
-  ERROR_SIZE: "The agent signature setting '{0}' is '{1}'. A size must be a number that is at least 1.",
+  ERROR_SIZE: "The agent signature setting '{0}' is '{1}'. A size must be a number that is at least {2}.",
   ERROR_SCHEME: "The agent signature setting '{0}' is '{1}'. A scheme must be http or https, in lower case.",
   ERROR_CORE_VERSION: 'The agent signature element needs the fiftyone.pipeline.core package of the same release, or a fixed scheme without trusted forwarded evidence.',
 
@@ -156,6 +156,8 @@ module.exports = {
   // The default periods, in milliseconds, and sizes.
   DEFAULT_CACHE_SIZE: 1000,
   DEFAULT_MAX_CACHE_BYTES: 32 * 1024 * 1024,
+  // The least maxCacheBytes may be set to.
+  MINIMUM_MAX_CACHE_BYTES: 256 * 1024,
   DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,
   DEFAULT_NEGATIVE_CACHE_LIFETIME: 5 * 60 * 1000,
   DEFAULT_WAIT_BUDGET: 350,
