@@ -265,6 +265,63 @@ describe('The key type must match the algorithm', () => {
   });
 });
 
+describe('The public exponent of an RSA key', () => {
+  const base = Buffer.from('the bytes that were signed');
+  // The exponent in the fewest bytes that hold it.
+  const exponentText = (value) => {
+    const hex = value.toString(16);
+    return Buffer.from(hex.padStart(hex.length + hex.length % 2, '0'), 'hex')
+      .toString('base64url');
+  };
+  const signedWith = (publicExponent) => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa',
+      { modulusLength: 2048, publicExponent });
+    const signature = crypto.sign('sha512', base, {
+      key: privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+    return { signature, jwk: publicKey.export({ format: 'jwk' }) };
+  };
+
+  test.each([3, 17, 65537, 2147483647])('accepts a key with %d', (exponent) => {
+    const { signature, jwk } = signedWith(exponent);
+    expect(jwk.e).toBe(exponentText(exponent));
+    expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(true);
+  });
+
+  test.each([2147483649, 4294967295])('does not accept a key with %d', (exponent) => {
+    const { signature, jwk } = signedWith(exponent);
+    expect(verify('rsa-pss-sha512', base, signature, jwk)).toBe(false);
+  });
+
+  test('accepts 65537 with a zero byte in front, in four bytes', () => {
+    const { signature, jwk } = signedWith(65537);
+    const e = Buffer.from([0, 1, 0, 1]).toString('base64url');
+    expect(verify('rsa-pss-sha512', base, signature, { ...jwk, e })).toBe(true);
+  });
+
+  test.each([
+    ['no value', ''],
+    ['0', exponentText(0)],
+    ['1', exponentText(1)],
+    ['an even value', exponentText(65536)],
+    ['2^31 + 1', exponentText(2147483649)],
+    ['2^32 + 1', exponentText(4294967297)],
+    ['65537 in five bytes', Buffer.from([0, 0, 1, 0, 1]).toString('base64url')],
+    ['a value of 256 bytes', Buffer.alloc(256, 0x7f).toString('base64url')]
+  ])('checks nothing with a key with %s', (name, e) => {
+    const { signature, jwk } = signedWith(65537);
+    const check = jest.spyOn(crypto, 'verify');
+    try {
+      expect(verify('rsa-pss-sha512', base, signature, { ...jwk, e })).toBe(false);
+      expect(check).not.toHaveBeenCalled();
+    } finally {
+      check.mockRestore();
+    }
+  });
+});
+
 describe('RSA-PSS SHA-512 verification', () => {
   const base = Buffer.from('the bytes that were signed');
 
