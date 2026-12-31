@@ -82,6 +82,8 @@ function parseKey (source, onMilliseconds) {
   if (kty === null || kty === '') {
     return null;
   }
+  // Every member is named here, the thumbprint too, because one added to the
+  // object afterwards takes more room.
   const key = {
     kty,
     kid: stringOrNull(source.kid),
@@ -92,7 +94,8 @@ function parseKey (source, onMilliseconds) {
     n: stringOrNull(source.n),
     e: stringOrNull(source.e),
     notBefore: readTime(source.nbf, onMilliseconds),
-    expires: readTime(source.exp, onMilliseconds)
+    expires: readTime(source.exp, onMilliseconds),
+    thumbprint: ''
   };
   key.thumbprint = jwkThumbprint(keyToJwk(key)) || '';
   return key;

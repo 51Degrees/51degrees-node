@@ -54,6 +54,7 @@ These periods and sizes can be set too. A period is a number of milliseconds fro
 | Option | Default | What it sets |
 |---|---|---|
 | `cacheSize` | 1,000 | The most key directories held. |
+| `maxCacheBytes` | 33,554,432 (32 MB) | The most bytes the key directories held may take in all. Each is counted from the keys and text it holds once read, which can take more than the document did. Each fetch that is running counts as `maxResponseBytes`, up to half of this for them all. The directories used least recently are dropped to make room. One that takes more than this on its own is used for the request and not kept, so the next request fetches it again. `cacheSize` applies as well. |
 | `cacheLifetime` | 86,400,000 (24 hours) | How long a directory is used before it is fetched again. A response that asks for less with `max-age` gets less. A directory past this answers while a fresh copy is fetched, until it is two lifetimes old. |
 | `negativeCacheLifetime` | 300,000 (five minutes) | How long a failed fetch is remembered. |
 | `waitBudget` | 350 | The longest one request waits for keys and cards in all. More than 2,147,483,647 (about 24.8 days) counts as that. |

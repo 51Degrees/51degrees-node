@@ -155,6 +155,7 @@ module.exports = {
 
   // The default periods, in milliseconds, and sizes.
   DEFAULT_CACHE_SIZE: 1000,
+  DEFAULT_MAX_CACHE_BYTES: 32 * 1024 * 1024,
   DEFAULT_CACHE_LIFETIME: 24 * 60 * 60 * 1000,
   DEFAULT_NEGATIVE_CACHE_LIFETIME: 5 * 60 * 1000,
   DEFAULT_WAIT_BUDGET: 350,

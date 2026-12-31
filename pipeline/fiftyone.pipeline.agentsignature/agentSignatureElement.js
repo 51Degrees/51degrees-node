@@ -183,12 +183,13 @@ class AgentSignatureElement extends FlowElement {
     // A host may supply its own client; otherwise the element uses one that
     // fetches over HTTPS and connects only to a globally reachable address, so
     // an element built from a configuration works.
+    const maxResponseBytes = sizeOf(
+      options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES);
     const fetching = {
       client: options.httpClient || createHttpsClient(),
       clock: this.clock,
       monotonicClock: this.monotonicClock,
-      maxResponseBytes: sizeOf(
-        options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES)
+      maxResponseBytes
     };
     this.fetcher = new Fetcher({
       ...fetching,
@@ -205,6 +206,8 @@ class AgentSignatureElement extends FlowElement {
       clock: this.clock,
       monotonicClock: this.monotonicClock,
       size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
+      maxBytes: sizeOf(options, 'maxCacheBytes', C.DEFAULT_MAX_CACHE_BYTES),
+      fetchBytes: maxResponseBytes,
       times: {
         lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),
         negativeLifetime: periodOf(options, 'negativeCacheLifetime',

@@ -390,7 +390,7 @@ describe('Agent signature element validates its options', () => {
     }
   });
 
-  test.each(['cacheSize', 'maxResponseBytes'])(
+  test.each(['cacheSize', 'maxCacheBytes', 'maxResponseBytes'])(
     'a %s below one is refused', (name) => {
       for (const value of [0, -1, NaN, Infinity, 'many']) {
         expect(() => new AgentSignatureElement({ [name]: value }))
@@ -405,6 +405,14 @@ describe('Agent signature element validates its options', () => {
     });
     expect(element.clockSkew).toBe(60000);
     expect(element.fetchTimeout).toBe(5000);
+  });
+
+  test('the bytes the cache may take are 32 MB unless set', () => {
+    expect(new AgentSignatureElement().cache.maxBytes).toBe(33554432);
+    expect(new AgentSignatureElement({ maxCacheBytes: null }).cache.maxBytes)
+      .toBe(33554432);
+    expect(new AgentSignatureElement({ maxCacheBytes: '1000000' }).cache.maxBytes)
+      .toBe(1000000);
   });
 
   test('a wait longer than a timer can run is still a wait', async () => {
