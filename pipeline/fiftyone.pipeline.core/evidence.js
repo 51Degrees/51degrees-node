@@ -161,6 +161,28 @@ const formText = function (value) {
 };
 
 /**
+ * A buffer with room for the given number of bytes, which starts with the
+ * bytes held so far. It is the buffer given where that is long enough.
+ * Otherwise it is a new one of twice the size, or of the length needed where
+ * that is more.
+ *
+ * @param {Buffer} held the buffer the body is copied into
+ * @param {number} needed how many bytes it must have room for
+ * @param {number} limit the largest body read
+ * @returns {Buffer} the buffer to go on with
+ */
+const withRoomFor = function (held, needed, limit) {
+  if (needed <= held.length) {
+    return held;
+  }
+  const doubled = Math.max(needed, held.length * 2);
+  const larger = Buffer.allocUnsafe(
+    needed <= limit && doubled > limit ? Number(limit) : doubled);
+  larger.set(held);
+  return larger;
+};
+
+/**
  * Read a form body from a request into request.body, unless the request is
  * not a form POST, something has read the body already, or the body is
  * larger than the limit.
@@ -178,24 +200,39 @@ const readFormBody = function (request, maxBytes) {
       resolve();
       return;
     }
-    const chunks = [];
+    let held = Buffer.alloc(0);
+    let used = 0;
     let length = 0;
-    let tooLarge = false;
+    let reading = true;
+    const stop = () => {
+      reading = false;
+      held = undefined;
+    };
     request.on('data', chunk => {
+      if (reading === false) {
+        return;
+      }
       length += chunk.length;
       if (length > maxBytes) {
-        tooLarge = true;
-      } else if (tooLarge === false) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        stop();
+        return;
       }
+      const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      held = withRoomFor(held, used + piece.length, maxBytes);
+      held.set(piece, used);
+      used += piece.length;
     });
     request.on('end', () => {
-      if (tooLarge === false) {
-        request.body = Buffer.concat(chunks).toString('utf8');
+      if (reading === true) {
+        request.body = held.toString('utf8', 0, used);
+        stop();
       }
       resolve();
     });
-    request.on('error', reject);
+    request.on('error', error => {
+      stop();
+      reject(error);
+    });
   });
 };
 
