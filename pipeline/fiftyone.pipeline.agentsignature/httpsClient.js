@@ -441,6 +441,16 @@ function performGet (requestOptions, request, lookup, connect, background) {
       // A request with no socket yet reports nothing when it is destroyed.
       settle(reject, timedOut);
     }, requestOptions.timeout);
+    if (requestOptions.signal !== undefined) {
+      requestOptions.signal.addEventListener('abort', () => {
+        if (!settled) {
+          const ended = new TimedOut('the fetch was ended');
+          stop();
+          clientRequest.destroy(ended);
+          settle(reject, ended);
+        }
+      }, { once: true });
+    }
     if (background) {
       deadlineTimer.unref();
       clientRequest.on('socket', (socket) => {

@@ -128,11 +128,12 @@ export class Fetcher {
      * @param {string} url The agent card's address.
      * @param {number} deadline The time the fetch is abandoned at, in
      * milliseconds of the monotonic clock.
+     * @param {AbortSignal} [signal] Ends the fetch sooner.
      * @returns {Promise<{card: (object|null), reason: (string|null),
      * tried: boolean}>} The card, or null and the reason it could not be read, and
      * whether a fetch of it was tried.
      */
-    readCard(url: string, deadline: number): Promise<{
+    readCard(url: string, deadline: number, signal?: AbortSignal): Promise<{
         card: (object | null);
         reason: (string | null);
         tried: boolean;
@@ -152,7 +153,17 @@ export class Fetcher {
      * @returns {Promise<string[]>} The card addresses, or none.
      */
     fetchRegistry(url: string, deadline: number, attempt?: object): Promise<string[]>;
-    send(url: any, accept: any, deadline: any): Promise<any>;
+    /**
+     * Ask the client for a document.
+     *
+     * @param {string} url The address.
+     * @param {string} accept The media type asked for.
+     * @param {number} deadline The time the fetch is abandoned at, in
+     * milliseconds of the monotonic clock.
+     * @param {AbortSignal} [signal] Ends the fetch sooner, where it can be.
+     * @returns {Promise<object>} The response.
+     */
+    send(url: string, accept: string, deadline: number, signal?: AbortSignal): Promise<object>;
     /**
      * The body, or null where it is longer than the limit, whether the response
      * declared the length or not.

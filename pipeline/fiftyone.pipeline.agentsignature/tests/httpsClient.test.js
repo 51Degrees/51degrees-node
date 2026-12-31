@@ -334,6 +334,22 @@ describe('The HTTPS client', () => {
         .rejects.toBeInstanceOf(TimedOut);
     });
 
+  test('ends the request when its signal is aborted', async () => {
+    const destroyed = [];
+    const silentRequest = () => {
+      const request = new EventEmitter();
+      request.end = () => {};
+      request.destroy = (error) => destroyed.push(error);
+      return request;
+    };
+    const controller = new AbortController();
+    const got = createHttpsClient({ request: silentRequest })
+      .get({ ...GET, signal: controller.signal });
+    controller.abort();
+    await expect(got).rejects.toThrow('the fetch was ended');
+    expect(destroyed).toHaveLength(1);
+  });
+
   test('rejects a connection failure', async () => {
     const client = createHttpsClient({
       request: fakeRequest({ errorOnRequest: 'ECONNREFUSED' })

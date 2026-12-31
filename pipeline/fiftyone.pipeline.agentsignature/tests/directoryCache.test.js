@@ -414,24 +414,19 @@ describe('Keys held for two lifetimes', () => {
   });
 
   test.each([[1999, true], [2000, false]])(
-    'at an age of %i ms with every fetch place taken, answer is %s',
+    'at an age of %i ms where no fetch can start, answer is %s',
     async (age, answers) => {
       let now = 1000;
       const fetcher = fakeFetcher(() => now);
-      const cache = newCache(fetcher, () => now, { maxFetchesRunning: 1 });
+      const cache = newCache(fetcher, () => now);
       await cache.lookup(AGENT);
-      // Another address takes the one place and keeps it until it is released.
-      let release;
-      const until = new Promise((resolve) => { release = resolve; });
-      fetcher.plans.push({ make: fetcher.defaultPlan, until });
-      await cache.lookup({ ...AGENT, keyUrl: 'https://other.example/' });
+      cache.maxFetchesRunning = 0;
       now += age;
       const { resolved } = await cache.lookup(AGENT);
-      release();
       expect(resolved.isSuccess).toBe(answers);
-      expect(fetcher.fetchCalls).toBe(2);
+      expect(fetcher.fetchCalls).toBe(1);
       if (!answers) {
-        expect(resolved.failureReason).toMatch(/fetches were already running/);
+        expect(resolved.failureReason).toBe('too many fetches had started');
       }
     });
 
@@ -448,17 +443,193 @@ describe('The running cap', () => {
     const cache = newCache(fetcher, () => now, { maxFetchesRunning: 0 });
     const result = await cache.lookup(AGENT);
     expect(result.resolved.isSuccess).toBe(false);
-    expect(result.resolved.failureReason).toMatch(/fetches were already running/);
+    expect(result.resolved.failureReason).toBe('too many fetches had started');
     expect(fetcher.fetchCalls).toBe(0);
     // It was not tried, so it is logged and is no warning.
     expect(fetcher.unread).toEqual([[
       expect.stringContaining('key directory'),
       { url: AGENT.keyUrl, agentType: AGENT.agentType },
-      '0 fetches were already running', false]]);
+      'too many fetches had started', false]]);
+  });
+});
+
+describe('One fetch more than may run at once', () => {
+  // Starts fetches that aren't answered until the test ends, each with the
+  // signal it was given. The last is started after the time given.
+  const finishers = [];
+  afterEach(() => finishers.splice(0).forEach((finish) => finish()));
+  const start = (urls, maxFetchesRunning, after) => {
+    let now = 1000;
+    const clock = () => now;
+    const fetcher = fakeFetcher(clock);
+    const signals = [];
+    fetcher.fetch = (url, agentType, deadline, attempt) => {
+      signals.push(attempt.signal);
+      return new Promise((resolve) => {
+        finishers.push(() => resolve(failed(clock(), 'finished')));
+      });
+    };
+    const cache = newCache(fetcher, clock, { maxFetchesRunning, size: 100 });
+    const results = urls.map((keyUrl, i) => {
+      now += i === urls.length - 1 ? after : 0;
+      return cache.lookup({ ...AGENT, keyUrl }, 1000);
+    });
+    now += after;
+    return { cache, fetcher, results, ended: signals.map((s) => s.aborted) };
+  };
+
+  test('ends the one started first', async () => {
+    const { cache, fetcher, results, ended } = start(
+      ['https://a.example/', 'https://b.example/', 'https://c.example/'], 2,
+      1000);
+    expect(ended).toEqual([true, false, false]);
+    const { resolved } = await results[0];
+    expect(resolved.failureReason).toBe('another fetch took its place');
+    expect(cache.running).toBe(2);
+    expect(fetcher.unread).toEqual([[
+      expect.stringContaining('key directory'),
+      { url: 'https://a.example/', agentType: AGENT.agentType },
+      'another fetch took its place', false]]);
+    // It is not remembered, so the next request fetches it again.
+    cache.lookup({ ...AGENT, keyUrl: 'https://a.example/' }, 0);
+    expect(cache.places.size).toBe(2);
+    expect([...cache.places].map((place) => place.site))
+      .toEqual(['c.example', 'a.example']);
+  });
+
+  test('ends one of the site with the most, where that is over its share',
+    () => {
+      const urls = ['https://a.example/', ...Array.from({ length: 15 },
+        (_, i) => i < 3 ? `https://${i}.b.example/` : `https://c${i}.example/`),
+      'https://d.example/'];
+      const { ended } = start(urls, 16, 1000);
+      expect(ended.indexOf(true)).toBe(1);
+      expect(ended.filter((each) => each)).toHaveLength(1);
+    });
+});
+
+describe('The signal of a fetch', () => {
+  test('is aborted when the fetch timeout ends it', async () => {
+    const fetcher = fakeFetcher();
+    let signal;
+    fetcher.fetch = (url, agentType, deadline, attempt) => {
+      signal = attempt.signal;
+      return new Promise(() => {});
+    };
+    fetcher.abandoned = (attempt, reason) => failed(0, reason);
+    const cache = newCache(fetcher, () => 0, {
+      times: {
+        lifetime: 1000, negativeLifetime: 100, waitBudget: 200, fetchTimeout: 20
+      }
+    });
+    const { resolved } = await cache.lookup(AGENT);
+    expect(resolved.failureReason).toBe('the fetch timed out');
+    expect(signal.aborted).toBe(true);
+  });
+});
+
+describe('The fetches that may start', () => {
+  // Asks for so many new addresses at once, and gives how many are fetched.
+  const starter = (maxFetchesRunning, maxFetchesPerSecond) => {
+    let now = 5000;
+    let next = 0;
+    const fetcher = fakeFetcher(() => now);
+    const cache = newCache(fetcher, () => now,
+      { maxFetchesRunning, maxFetchesPerSecond, size: 1000 });
+    return async (count, after = 0, hostOf = (n) => `${n}.example`) => {
+      now += after;
+      const before = fetcher.fetchCalls;
+      for (let i = 0; i < count; i++) {
+        await cache.lookup(
+          { ...AGENT, keyUrl: `https://${hostOf(`a${next++}`)}/` });
+      }
+      return fetcher.fetchCalls - before;
+    };
+  };
+
+  test('are as many as may run at once, and then those set for a second',
+    async () => {
+      const fetched = starter(16, 8);
+      expect(await fetched(40)).toBe(16);
+      expect(await fetched(40, 500)).toBe(4);
+      expect(await fetched(40, 1000)).toBe(8);
+      expect(await fetched(40, 60000)).toBe(16);
+    });
+
+  test('are those set for a second, whatever may run at once', async () => {
+    const fetched = starter(16, 4);
+    expect(await fetched(40)).toBe(16);
+    expect(await fetched(40, 1000)).toBe(4);
+  });
+
+  test('leave some to other sites where few may run at once', async () => {
+    const fetched = starter(16, 128);
+    // Half are left for the first 9, which is more than its share of 1.
+    expect(await fetched(80, 0, (n) => `${n}.one.example`)).toBe(9);
+    expect(await fetched(80)).toBe(7);
+  });
+
+  test('leave half to other sites, but for a share', async () => {
+    const fetched = starter(64, 32);
+    const ofOne = (n) => `${n}.one.example`;
+    // Over half are left for the first 33, which is more than its share of 4.
+    expect(await fetched(80, 0, ofOne)).toBe(33);
+    expect(await fetched(1)).toBe(1);
+    expect(await fetched(80)).toBe(30);
   });
 });
 
 describe('The number of directories held', () => {
+  // A cache of eight, and what looks an address up in it. An address with
+  // 'none' in it gives no keys.
+  const eight = () => {
+    const fetcher = fakeFetcher(() => 1000);
+    fetcher.fetch = async (url) => url.includes('none')
+      ? failed(1000, 'none')
+      : succeeded({ keys: [{ id: url }] }, 1000, null);
+    const cache = newCache(fetcher, () => 1000, { size: 8 });
+    const look = async (...hosts) => {
+      for (const host of hosts) {
+        await cache.lookup({ ...AGENT, keyUrl: `https://${host}/` });
+      }
+    };
+    const held = () => [...cache.slots.values()]
+      .map((slot) => slot.key.replace(/^.*\/\/|\/$/g, ''));
+    return { cache, look, held };
+  };
+  const SIX = ['a.example', 'b.example', 'c.example', 'd.example', 'e.example',
+    'f.example'];
+
+  test('keeps addresses that gave keys before ones that gave none', async () => {
+    const { look, held } = eight();
+    await look(...SIX, ...Array.from({ length: 20 }, (_, i) => `none${i}.example`));
+    expect(held()).toEqual([...SIX, 'none18.example', 'none19.example']);
+  });
+
+  test('gives up one of a site with more than its share for its own',
+    async () => {
+      const { look, held } = eight();
+      await look(...SIX, '1.g.example', '2.g.example', '3.g.example',
+        '4.g.example');
+      expect(held().filter((host) => SIX.includes(host))).toHaveLength(6);
+      expect(held()).toContain('4.g.example');
+    });
+
+  test('counts what is held as it is, whatever is dropped', async () => {
+    const { cache, look } = eight();
+    await look(...SIX, 'none1.example', 'a.example', '1.g.example',
+      '2.g.example', 'none2.example', 'b.example', '1.a.example', 'h.example');
+    const slots = [...cache.slots.values()];
+    expect(cache.withKeys.size + cache.withoutKeys.size).toBe(slots.length);
+    expect(cache.heldBytes)
+      .toBe(slots.reduce((sum, slot) => sum + slot.countedBytes, 0));
+    const bySite = [...cache.sites.values()];
+    expect(bySite.reduce((sum, own) => sum + own.slots.size, 0))
+      .toBe(cache.withKeys.size);
+    expect(bySite.reduce((sum, own) => sum + own.bytes, 0))
+      .toBe([...cache.withKeys].reduce((sum, slot) => sum + slot.countedBytes, 0));
+  });
+
   test('is kept by dropping the one used least recently', async () => {
     const fetcher = fakeFetcher(() => 1000);
     const cache = newCache(fetcher, () => 1000, { size: 2 });

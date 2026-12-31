@@ -390,7 +390,25 @@ describe('Agent signature element validates its options', () => {
     }
   });
 
-  test.each(['cacheSize', 'maxResponseBytes'])(
+  test('maxFetches is 256 unless it is set', () => {
+    const placesOf = (options) =>
+      new AgentSignatureElement(options).cache.maxFetchesRunning;
+    expect(placesOf({})).toBe(256);
+    expect(placesOf({ maxFetches: null })).toBe(256);
+    expect(placesOf({ maxFetches: '512' })).toBe(512);
+  });
+
+  test('maxFetchesPerSecond is 128 unless it is set', () => {
+    const mostOf = (options) =>
+      new AgentSignatureElement(options).cache.maxFetchesPerSecond;
+    expect(mostOf({})).toBe(128);
+    expect(mostOf({ maxFetches: 1000 })).toBe(128);
+    expect(mostOf({ maxFetchesPerSecond: null })).toBe(128);
+    expect(mostOf({ maxFetchesPerSecond: '64' })).toBe(64);
+  });
+
+  test.each([
+    'cacheSize', 'maxFetches', 'maxFetchesPerSecond', 'maxResponseBytes'])(
     'a %s below one is refused', (name) => {
       for (const value of [0, -1, NaN, Infinity, 'many']) {
         expect(() => new AgentSignatureElement({ [name]: value }))
