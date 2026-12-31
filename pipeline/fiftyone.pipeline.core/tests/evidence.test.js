@@ -266,6 +266,112 @@ test.each([
     expect(flowData.evidence.get('query.from-form')).toBeUndefined();
   });
 
+// The pieces of a body, each of `size` but the last, which has the rest.
+const inPieces = (body, size) => {
+  const pieces = [];
+  for (let start = 0; start < body.length; start += size) {
+    pieces.push(body.slice(start, start + size));
+  }
+  return pieces;
+};
+
+// The request.body left by a form POST whose body is sent in these pieces.
+const bodyRead = async (pieces, maxFormBytes) => {
+  const request = Object.assign(Readable.from(pieces), {
+    method: 'POST',
+    url: '/json',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    connection: {}
+  });
+  const flowData = formPipeline.createFlowData();
+  await flowData.evidence.addFromRequestAsync(request, maxFormBytes);
+  return request.body;
+};
+
+describe('A form body read by addFromRequestAsync', () => {
+  // Characters of one, two, three and four bytes in UTF-8.
+  const text = 'text=' + 'a\u00e9\u20ac\u{1f511}'.repeat(500);
+  const body = Buffer.from(text);
+
+  test.each([7, 16, 256, 4995, 5005, 16384])(
+    'is the same in equal pieces (case %#)', async (size) => {
+      expect(await bodyRead(inPieces(body, size), 8192)).toBe(text);
+      expect(await bodyRead(inPieces(body, size))).toBe(text);
+    });
+
+  test('is the same in pieces of mixed sizes, some of them empty', async () => {
+    const pieces = [
+      Buffer.alloc(0), body.subarray(0, 7), Buffer.alloc(0),
+      body.subarray(7, 3000), body.subarray(3000, 3011), body.subarray(3011),
+      Buffer.alloc(0)
+    ];
+    expect(await bodyRead(pieces, 8192)).toBe(text);
+  });
+
+  test('is the same in pieces of text', async () => {
+    const plain = 'text=' + 'abcdefghij'.repeat(500);
+    expect(await bodyRead(inPieces(plain, 11), 8192)).toBe(plain);
+  });
+
+  test('is the same in pieces of text and of bytes', async () => {
+    const pieces = ['text=\u20ac\u00e9\u20ac', Buffer.from('\u{1f511} and '),
+      '', 'the rest'];
+    expect(await bodyRead(pieces, 100))
+      .toBe('text=\u20ac\u00e9\u20ac\u{1f511} and the rest');
+  });
+
+  test('is read whole in pieces of text at exactly the limit', async () => {
+    const euros = '\u20ac'.repeat(700);
+    expect(await bodyRead(inPieces(euros, 9), 700)).toBe(euros);
+    expect(await bodyRead(inPieces(euros, 9), 699)).toBeUndefined();
+  });
+
+  test.each([7, 999, 5005])(
+    'is read whole at exactly the limit (case %#)', async (size) => {
+      expect(await bodyRead(inPieces(body, size), body.length)).toBe(text);
+    });
+
+  test.each([7, 999, 5005])(
+    'is not set where it is one byte over the limit (case %#)',
+    async (size) => {
+      expect(await bodyRead(inPieces(body, size), body.length - 1))
+        .toBeUndefined();
+    });
+
+  test('is not set where pieces follow the one over the limit', async () => {
+    const pieces = [body.subarray(0, 90), body.subarray(90, 190),
+      Buffer.alloc(0), body.subarray(190, 200)];
+    expect(await bodyRead(pieces, 100)).toBeUndefined();
+  });
+
+  test.each([[[]], [[Buffer.alloc(0)]]])(
+    'is empty where nothing was sent (case %#)', async (pieces) => {
+      expect(await bodyRead(pieces, 100)).toBe('');
+    });
+
+  test.each(['8192', 8192.5, Infinity])(
+    'is the same with a limit given in another form (case %#)',
+    async (limit) => {
+      expect(await bodyRead(inPieces(body, 999), limit)).toBe(text);
+    });
+
+  test('is not set where the request fails, which rejects', async () => {
+    const failure = new Error('the request failed');
+    const request = Object.assign(new Readable({ read () {} }), {
+      method: 'POST',
+      url: '/json',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      connection: {}
+    });
+    const flowData = formPipeline.createFlowData();
+    const read = flowData.evidence.addFromRequestAsync(request);
+    request.push(body);
+    setImmediate(() => request.destroy(failure));
+    await expect(read).rejects.toBe(failure);
+    expect(request.body).toBeUndefined();
+  });
+});
+
 // A visitor's browser sends the Cookie and Referer headers, so a value that
 // cannot be read must not stop the request. It is ignored, with a warning,
 // and the rest of the request's evidence is still added.
