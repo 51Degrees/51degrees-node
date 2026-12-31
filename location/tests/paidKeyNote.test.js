@@ -48,6 +48,8 @@ const {
   'fiftyone.devicedetection.cloud', 'tests', 'hardwareLookupStandIn.js'));
 
 const EXAMPLES_DIR = path.join(__dirname, '..', 'examples');
+const { limitChild } = require('../../pipeline/' +
+  'fiftyone.pipeline.cloudrequestengine/tests/liveCloud');
 const ExampleUtils = require(path.join(EXAMPLES_DIR, 'exampleUtils.js'));
 const { nodeOptions, portVariables, portOf, outputWith } = require(
   path.join(__dirname,
@@ -296,7 +298,11 @@ const fetchPage = async (keyAnswers) => {
   Object.assign(env, portVariables);
   const child = childProcess.spawn(process.execPath,
     [...nodeOptions, 'webIntegration.js'],
-    { cwd: EXAMPLES_DIR, env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+    {
+      cwd: EXAMPLES_DIR,
+      env: limitChild(env),
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc']
+    });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   try {

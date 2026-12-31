@@ -29,8 +29,16 @@ const fs = require('fs');
 const http = require('http');
 const path = require('path');
 
+const { limitChild, raiseDefault } = require('../../../pipeline/' +
+  'fiftyone.pipeline.cloudrequestengine/tests/liveCloud');
+
 const EXAMPLES = path.join(__dirname, '..', 'examples', 'cloud');
 const FIXTURES = path.join(__dirname, 'fixtures');
+
+// A busy machine can take longer than the engine's 2 second default to answer
+// from the stand-in, so the requests get the live tests' limit. This is for
+// the examples that run in the test's own process.
+raiseDefault(EXAMPLES);
 
 // Any key that is not empty, as the stand-in accepts every key.
 const STAND_IN_KEY = 'stand-in-key';
@@ -159,7 +167,7 @@ const runExample = function (folder, file, endpoint, resourceKey) {
     env._51DEGREES_CLOUD_ENDPOINT = endpoint;
     const child = childProcess.spawn(process.execPath, [file], {
       cwd: path.join(EXAMPLES, folder),
-      env
+      env: limitChild(env)
     });
     let stdout = '';
     let stderr = '';
