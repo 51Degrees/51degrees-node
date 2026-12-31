@@ -264,6 +264,28 @@ function addressAgent (connect, deadline, background) {
 }
 
 /**
+ * A buffer with room for `length` bytes of a body, which starts with the bytes
+ * read so far. It is the buffer given where that is long enough. Otherwise it
+ * is a new one of twice the size, or of `length` where that is more, but never
+ * longer than the limit.
+ *
+ * @param {Buffer} held The buffer the body is read into.
+ * @param {number} length How many bytes it must have room for, at most the
+ * limit.
+ * @param {number} limit The most of a body that is read.
+ * @returns {Buffer} The buffer to go on with.
+ */
+function withRoomFor (held, length, limit) {
+  if (length <= held.length) {
+    return held;
+  }
+  const doubled = Math.max(length, held.length * 2);
+  const larger = Buffer.allocUnsafe(doubled > limit ? limit : doubled);
+  larger.set(held);
+  return larger;
+}
+
+/**
  * Make one GET request and read its response, enforcing the limit and the
  * timeout and following no redirect.
  *
@@ -325,31 +347,28 @@ function performGet (requestOptions, request, lookup, connect, background) {
         Host: url.host
       }
     }, (response) => {
-      const chunks = [];
+      let held = Buffer.alloc(0);
       let length = 0;
+      const complete = (body) => settle(resolve, {
+        status: response.statusCode,
+        url: requestOptions.url,
+        headers: response.headers,
+        body
+      });
       response.on('data', (chunk) => {
+        const start = length;
         length += chunk.length;
-        chunks.push(chunk);
         // One byte over the limit is enough to know the body is too long, so
         // the read is stopped rather than buffering a body of any size.
         if (length > limit) {
           clientRequest.destroy();
-          settle(resolve, {
-            status: response.statusCode,
-            url: requestOptions.url,
-            headers: response.headers,
-            body: Buffer.concat(chunks)
-          });
+          complete(Buffer.concat([held.subarray(0, start), chunk]));
+          return;
         }
+        held = withRoomFor(held, length, limit);
+        held.set(chunk, start);
       });
-      response.on('end', () => {
-        settle(resolve, {
-          status: response.statusCode,
-          url: requestOptions.url,
-          headers: response.headers,
-          body: Buffer.concat(chunks)
-        });
-      });
+      response.on('end', () => complete(held.subarray(0, length)));
       response.on('error', (error) => settle(reject, error));
     });
 
