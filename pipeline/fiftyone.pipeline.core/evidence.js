@@ -116,9 +116,17 @@ const isFormPost = function (request) {
  */
 const formEntries = function (body) {
   if (typeof body === 'string' || Buffer.isBuffer(body)) {
-    const params = new URLSearchParams(body.toString());
-    return [...new Set(params.keys())]
-      .map(name => [name, params.getAll(name).join(',')]);
+    // The values of each name, with the names in the order they first appear.
+    const fields = new Map();
+    for (const [name, value] of new URLSearchParams(body.toString())) {
+      const values = fields.get(name);
+      if (values === undefined) {
+        fields.set(name, [value]);
+      } else {
+        values.push(value);
+      }
+    }
+    return Array.from(fields, ([name, values]) => [name, values.join(',')]);
   }
   if (typeof body === 'object') {
     return Object.entries(body)
