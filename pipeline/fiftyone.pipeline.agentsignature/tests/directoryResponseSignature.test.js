@@ -293,3 +293,43 @@ describe('A parameter of a covered component of a directory response', () => {
       }
     });
 });
+
+describe('A directory response signed with an RSA key', () => {
+  // Fetch a directory of one RSA key with the given public exponent, whose
+  // response is signed with that key.
+  const fetchSignedWith = (publicExponent) => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa',
+      { modulusLength: 2048, publicExponent });
+    const body = JSON.stringify({
+      keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1' }]
+    });
+    const digest = 'sha-256=:' +
+      crypto.createHash('sha256').update(body).digest('base64') + ':';
+    const params = '("@authority";req "content-digest");created=1735689600;' +
+      'keyid="k1";alg="rsa-pss-sha512";tag="http-message-signatures-directory"';
+    const base = '"@authority";req: signature-agent.test\n' +
+      `"content-digest": ${digest}\n"@signature-params": ${params}`;
+    const signature = crypto.sign('sha512', Buffer.from(base), {
+      key: privateKey,
+      padding: crypto.constants.RSA_PKCS1_PSS_PADDING,
+      saltLength: crypto.constants.RSA_PSS_SALTLEN_DIGEST
+    });
+    return fetchWith(response({
+      'content-digest': digest,
+      input: 'sig1=' + params,
+      signature: 'sig1=:' + signature.toString('base64') + ':'
+    }, body));
+  };
+
+  test('verifies where the exponent of the key is 65537', async () => {
+    const entry = await fetchSignedWith(65537);
+    expect(entry.isSuccess).toBe(true);
+    expect(entry.directory.keys).toHaveLength(1);
+  });
+
+  test('is refused where the exponent of the key is 2147483649', async () => {
+    const entry = await fetchSignedWith(2147483649);
+    expect(entry.isSuccess).toBe(false);
+    expect(entry.failureReason).toBe('the response signature did not check out');
+  });
+});
