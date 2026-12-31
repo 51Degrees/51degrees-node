@@ -46,7 +46,8 @@ const MAX_ADDRESSES_TRIED = 8;
  * @param {Function} [options.request] Makes the HTTPS request, as https.request
  * does.
  * @param {Function} [options.resolve] Resolves a host name, calling back with
- * an error, or a list of address and family pairs.
+ * an error, or a list of address and family pairs. It may return a function
+ * that ends the lookup, which is called where the fetch ends first.
  * @param {Function} [options.connect] Opens a TCP connection, as net.connect
  * does.
  * @param {boolean} [options.background] Whether a fetch leaves the process free
@@ -55,9 +56,7 @@ const MAX_ADDRESSES_TRIED = 8;
  */
 function createHttpsClient (options = {}) {
   const request = options.request || https.request;
-  const resolve = options.resolve ||
-    ((hostname, callback) =>
-      dns.lookup(hostname, { all: true, verbatim: true }, callback));
+  const resolve = options.resolve || resolveHost;
   const lookup = checkedLookup(resolve);
   const connect = options.connect || net.connect;
   return {
@@ -69,12 +68,58 @@ function createHttpsClient (options = {}) {
 }
 
 /**
+ * Ask the name servers this machine is set up with for the addresses of a host.
+ * The IPv4 and the IPv6 addresses are given in turn, an IPv4 one first, so both
+ * kinds are among the addresses the client tries. One kind is enough. The hosts
+ * file of the machine is not read, and a localhost name is always the loopback
+ * address, as RFC 6761 section 6.3 has it.
+ *
+ * @param {string} hostname The host name.
+ * @param {Function} callback Called once with an error, or with null and a list
+ * of address and family pairs.
+ * @returns {Function} Ends the lookup.
+ */
+function resolveHost (hostname, callback) {
+  if (/(^|\.)localhost\.?$/i.test(hostname)) {
+    callback(null, [{ address: '127.0.0.1', family: 4 }]);
+    return () => {};
+  }
+  const resolver = new dns.Resolver();
+  const found = { 4: [], 6: [] };
+  let waiting = 2;
+  let failure = null;
+  const answer = (family) => (error, addresses) => {
+    if (error) {
+      // The IPv4 error is the one given, whichever comes first.
+      failure = failure === null || family === 4 ? error : failure;
+    } else {
+      found[family] = addresses;
+    }
+    if (--waiting > 0) {
+      return;
+    }
+    const list = [];
+    for (let i = 0; i < Math.max(found[4].length, found[6].length); i++) {
+      for (const each of [4, 6]) {
+        if (i < found[each].length) {
+          list.push({ address: found[each][i], family: each });
+        }
+      }
+    }
+    callback(list.length === 0 ? failure : null, list);
+  };
+  resolver.resolve4(hostname, answer(4));
+  resolver.resolve6(hostname, answer(6));
+  return () => resolver.cancel();
+}
+
+/**
  * A DNS lookup that keeps only the IP addresses the special-purpose registries
  * mark as globally reachable, and refuses the fetch where there is none.
  * The request connects to one of the addresses this returns, so the address
  * checked is the address connected to. As dns.lookup does, it answers with a
  * list of address and family pairs when the `all` option asks for it, and with
- * one address otherwise.
+ * one address otherwise. It returns what the resolver returns.
  *
  * @param {Function} resolve Resolves a host name, calling back with an error,
  * or a list of address and family pairs.
@@ -85,7 +130,7 @@ function checkedLookup (resolve) {
     const done = typeof options === 'function' ? options : callback;
     const wantAll = typeof options === 'object' && options !== null &&
       options.all === true;
-    resolve(hostname, (error, addresses) => {
+    return resolve(hostname, (error, addresses) => {
       if (error) {
         done(error);
         return;
@@ -205,7 +250,7 @@ function connectToAddresses (target, connect, done,
  * @param {boolean} background Whether unref is called on each connection and
  * timer.
  * @returns {{agent: https.Agent, stop: Function}} The agent, and what stops it
- * connecting.
+ * looking up the host or connecting.
  */
 function addressAgent (connect, deadline, background) {
   const agent = new https.Agent();
@@ -214,7 +259,10 @@ function addressAgent (connect, deadline, background) {
   let leave = null;
 
   agent.createConnection = (options, callback) => {
+    let looking = true;
     const start = (error, found) => {
+      looking = false;
+      leave = null;
       if (stopped) {
         return;
       }
@@ -248,7 +296,11 @@ function addressAgent (connect, deadline, background) {
     if (net.isIP(options.host) !== 0) {
       start(null, [{ address: options.host }]);
     } else {
-      options.lookup(options.host, { all: true }, start);
+      const end = options.lookup(options.host, { all: true }, start);
+      // The lookup may have called back already.
+      if (looking && typeof end === 'function') {
+        leave = end;
+      }
     }
   };
 
@@ -257,7 +309,9 @@ function addressAgent (connect, deadline, background) {
     stop () {
       stopped = true;
       if (leave !== null) {
-        leave();
+        const end = leave;
+        leave = null;
+        end();
       }
     }
   };
@@ -404,5 +458,6 @@ function performGet (requestOptions, request, lookup, connect, background) {
 module.exports = {
   createHttpsClient,
   checkedLookup,
-  connectToAddresses
+  connectToAddresses,
+  resolveHost
 };

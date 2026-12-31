@@ -20,9 +20,12 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const dns = require('dns');
 const { EventEmitter } = require('events');
 const https = require('https');
-const { createHttpsClient, checkedLookup } = require('../httpsClient');
+const {
+  createHttpsClient, checkedLookup, resolveHost
+} = require('../httpsClient');
 const TimedOut = require('../timedOut');
 
 // A stand-in for https.request that plays a scripted response, so the client's
@@ -130,12 +133,75 @@ describe('The checked DNS lookup', () => {
   });
 });
 
+describe('The addresses of a host', () => {
+  const V4 = ['8.8.8.8', '8.8.4.4', '1.1.1.1'];
+  const V6 = ['2001:4860:4860::8888', '2001:4860:4860::8844'];
+  const NOT_FOUND = Object.assign(new Error('queryA ENOTFOUND'),
+    { code: 'ENOTFOUND' });
+  const NO_DATA = Object.assign(new Error('queryAaaa ENODATA'),
+    { code: 'ENODATA' });
+
+  // What resolveHost gives where the name servers answer with these, each an
+  // error or a list, in the order IPv4 and IPv6 or the other way about.
+  const resolved = (four, six, sixFirst) => {
+    const answers = [];
+    const answerWith = (value) => (hostname, callback) => answers.push(() =>
+      value instanceof Error ? callback(value) : callback(null, value));
+    jest.spyOn(dns.Resolver.prototype, 'resolve4')
+      .mockImplementation(answerWith(four));
+    jest.spyOn(dns.Resolver.prototype, 'resolve6')
+      .mockImplementation(answerWith(six));
+    const calls = [];
+    resolveHost('agent.example', (error, list) => calls.push({ error, list }));
+    (sixFirst ? answers.reverse() : answers).forEach((answer) => answer());
+    expect(calls).toHaveLength(1);
+    return calls[0];
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  test.each([false, true])('are IPv4 and IPv6 in turn (case %#)',
+    (sixFirst) => {
+      const { error, list } = resolved(V4, V6, sixFirst);
+      expect(error).toBeNull();
+      expect(list).toEqual([
+        { address: V4[0], family: 4 }, { address: V6[0], family: 6 },
+        { address: V4[1], family: 4 }, { address: V6[1], family: 6 },
+        { address: V4[2], family: 4 }]);
+    });
+
+  test.each([false, true])('are those of one kind where it is all there is ' +
+    '(case %#)', (sixFirst) => {
+    expect(resolved(V4, NO_DATA, sixFirst)).toEqual({
+      error: null, list: V4.map((address) => ({ address, family: 4 }))
+    });
+    expect(resolved(NO_DATA, V6, sixFirst)).toEqual({
+      error: null, list: V6.map((address) => ({ address, family: 6 }))
+    });
+  });
+
+  test.each([false, true])('are the IPv4 error where there are none (case %#)',
+    (sixFirst) => {
+      expect(resolved(NOT_FOUND, NO_DATA, sixFirst).error).toBe(NOT_FOUND);
+    });
+
+  test.each(['localhost', 'LOCALHOST.', 'keys.localhost'])(
+    'are the loopback address for %s', (hostname) => {
+      const resolve = jest.spyOn(dns.Resolver.prototype, 'resolve4');
+      const callback = jest.fn();
+      resolveHost(hostname, callback);
+      expect(callback.mock.calls)
+        .toEqual([[null, [{ address: '127.0.0.1', family: 4 }]]]);
+      expect(resolve).not.toHaveBeenCalled();
+    });
+});
+
 describe('The HTTPS client against the real request', () => {
   test('refuses a host that resolves to a loopback address', async () => {
-    // This goes through the real https.request and the real resolver, so it
-    // catches a lookup that does not answer in the form Node expects. The host
-    // resolves to a loopback address, which is not globally reachable, so the
-    // fetch is refused rather than made.
+    // This goes through the real https.request and the client's own lookup, so
+    // it catches a lookup that does not answer in the form Node expects. A
+    // localhost name is the loopback address, which is not globally reachable,
+    // so the fetch is refused rather than made.
     const client = createHttpsClient();
     await expect(client.get({
       url: 'https://localhost/keys',

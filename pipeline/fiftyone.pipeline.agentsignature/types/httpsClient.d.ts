@@ -13,7 +13,8 @@
  * @param {Function} [options.request] Makes the HTTPS request, as https.request
  * does.
  * @param {Function} [options.resolve] Resolves a host name, calling back with
- * an error, or a list of address and family pairs.
+ * an error, or a list of address and family pairs. It may return a function
+ * that ends the lookup, which is called where the fetch ends first.
  * @param {Function} [options.connect] Opens a TCP connection, as net.connect
  * does.
  * @param {boolean} [options.background] Whether a fetch leaves the process free
@@ -34,7 +35,7 @@ export function createHttpsClient(options?: {
  * The request connects to one of the addresses this returns, so the address
  * checked is the address connected to. As dns.lookup does, it answers with a
  * list of address and family pairs when the `all` option asks for it, and with
- * one address otherwise.
+ * one address otherwise. It returns what the resolver returns.
  *
  * @param {Function} resolve Resolves a host name, calling back with an error,
  * or a list of address and family pairs.
@@ -69,3 +70,16 @@ export function connectToAddresses(target: {
     deadline: number;
     background?: boolean;
 }, connect: Function, done: Function, clock?: Function): Function;
+/**
+ * Ask the name servers this machine is set up with for the addresses of a host.
+ * The IPv4 and the IPv6 addresses are given in turn, an IPv4 one first, so both
+ * kinds are among the addresses the client tries. One kind is enough. The hosts
+ * file of the machine is not read, and a localhost name is always the loopback
+ * address, as RFC 6761 section 6.3 has it.
+ *
+ * @param {string} hostname The host name.
+ * @param {Function} callback Called once with an error, or with null and a list
+ * of address and family pairs.
+ * @returns {Function} Ends the lookup.
+ */
+export function resolveHost(hostname: string, callback: Function): Function;
