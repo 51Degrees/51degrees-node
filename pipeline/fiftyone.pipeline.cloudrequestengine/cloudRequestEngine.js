@@ -271,6 +271,23 @@ function everySecret (engine, flowData) {
 }
 
 /**
+ * Gives what leaves the License Key of every Cloud Request Engine in the
+ * Pipeline, the value of every License Key parameter, and the request's
+ * secrets out of a text. The values are those held when this is called.
+ *
+ * @param {CloudRequestEngine} engine the engine asking
+ * @param {FlowData} flowData the Flow Data
+ * @returns {function(string): string} gives a text without them
+ */
+function hiderFor (engine, flowData) {
+  const held = humanConfidence.licenseKeysIn(flowData.evidence);
+  return hiding.hiderOf(
+    everyLicenseKey(engine, flowData.pipeline).concat(held.given),
+    everySecret(engine, flowData).concat(held.sent),
+    humanConfidence.hidden);
+}
+
+/**
  * A cloud response with the License Keys left out of every string in it. It is
  * changed in place.
  *
@@ -1684,11 +1701,7 @@ class CloudRequestEngine extends Engine {
    * @returns {string} the text to log
    */
   errorLogText (text, flowData, error, failed) {
-    const held = humanConfidence.licenseKeysIn(flowData.evidence);
-    return hiding.hiderOf(
-      everyLicenseKey(this, flowData.pipeline).concat(held.given),
-      everySecret(this, flowData).concat(held.sent),
-      humanConfidence.hidden)(text);
+    return hiderFor(this, flowData)(text);
   }
 
   /**
@@ -2365,6 +2378,10 @@ class CloudRequestEngine extends Engine {
     for (const name of Object.keys(queryData)) {
       added.set(name.toLowerCase(), name);
     }
+    // The evidence keys of each name, in lower case, and what hides values
+    // in a warning, which are worked out for the first warning.
+    let keysOf;
+    let hide;
 
     for (const [evidenceKey, evidenceValue] of Object.entries(evidence)) {
       // Split the key at its first dot only. The prefix is the part before
@@ -2401,16 +2418,27 @@ class CloudRequestEngine extends Engine {
         // Otherwise a warning is not needed as query evidence is expected
         // to overwrite any existing evidence with the same suffix.
         if (prefix.toLowerCase() !== 'query') {
-          const conflicts = Object.keys(allEvidence).filter((key) =>
-            key.toLowerCase() !== evidenceKey.toLowerCase() &&
-            key.toLowerCase().includes(lowerSuffix));
+          if (keysOf === undefined) {
+            keysOf = new Map();
+            for (const key of Object.keys(allEvidence)) {
+              const name = fieldName(key);
+              if (keysOf.has(name)) {
+                keysOf.get(name).push(key);
+              } else {
+                keysOf.set(name, [key]);
+              }
+            }
+            hide = hiderFor(this, flowData);
+          }
+          const lowerKey = evidenceKey.toLowerCase();
+          const conflicts = (keysOf.get(lowerSuffix) || [])
+            .filter((key) => key.toLowerCase() !== lowerKey);
 
           const warningMessage = util.format(
             errorMessages.evidenceConflict,
             evidenceKey,
             conflicts.join(', '));
-          flowData.pipeline.log('warn',
-            this.errorLogText(warningMessage, flowData));
+          flowData.pipeline.log('warn', hide(warningMessage));
         }
         // Replace the existing field, name and value, so the name sent is
         // the winning key's.
