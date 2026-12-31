@@ -1,7 +1,8 @@
 /**
- * The key directory cache. It is bounded, because a sender chooses the
- * Signature-Agent value and could otherwise fill memory, and it ages entries
- * itself so a stale directory keeps answering whilst a fresh copy is fetched.
+ * The key directory cache. It is bounded by the number of directories and by
+ * the bytes they take, dropping the least recently used to keep within both. It
+ * ages entries itself so a stale directory keeps answering whilst a fresh copy
+ * is fetched.
  * A failed fetch is remembered for the shorter negative lifetime, and keys
  * already held answer for at most one further lifetime, whether refreshes keep
  * failing or none was asked for, because taking a directory offline is how an
@@ -20,6 +21,10 @@ export class DirectoryCache {
      * that setting the system clock does not move, which limits each fetch
      * and gives the age of what is held.
      * @param {number} options.size The most directories held.
+     * @param {number} [options.maxBytes] The most bytes the directories held may
+     * take in all, by the count of heldBytes.js.
+     * @param {number} [options.fetchBytes] The bytes counted for each fetch that
+     * is running, being the longest document it may read.
      * @param {object} options.times The cache periods, all in milliseconds:
      * `lifetime`, `negativeLifetime`, `waitBudget` and `fetchTimeout`.
      * @param {number} [options.maxFetchesRunning] The most fetches run at once.
@@ -29,6 +34,8 @@ export class DirectoryCache {
         clock?: Function;
         monotonicClock?: Function;
         size: number;
+        maxBytes?: number;
+        fetchBytes?: number;
         times: object;
         maxFetchesRunning?: number;
     });
@@ -36,9 +43,12 @@ export class DirectoryCache {
     clock: Function;
     monotonicClock: Function;
     size: number;
+    maxBytes: number;
+    fetchBytes: number;
     times: object;
     maxFetchesRunning: number;
     slots: Map<any, any>;
+    heldBytes: number;
     running: number;
     /**
      * Find the directory for an agent.
@@ -68,17 +78,42 @@ export class DirectoryCache {
      */
     slot(url: string, agentType: string): Slot;
     /**
+     * Take a slot out of the cache, with the bytes counted for it.
+     *
+     * @param {Slot} slot A slot in the map.
+     */
+    drop(slot: Slot): void;
+    /**
+     * Drop the least recently used slots until the rest, with the fetches that
+     * are running, are within the bytes allowed. The fetches count for no more
+     * than half of them, so there is always room to hold directories. A slot
+     * whose first fetch is running holds no directory and is passed over, so
+     * requests for its address share the one fetch.
+     */
+    trim(): void;
+    /**
+     * Give a slot the result of its fetch, and count what it now holds. A slot
+     * over the bytes allowed on its own is dropped, and otherwise the least
+     * recently used are. One dropped while its fetch ran is not put back.
+     *
+     * @param {Slot} slot The slot the fetch was for.
+     * @param {object} entry The directory entry.
+     * @returns {object} The directory entry.
+     */
+    finish(slot: Slot, entry: object): object;
+    /**
      * Fetch one directory, taking one of the places among the fetches allowed to
      * run at once. A fetch that cannot start is a failure dated the earliest
      * time there is, so the next request tries again.
      *
+     * @param {Slot} slot The slot the fetch is for.
      * @param {string} url The address.
      * @param {string} agentType The member type.
      * @param {function(string): string} [textToLog] Gives the text to log for a
      * text.
      * @returns {Promise<object>} The directory entry.
      */
-    load(url: string, agentType: string, textToLog?: (arg0: string) => string): Promise<object>;
+    load(slot: Slot, url: string, agentType: string, textToLog?: (arg0: string) => string): Promise<object>;
 }
 /**
  * A fetch of one directory that any number of requests can wait on for a
@@ -134,13 +169,20 @@ declare class Slot {
     /**
      * Holds the loader used to start a fetch for this address.
      *
+     * @param {string} key The key the cache holds the slot by.
+     * @param {number} emptyBytes The bytes the slot takes with no entry.
      * @param {Function} load Starts a fetch, resolving with a directory entry,
      * given what the request it is for logs its text with.
      */
-    constructor(load: Function);
+    constructor(key: string, emptyBytes: number, load: Function);
+    key: string;
+    emptyBytes: number;
+    countedBytes: number;
     load: Function;
+    isFetching: boolean;
     current: Pending;
-    lastSuccess: any;
+    lastSuccess: object;
+    lastSuccessBytes: number;
     resolve(clock: any, times: any, budget: any, textToLog: any): Promise<{
         pending: boolean;
         resolved?: undefined;
@@ -165,7 +207,15 @@ declare class Slot {
      * @returns {object|null} The last directory read, or null.
      */
     usableKnown(clock: Function, times: object): object | null;
-    remember(entry: any): void;
+    /**
+     * Take the result of a fetch as soon as it finishes, so a directory that was
+     * read replaces the one before it.
+     *
+     * @param {object} entry The directory entry.
+     * @returns {number} The bytes the slot now takes, with a failed entry and the
+     * directory last read both counted.
+     */
+    remember(entry: object): number;
     /**
      * The current fetch, starting the first one where there is none.
      *
