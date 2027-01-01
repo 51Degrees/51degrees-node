@@ -211,7 +211,10 @@ const server = http.createServer((req, res) => {
         countryCode: dataExtension.getValueHelper(flowData.ip, 'countrycode'),
         town: dataExtension.getValueHelper(flowData.ip, 'town'),
         latitude: dataExtension.getValueHelper(flowData.ip, 'latitude'),
-        longitude: dataExtension.getValueHelper(flowData.ip, 'longitude')
+        longitude: dataExtension.getValueHelper(flowData.ip, 'longitude'),
+        mapAreas: ExampleUtils.getMapValue(flowData.ip, 'areas'),
+        mapLatitude: ExampleUtils.getMapValue(flowData.ip, 'latitude'),
+        mapLongitude: ExampleUtils.getMapValue(flowData.ip, 'longitude')
       })
     );
   }).catch(function (error) {

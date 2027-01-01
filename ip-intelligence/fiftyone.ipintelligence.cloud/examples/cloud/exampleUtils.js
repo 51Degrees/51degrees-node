@@ -24,6 +24,9 @@ const fs = require('fs');
 
 const path = require('path');
 
+const dataExtension =
+  require(path.join(__dirname, '../../../fiftyone.ipintelligence.shared')).dataExtension;
+
 // The environment variable used to get the resource key to use when
 // running examples.
 const RESOURCE_KEY_VARIABLE = '_51DEGREES_RESOURCE_KEY';
@@ -31,6 +34,19 @@ const RESOURCE_KEY_VARIABLE = '_51DEGREES_RESOURCE_KEY';
 // Get the resource key from the environment.
 const getResourceKeyFromEnv = function () {
   return process.env[RESOURCE_KEY_VARIABLE] || undefined;
+};
+
+// A value for a page's map, which shows no place where it is empty. The
+// reason there is no value is for a person to read, not for the map, so it
+// is left out. Reading a Property the Resource Key lacks throws.
+const getMapValue = function (elementData, propertyName) {
+  try {
+    return elementData[propertyName].hasValue
+      ? dataExtension.getValueHelper(elementData, propertyName)
+      : '';
+  } catch (e) {
+    return '';
+  }
 };
 
 // The Properties a free Resource Key includes. A missing one of these does
@@ -182,6 +198,7 @@ const serveStaticAsset = (req, res, publicDir) => {
 
 module.exports = {
   RESOURCE_KEY_VARIABLE,
+  getMapValue,
   getMissingPaidProperties,
   getPaidKeyNote,
   getPaidKeyNoteText,
