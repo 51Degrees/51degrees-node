@@ -33,6 +33,7 @@
 // and no network are used.
 
 const path = require('path');
+const vm = require('vm');
 const request = require('supertest');
 
 // The stand-in and the way to run an example against it belong to the
@@ -392,6 +393,50 @@ describe('cloud web examples', () => {
       expect(page).toContain(escaped(CONTACT_NOTE));
       expect(page).toContain(`<a href="${contact}">${contact}</a>`);
       expect(page).not.toContain('If yours is paid');
+    }, TIMEOUT_MS);
+
+  // The code the page gives the browser to start its map.
+  const mapScript = (page) => {
+    const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .map((match) => match[1])
+      .filter((script) => script.includes('initLocationMap'));
+    expect(scripts.length).toBe(1);
+    return scripts[0];
+  };
+
+  // What the page's code gives its map.
+  const mapOf = (page) => {
+    const given = [];
+    const window = {};
+    vm.runInNewContext(mapScript(page), {
+      window,
+      fodExamples: {
+        bindDeviceCallback: () => {},
+        initLocationMap: (map) => given.push({ ...map })
+      }
+    });
+    window.onload();
+    expect(given.length).toBe(1);
+    return given[0];
+  };
+
+  test.each(PAGES)('%s gives its map no location for a free key',
+    async (folder, withDevice) => {
+      const page = await fetchPage(folder, withDevice, freeKey(withDevice));
+      expect(mapOf(page)).toEqual(
+        { areasWkt: '', latitude: '', longitude: '' });
+    }, TIMEOUT_MS);
+
+  test.each(PAGES)('%s gives its map the location for a key with it',
+    async (folder, withDevice) => {
+      const key = paidKey(withDevice);
+      const lookup = JSON.parse(key.lookup);
+      lookup.ip.latitude = [{ rawweighting: 65535, value: 51.45 }];
+      lookup.ip.longitude = [{ rawweighting: 65535, value: -0.97 }];
+      const map = mapOf(await fetchPage(folder, withDevice,
+        { ...key, lookup: JSON.stringify(lookup) }));
+      expect(map.latitude).toContain('51.45');
+      expect(map.longitude).toContain('-0.97');
     }, TIMEOUT_MS);
 
   test.each(PAGES)('%s says nothing about paid properties for a key with ' +
