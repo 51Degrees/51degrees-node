@@ -69,9 +69,20 @@ const property = (Name, Type, Category) =>
 // paid key.
 const FREE_LOCATION = ['Country', 'JavaScript'];
 
+// The value the cloud service gives for each location property. The country
+// has a character in its name that HTML gives a meaning.
+const VALUES = {
+  Country: 'Trinidad & Tobago',
+  State: 'England',
+  County: 'Berkshire',
+  Town: 'Reading',
+  Road: 'Forbury Road',
+  JavaScript: ''
+};
+
 // The answers of the cloud service for a key with the location properties
-// given, with the device's IsMobile for the example that detects the
-// device too.
+// given and no others, with the device's IsMobile for the example that
+// detects the device too.
 const answers = (location, tier) => ({
   accessibleProperties: location === undefined
     ? '{"Products":{}}'
@@ -90,15 +101,9 @@ const answers = (location, tier) => ({
     }),
   evidenceKeys: fixture('evidencekeys.json'),
   lookup: JSON.stringify({
-    location: Object.assign({
-      country: 'United Kingdom',
-      state: 'England',
-      county: 'Berkshire',
-      town: 'Reading',
-      javascript: ''
-    }, location !== undefined && location.includes('Road')
-      ? { road: 'Forbury Road' }
-      : {}),
+    location: Object.fromEntries(Object.entries(VALUES)
+      .filter(([name]) => location === undefined || location.includes(name))
+      .map(([name, value]) => [name.toLowerCase(), value])),
     device: { ismobile: true }
   })
 });
@@ -330,6 +335,12 @@ test('web: says nothing about paid properties for a key with them', async () => 
   const page = await fetchPage(PAID_KEY);
   expect(page.status).toBe(200);
   expect(page.body).not.toContain(CREATE_NOTE);
+}, TIMEOUT_MS);
+
+test('web: shows each value as it is', async () => {
+  const page = await fetchPage(PAID_KEY);
+  expect(page.body).toContain('<dv>Trinidad &amp; Tobago</dv>');
+  expect(page.body).toContain('<dv>Forbury Road</dv>');
 }, TIMEOUT_MS);
 
 test('web: says nothing about paid properties when the list is not known',
