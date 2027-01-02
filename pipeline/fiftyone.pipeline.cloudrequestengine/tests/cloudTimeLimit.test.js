@@ -56,6 +56,10 @@ const DEFAULT_LIMIT_MILLISECONDS = 2000;
 // How many requests are processed at once.
 const CONCURRENT_REQUESTS = 50;
 
+// How long a test holds the process, so that an answer already sent reaches
+// the client's socket before anything reads it.
+const HOLD_MILLISECONDS = 100;
+
 // How long a test may take before Jest reports it as stuck.
 const TEST_MILLISECONDS = 30000;
 
@@ -511,6 +515,24 @@ describe('a server that answers after a delay', () => {
       expect(run.flowData.errors).toEqual({});
       expect(run.flowData.device.ismobile.value).toBe(false);
     }
+  }, TEST_MILLISECONDS);
+
+  test('an answer that has arrived when a busy process reaches the limit is ' +
+    'used', async () => {
+    server = await answeringServer(() => 0);
+    const { engine, pipeline } = pipelineFor({ baseURL: server.baseURL });
+    await engine.ready();
+    const batch = processMany(pipeline, 1);
+    // The server has sent its answer to the third request, and the client has
+    // yet to read it, when the limit passes. Holding the process gives the
+    // answer time to reach the client's socket.
+    await until(() => server.received() === 3);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0,
+      HOLD_MILLISECONDS);
+    expect(clock.advance(DEFAULT_LIMIT_MILLISECONDS)).toBeGreaterThan(0);
+    const [run] = await batch.all;
+    expect(run.flowData.errors).toEqual({});
+    expect(run.flowData.device.ismobile.value).toBe(false);
   }, TEST_MILLISECONDS);
 
   test('a data request answered after the time limit fails at the limit, ' +

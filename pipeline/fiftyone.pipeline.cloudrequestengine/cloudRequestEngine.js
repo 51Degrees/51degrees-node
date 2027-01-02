@@ -316,9 +316,10 @@ function withoutKeys (value, keys, top = true, message = false) {
 
 /**
  * Makes a request through the engine's request client within the engine's
- * time limit. At the limit the promise rejects with an error that says so,
- * whatever the client does, and the signal given to the client is aborted,
- * which stops the request wherever it has got to.
+ * time limit. At the limit the client gets one more pass of the event loop,
+ * to finish an answer that has arrived. If it doesn't, the promise rejects
+ * with an error that says so, whatever the client does, and the signal given
+ * to the client is aborted, which stops the request wherever it has got to.
  *
  * @param {CloudRequestEngine} engine the engine
  * @param {string} url the address, for the error
@@ -350,19 +351,31 @@ function timedRequest (engine, url, send, withheld = [],
   const controller = new AbortController();
   const sent = start({ signal: controller.signal });
   return new Promise(function (resolve, reject) {
-    const timer = setTimeout(function () {
+    let lastPass;
+    const giveUp = function () {
       const message = util.format(REQUEST_TIMED_OUT, url,
         engine.timeoutSeconds);
       const error = new RequestClientError(message, { content: message });
       timeLimitErrors.add(error);
       reject(error);
       controller.abort();
+    };
+    // Node runs the timers that are due before it reads from the network, and
+    // setImmediate callbacks after. So when other work has held the process
+    // past the limit, the client gets one more pass of the event loop to
+    // finish an answer that has arrived.
+    const timer = setTimeout(function () {
+      lastPass = setImmediate(giveUp);
     }, limit);
-    Promise.resolve(sent).then(function (body) {
+    const clearLimit = function () {
       clearTimeout(timer);
+      clearImmediate(lastPass);
+    };
+    Promise.resolve(sent).then(function (body) {
+      clearLimit();
       resolve(body);
     }, function (error) {
-      clearTimeout(timer);
+      clearLimit();
       reject(error);
     });
   });
