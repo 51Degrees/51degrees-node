@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../../../node_modules/', requestedPackage));
@@ -40,16 +41,16 @@ const ExampleOutput = shared.exampleOutput.ExampleOutput;
 const OptionsExtension = shared.optionsExtension;
 const CloudRequestEngine =
   require51('fiftyone.pipeline.cloudrequestengine').CloudRequestEngine;
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 7);
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
 
+const needsKey = needs.resourceKey(resourceKeyName, 'ip');
+
 describe('Examples', () => {
-  test('cloud getting started', async () => {
+  needs.test(needsKey, 'cloud getting started', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        'ip', 'the IP Intelligence properties of five addresses'));
-    }
     await keyUtils.requireProduct(
       new CloudRequestEngine({ resourceKey }), 'ip');
 

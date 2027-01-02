@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,19 +22,21 @@
 
 // The Human Confidence web example's read on the server, run against the
 // staging cloud service with a Bespoke resource key the staging cloud
-// resolves and no License Key, as the page sends it when the client script
-// gives no sealed result. A call with the Resource Key alone gets
-// HumanConfidence as a sealed result, whatever the source, so the cloud's
-// own answer has to hold one, and the example reads no level from it. The
-// production cloud does not serve HumanConfidenceSource yet, so the test
-// reads the service from CLOUD_STAGING_ENDPOINT and the key from
-// RESOURCE_KEY_BESPOKE_STAGING. It fails rather than skips when either is
-// not set, because a cloud test that passes without calling the cloud has
-// proved nothing. The key is never printed.
+// resolves, no License Key, and text that is no sealed result. A call with
+// the Resource Key alone gets HumanConfidence as a sealed result, whatever
+// the source, so the cloud's own answer has to hold one. The example redeems
+// nothing and counts it as Medium. The test reads the service from
+// CLOUD_STAGING_ENDPOINT and the key from RESOURCE_KEY_BESPOKE_STAGING. It
+// fails rather than skips when either is not set, because a cloud test that
+// passes without calling the cloud has proved nothing. The key is never
+// printed.
 
-const { demoRoutes } = require('../examples/human-confidence-web/server');
+const {
+  demoRoutes, LOG_PREFIX
+} = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
+const { limitLiveRequests } = require('./liveCloud');
 
 const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 
@@ -43,7 +45,7 @@ const resource = keys.findKey(live.BESPOKE_KEY_NAME);
 const LEVELS = ['High', 'Medium', 'Low', 'Unknown'];
 
 describe('Human Confidence example against the staging cloud service', () => {
-  jest.setTimeout(30000);
+  limitLiveRequests(__dirname, 2);
 
   test('a call with the Resource Key alone gets a sealed result',
     async () => {
@@ -54,12 +56,21 @@ describe('Human Confidence example against the staging cloud service', () => {
       }
       const cloud = live.keepingAnswers();
       const response = live.fakeResponse();
+      const logged = [];
       await demoRoutes({
-        resource, license: '', api, requestClient: cloud.requestClient
+        resource,
+        license: '',
+        api,
+        requestClient: cloud.requestClient,
+        log: (line) => logged.push(line)
       }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
         response);
 
-      const answer = JSON.parse(response.body);
+      // The page gets no body, and what the server read is in its log.
+      expect(response.status).toBe(204);
+      expect(response.body).toBe('');
+      expect(logged).toHaveLength(1);
+      const answer = JSON.parse(logged[0].slice(LOG_PREFIX.length));
       expect(answer.error).toBeUndefined();
       // Nothing was redeemed, so the server counts it as Medium.
       expect(answer.humanConfidence).toBe('Medium');

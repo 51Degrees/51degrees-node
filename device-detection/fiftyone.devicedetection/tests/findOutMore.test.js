@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -66,6 +66,7 @@ const EXAMPLES = [
 // The other files in the examples folders. These are the helpers the
 // examples share and the web servers, whose page holds the section.
 const NOT_EXAMPLES = [
+  'fiftyone.devicedetection/examples/exampleUtils.js',
   'fiftyone.devicedetection.cloud/examples/cloud/exampleUtils.js',
   'fiftyone.devicedetection.cloud/examples/cloud/gettingstarted-web/gettingStarted.js',
   'fiftyone.devicedetection.cloud/examples/cloud/useragentclienthints-web/userAgentClientHintsWeb.js',

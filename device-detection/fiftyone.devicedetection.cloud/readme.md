@@ -11,6 +11,8 @@ The Pipeline is a generic web request intelligence and data processing solution 
 
 The device detection cloud engine makes use of the 51Degrees cloud API. As such there is no data file to maintain, processing will always be performed using the latest data available. This package includes a builder used to build a pipeline for Cloud Device Detection engine.
 
+The builder also adds a `BrowserDerivedCloudEngine` after the cloud request engine. This engine holds the browser tests that come with HumanConfidence in the Flow Data as JavaScript Properties, where the client script your server serves runs them. It works from the cloud request engine's response and makes no request of its own.
+
 ### Installation
 
 Using NPM call:

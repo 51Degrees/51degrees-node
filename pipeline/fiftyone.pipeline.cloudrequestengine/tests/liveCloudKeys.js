@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,8 +22,11 @@
 
 // Where the tests that call the live 51Degrees cloud service read their
 // resource key from, and what they fail with when the key or the answer
-// lacks what they need. There is no fallback to a skip, because a cloud
-// test that passes without calling the cloud has proved nothing.
+// lacks what they need.
+//
+// A test in the unit or integration run is skipped where its key isn't set,
+// through needs.js in the fiftyone.pipeline.engines tests. The tests that run
+// only in a workflow of their own fail.
 
 // Where to see the products a resource key carries.
 const ACCESSIBLE_PROPERTIES_URL =

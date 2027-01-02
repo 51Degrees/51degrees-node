@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -20,7 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
-const { PipelineBuilder } = require('fiftyone.pipeline.core');
+const { FlowElement, PipelineBuilder } = require('fiftyone.pipeline.core');
 const ShareUsage = require('../shareUsage');
 
 // usage-sharing-element.md line 321: "If errors occur then they MUST be
@@ -40,13 +40,15 @@ afterEach(() => {
   }
 });
 
-const createPipeline = (settings = {}) => {
+const createPipeline = (settings = {}, elements = []) => {
   usageEngine = new ShareUsage({
     requestedPackageSize: NEVER_FULL,
     endpoint: 'http://127.0.0.1:9/',
     ...settings
   });
-  return new PipelineBuilder().add(usageEngine).build();
+  const builder = new PipelineBuilder().add(usageEngine);
+  elements.forEach((element) => builder.add(element));
+  return builder.build();
 };
 
 const recordLog = () => {
@@ -85,3 +87,36 @@ test('an error in usage sharing is logged and processing goes on',
     expect(logged.filter(entry => entry.level === 'error' &&
       String(entry.message).includes('the tracker failed'))).toHaveLength(1);
   });
+
+describe('an entry about an error in usage sharing', () => {
+  const hides = () => Object.assign(
+    new FlowElement({ dataKey: 'hides', processInternal: () => {} }),
+    { errorLogText: (text) => text.replace(/SEALED/g, '[hidden]') });
+  const errorsOf = (logged) => logged.filter(
+    (entry) => entry.level === 'error').map((entry) => entry.message);
+
+  test('is text each element can change', async () => {
+    const pipeline = createPipeline({}, [hides()]);
+    const logged = recordLog();
+    usageEngine.tracker.track = () => {
+      throw new Error('no license=KEY5678 SEALED');
+    };
+    await processOnce(pipeline, '10.0.0.4');
+    const [entry, ...others] = errorsOf(logged);
+    expect(others).toEqual([]);
+    expect(entry).toContain('Usage sharing could not record a request. ' +
+      'Error: no license=***5678 [hidden]\n');
+  });
+
+  test('is text each element can change, about a sequence that is no number',
+    async () => {
+      const pipeline = createPipeline({}, [hides()]);
+      const logged = recordLog();
+      const flowData = pipeline.createFlowData();
+      flowData.evidence.add('server.client-ip', '10.0.0.5');
+      flowData.evidence.add('query.sequence', 'SEALED');
+      usageEngine.getDataFromEvidence(flowData);
+      expect(errorsOf(logged)).toEqual(
+        ['The value \'[hidden]\' could not be parsed to an integer.']);
+    });
+});

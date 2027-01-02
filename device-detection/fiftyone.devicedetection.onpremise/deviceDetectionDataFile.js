@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -136,11 +136,15 @@ class DeviceDetectionDataFile extends DataFile {
    * base URL is the product asked for, and no other is added. Download=True
    * is added with the default parameters.
    *
-   * @returns {string} url
+   * @returns {string | undefined} url, or undefined where there is no base
+   * URL
    */
   urlFormatter () {
     const queryParams = {};
     let URL = this.updateURLParams.baseURL;
+    if (!URL) {
+      return undefined;
+    }
     let product = this.updateURLParams.product;
 
     // A product in the base URL is the product asked for, and an empty one

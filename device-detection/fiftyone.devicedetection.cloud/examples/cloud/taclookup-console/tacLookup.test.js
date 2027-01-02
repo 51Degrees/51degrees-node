@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const fs = require('fs');
 const util = require('util');
@@ -36,18 +37,15 @@ const OptionsExtension = shared.optionsExtension;
 
 const { checkHardwareLookupOutput } = require(
   path.join(__dirname, '..', '..', '..', 'tests', 'hardwareLookupOutput.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 4);
+
+const needsKey = needs.resourceKey(tc.envVars.resourceKeyBespokeEnvVar, 'device');
 
 describe('Examples', () => {
-  test('cloud tac lookup', async () => {
+  needs.test(needsKey, 'cloud tac lookup', async () => {
     const resourceKey = keyUtils.getResourceKey(
       tc.envVars.resourceKeyBespokeEnvVar);
-
-    if (!resourceKey) {
-      // The message names the variable that was wanted, so whoever reads
-      // the run knows what to set.
-      throw new Error(keyUtils.missingResourceKeyMessage(
-        tc.envVars.resourceKeyBespokeEnvVar));
-    }
 
     // Load the configuration from a config file to a JSON object.
     const options = JSON.parse(fs.readFileSync(path.join(__dirname, '/51d.json')), 'utf8');

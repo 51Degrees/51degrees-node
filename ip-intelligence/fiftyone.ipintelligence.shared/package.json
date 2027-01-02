@@ -18,7 +18,10 @@
     "location",
     "country",
     "MaxMind",
-    "ipinfo"
+    "ipinfo",
+    "ip2location",
+    "db-ip",
+    "digital-element"
   ],
   "main": "index.js",
   "types": "types/index.d.ts",

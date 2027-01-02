@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -40,7 +40,7 @@ const build = (...elements) => {
   elements.forEach((element) => builder.add(element));
   return builder
     .add(new core.JsonBundler())
-    .add(new core.JavascriptBuilder({}))
+    .add(new core.JavascriptBuilder({ minify: false }))
     .build();
 };
 
@@ -88,7 +88,15 @@ describe('JavaScript Builder session id and sequence', () => {
   // so the script always parses."
   test('with no Sequence Element the script has sequence 1 and no session id',
     async () => {
-      const flowData = await run(build(element('user', { a: 'b' })), {
+      // The second element accepts the two keys, as the JSON Builder reads
+      // query.sequence where there is no Sequence Element.
+      const flowData = await run(build(element('user', { a: 'b' }),
+        new core.FlowElement({
+          dataKey: 'reader',
+          evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+            'query.session-id', 'query.sequence'
+          ])
+        })), {
         'query.session-id': 'abc-123',
         'query.sequence': 3
       });

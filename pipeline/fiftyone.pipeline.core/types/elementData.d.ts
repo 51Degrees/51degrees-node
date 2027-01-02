@@ -14,18 +14,59 @@ export = ElementData;
  */
 declare class ElementData {
     /**
+     * A new reference to element data, for the request it is given to now.
+     * A reference made earlier stops working once the data's lease ends.
+     *
+     * @param {ElementData} data the element data, not a reference to it
+     * @returns {ElementData} the reference
+     */
+    static open(data: ElementData): ElementData;
+    /**
+     * The element data behind a reference, ending the reference's lease so
+     * that it, and every other reference to the data, throws when used. A
+     * pool calls this as it takes the data back.
+     *
+     * @param {ElementData} reference a reference to element data
+     * @returns {ElementData} the element data
+     * @throws {Error} if the lease has already ended
+     */
+    static close(reference: ElementData): ElementData;
+    /**
      * Constructor for elementData
      *
      * @param {object} options the options object
      * @param {FlowElement} options.flowElement the FlowElement this data
      * is part of
-     * @throws {string} 'flowElement dataKey not found', when the FlowElement
+     * @throws {Error} 'flowElement dataKey not found', when the FlowElement
      * has no data key
      */
     constructor({ flowElement }: {
         flowElement: FlowElement;
     });
     flowElement: import("./flowElement");
+    _writes: {
+        finished: boolean;
+    };
+    _pooling: {
+        pool: any;
+        shared: boolean;
+    };
+    _lease: number;
+    /**
+     * Sets the object a dictionary keeps its values in.
+     *
+     * @param {object} contents the values
+     */
+    set contents(contents: object);
+    /**
+     * The object a dictionary keeps its values in. Once the flow elements
+     * that write the data have finished, it is a view through which a write
+     * throws.
+     *
+     * @returns {object|undefined} the values
+     */
+    get contents(): object | undefined;
+    _contents: object;
     /**
      * Returns the data to the state of a new instance, with no values and
      * open for writing, before a pool gives it to another request. Classes
@@ -33,6 +74,7 @@ declare class ElementData {
      * it.
      */
     reset(): void;
+    _lazy: any;
     /**
      * Internal get method for elementData to retrieve an element from it
      * called via the elementData's get method
@@ -59,7 +101,7 @@ declare class ElementData {
      *
      * @param {string} key the key to retrieve a property value for
      * @returns {FlowData} value
-     * @throws {string} a message naming the property and the element, when
+     * @throws {Error} a message naming the property and the element, when
      * the data has no value for the key in any case
      */
     get(key: string): FlowData;
@@ -75,7 +117,6 @@ declare class ElementData {
      * @throws {Error} once the flow elements that write the data have finished
      */
     addLazyProperty(key: string, task: Promise<any>): void;
-    _lazy: any;
     /**
      * Whether the property is lazy, in any letter case.
      *
@@ -143,9 +184,21 @@ declare class ElementData {
      * @returns {number} int value
      */
     getAsInteger(key: string): number;
+    /**
+     * Shows the values to util.inspect and console.log, which read the data
+     * behind a proxy without its traps. Reached through the proxy, so a
+     * reference kept after dispose throws here too.
+     *
+     * @param {number} depth how deep to show nested objects
+     * @param {object} options the options util.inspect was given
+     * @param {Function} inspect util.inspect
+     * @returns {string} the data as util.inspect shows it
+     */
+    [util.inspect.custom](depth: number, options: object, inspect: Function): string;
 }
 declare namespace ElementData {
     export { FlowElement, FlowData };
 }
+import util = require("util");
 type FlowElement = import("./flowElement");
 type FlowData = import("./flowData");

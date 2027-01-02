@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -344,11 +344,20 @@ function main () {
   // cookie.
   const pages = new Map();
 
-  createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
+  // Answers one request.
+  const answer = async (request, response) => {
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (error) {
+      response.writeHead(400);
+      response.end();
+      return;
+    }
     const cookie = /(?:^|;\s*)page=([0-9a-f]{32})(?:;|$)/
       .exec(request.headers.cookie || '');
     if (url.pathname === '/') {
+      const html = readPage();
       const page = randomBytes(16).toString('hex');
       const transaction = randomBytes(16).toString('hex');
       keep(pages, page, transaction);
@@ -357,15 +366,16 @@ function main () {
         'Cache-Control': 'no-store',
         'Set-Cookie': `page=${page}; Path=/; HttpOnly; SameSite=Lax`
       });
-      response.end(readPage()
+      response.end(html
         .replaceAll('__RESOURCE__', resource)
         .replaceAll('__CHALLENGE__', transaction)
         .replaceAll('__API__', base));
       return;
     }
     if (url.pathname === '/examples-main.min.css') {
+      const css = readCss();
       response.writeHead(200, { 'Content-Type': 'text/css' });
-      response.end(readCss());
+      response.end(css);
       return;
     }
     if (url.pathname === '/redeem') {
@@ -383,6 +393,16 @@ function main () {
     }
     response.writeHead(404);
     response.end();
+  };
+
+  createServer((request, response) => {
+    answer(request, response).catch((error) => {
+      console.error(error);
+      if (!response.headersSent) {
+        response.statusCode = 500;
+      }
+      response.end();
+    });
   // Only the machine the example runs on, at 127.0.0.1 rather than
   // localhost, which can resolve to the IPv6 loopback alone.
   }).listen(port, '127.0.0.1', () =>

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -49,10 +49,13 @@
  *    reads the two Properties. A sealed result that is empty, comes with no
  *    page id or is not redeemed counts as Medium. The License Key stays on
  *    this server.
- * 4. Act. Before it answers the page, the server decides what it would do
- *    for the level and logs it: serve the page for High, send Medium to a
- *    challenge, and send Low to a page about licensing the data. The page
- *    then shows the level and the decision.
+ * 4. Act on the server. The server decides what it would do for the level:
+ *    serve the page for High, send Medium to a challenge, and send Low to a
+ *    page about licensing the data. It writes what it read and the decision
+ *    to its log, and answers the page with no body. The page never holds
+ *    High, Medium, or Low, so no level in the browser can be changed for the
+ *    server to act on. Make any decision, and send any value to analytics,
+ *    from the server.
  *
  * Human Confidence uses only the HTTP/2 settings, JA4 and IP address the
  * server measured itself. This server runs over plain HTTP/1.1, so it gives
@@ -113,7 +116,7 @@ const FIND_OUT_MORE = [
   '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-web-server.js&utm_term=find-out-more-contact'
 ].join('\n');
 
-// What the page is told when the Properties can't be read. The details go
+// What is read when the Properties can't be read. The details go
 // to this server's log instead, because an error's text can name a
 // credential, and no page may receive any part of the License Key.
 const READ_FAILED = 'The Properties could not be read. See the log on the server.';
@@ -147,6 +150,9 @@ const ALREADY_SENT = 'No value: this sealed result was not redeemed.';
 // many are kept at most.
 const SENT_LIFETIME_MS = 10 * 60 * 1000;
 const SENT_LIMIT = 10000;
+
+// Starts the line this server writes to its log with what it read.
+const LOG_PREFIX = 'Read on the server: ';
 
 // The HumanConfidence levels. Any other text is a sealed result, which only
 // a redemption can read, so it is never shown as a level.
@@ -183,7 +189,7 @@ function messageOf (error) {
 
 /**
  * Logs an error on this server, with the License Key left out, and gives
- * what the page is told in its place.
+ * what is read in its place.
  *
  * @param {any} error whatever was thrown
  * @param {string} license the License Key, or an empty string
@@ -206,6 +212,22 @@ function failed (error, license) {
 function sendJson (response, status, body) {
   response.writeHead(status, { 'Content-Type': 'application/json' });
   response.end(JSON.stringify(body));
+}
+
+/**
+ * Writes what a route read to this server's log, and answers the page
+ * with no body. What is read stays on the server, where a deployment acts
+ * on it, as a page that held the level could be made to act on any level.
+ *
+ * @param {import('http').ServerResponse} response the response to write
+ * @param {function(string): void} log writes a line to the log
+ * @param {string} step the route
+ * @param {object} read what the route read
+ */
+function readOnServer (response, log, step, read) {
+  log(LOG_PREFIX + JSON.stringify(Object.assign({ step }, read)));
+  response.writeHead(204);
+  response.end();
 }
 
 /**
@@ -237,7 +259,7 @@ function propertyOf (derived, name, license) {
 }
 
 /**
- * What the page is told for the two Properties.
+ * What is read for the two Properties.
  *
  * @param {{value: (string|null), reason: (string|null)}} source
  * HumanConfidenceSource
@@ -255,25 +277,18 @@ function answerOf (source, level) {
 }
 
 /**
- * Decides what the server does for the level in an answer, logs the
- * decision, and adds it to the answer as action, before the page is
- * answered. An answer with no level gets no action, and an error with no
- * level stays as it is.
+ * Decides what the server does for the level it read, and adds that to what
+ * was read as action, for the log. No level gives no action, and an error
+ * with no level stays as it is.
  *
- * @param {object} answer the answer for the page
- * @param {string} step the step, for the log
- * @returns {object} the answer, with its action
+ * @param {object} read what the route read
+ * @returns {object} what the route read, with its action
  */
-function act (answer, step) {
-  if (answer.error && !answer.humanConfidence) {
-    return answer;
+function act (read) {
+  if (!read.error || read.humanConfidence) {
+    read.action = ACTIONS[read.humanConfidence] || null;
   }
-  answer.action = ACTIONS[answer.humanConfidence] || null;
-  if (answer.action) {
-    console.log(`Human Confidence demo, ${step}: ${answer.humanConfidence}, ` +
-      `so the server would ${answer.action}.`);
-  }
-  return answer;
+  return read;
 }
 
 /**
@@ -320,10 +335,14 @@ class SentResults {
  * @param {string} settings.api the API base, ending in one slash
  * @param {object} [settings.requestClient] the Cloud Request Engine's HTTP
  * client. Tests give one.
+ * @param {function(string): void} [settings.log] writes a line to the
+ * server's log, console.log unless given. Tests give one.
  * @returns {{page: Function, check: Function, passive: Function,
  * humanConfidence: Function}} the routes
  */
-function demoRoutes ({ resource, license, api, requestClient }) {
+function demoRoutes ({
+  resource, license, api, requestClient, log = (line) => console.log(line)
+}) {
   const engine = new CloudRequestEngine({
     resourceKey: resource,
     licenseKey: license,
@@ -349,7 +368,12 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     await engine.ready();
     const flowData = pipeline.createFlowData();
     // Only the headers the cloud reads are passed on, so headers such as
-    // Authorization stay here.
+    // Authorization stay here. The visitor's JA4, HTTP/2 settings, and
+    // address are values only this server can supply, so headers of those
+    // names, which the visitor's browser can set to anything, are never
+    // passed on. A server that measures the JA4 and HTTP/2 settings adds
+    // them itself as server.ja4 and server.h2, as it adds server.client-ip
+    // below.
     for (const [name, value] of Object.entries(request.headers)) {
       const key = 'header.' + name.toLowerCase();
       if (engine.evidenceKeyFilter.filterEvidenceKey(key) &&
@@ -429,13 +453,13 @@ function demoRoutes ({ resource, license, api, requestClient }) {
     async passive (request, response) {
       if (!license) {
         const none = { value: null, reason: PASSIVE_NEEDS_LICENSE };
-        sendJson(response, 200, act(answerOf(none, none), 'passive'));
+        readOnServer(response, log, 'passive', act(answerOf(none, none)));
         return;
       }
       try {
-        sendJson(response, 200, act(await read(request, {}), 'passive'));
+        readOnServer(response, log, 'passive', act(await read(request, {})));
       } catch (error) {
-        sendJson(response, 200, failed(error, license));
+        readOnServer(response, log, 'passive', failed(error, license));
       }
     },
 
@@ -479,7 +503,7 @@ function demoRoutes ({ resource, license, api, requestClient }) {
           }
         }
       }
-      sendJson(response, 200, act(answer, 'redeemed'));
+      readOnServer(response, log, 'humanconfidence', act(answer));
     }
   };
 }
@@ -494,11 +518,16 @@ function demoRoutes ({ resource, license, api, requestClient }) {
 function readForm (request) {
   return new Promise((resolve) => {
     let body = '';
+    let tooLong = false;
     request.setEncoding('utf8');
     request.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > MAX_FORM_LENGTH) {
+      // A form that is too long isn't kept.
+      tooLong = tooLong || body.length + chunk.length > MAX_FORM_LENGTH;
+      if (tooLong) {
+        body = '';
         resolve(null);
+      } else {
+        body += chunk;
       }
     });
     request.on('end', () => resolve(new URLSearchParams(body)));
@@ -538,9 +567,18 @@ function main () {
     .replace(/\/+$/, '') + '/';
   const routes = demoRoutes({ resource, license, api });
 
-  createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
+  // Answers one request.
+  const answer = async (request, response) => {
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (error) {
+      response.writeHead(400);
+      response.end();
+      return;
+    }
     if (url.pathname === '/') {
+      const html = readPage();
       // The page must never come from a cache, as each load runs the
       // tests.
       response.writeHead(200, {
@@ -549,14 +587,15 @@ function main () {
       });
       // Each load is a new page, with its own page id and transaction.
       const { page, script } = routes.page();
-      response.end(readPage()
+      response.end(html
         .replaceAll('__SCRIPT__', script)
         .replaceAll('__PAGE__', page));
       return;
     }
     if (url.pathname === '/examples-main.min.css') {
+      const css = readCss();
       response.writeHead(200, { 'Content-Type': 'text/css' });
-      response.end(readCss());
+      response.end(css);
       return;
     }
     if (url.pathname === '/check') {
@@ -580,6 +619,16 @@ function main () {
     }
     response.writeHead(404);
     response.end();
+  };
+
+  createServer((request, response) => {
+    answer(request, response).catch((error) => {
+      console.error(error);
+      if (!response.headersSent) {
+        response.statusCode = 500;
+      }
+      response.end();
+    });
   // Only the machine the example runs on, at 127.0.0.1 rather than
   // localhost, which can resolve to the IPv6 loopback alone.
   }).listen(port, '127.0.0.1', () =>
@@ -588,8 +637,13 @@ function main () {
 }
 
 module.exports = {
-  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, NOTHING_TO_REDEEM,
-  ALREADY_SENT, ACTIONS
+  demoRoutes,
+  READ_FAILED,
+  PASSIVE_NEEDS_LICENSE,
+  NOTHING_TO_REDEEM,
+  ALREADY_SENT,
+  ACTIONS,
+  LOG_PREFIX
 };
 
 if (require.main === module) {

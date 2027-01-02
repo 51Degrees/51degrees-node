@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -60,15 +60,21 @@ const invalidSessionIds = [
 async function render (sequenceElement, evidence) {
   let pipeline;
   if (sequenceElement) {
-    pipeline = new core.PipelineBuilder().build();
+    pipeline = new core.PipelineBuilder({
+      javascriptBuilderSettings: { minify: false }
+    }).build();
   } else {
     // A stand-in for the Sequence Element whose data holds the values given,
     // as they were given, so the builder's own checks on the Sequence
     // Element's data are what is tested. A stand-in for the JSON builder
     // gives the script its JSON, because the JSON builder refuses a
-    // sequence that is not a whole number before the script is built.
+    // sequence that is not a whole number before the script is built. It
+    // accepts the two keys it reads, as the Sequence Element does.
     const standIn = new core.FlowElement({
       dataKey: 'sequence',
+      evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+        sessionIdKey, sequenceKey
+      ]),
       processInternal: function (flowData) {
         flowData.setElementData(new core.ElementDataDictionary({
           flowElement: this,
@@ -91,7 +97,7 @@ async function render (sequenceElement, evidence) {
     pipeline = new core.PipelineBuilder({ addJavaScriptBuilder: false })
       .add(standIn)
       .add(jsonStandIn)
-      .add(new core.JavascriptBuilder({}))
+      .add(new core.JavascriptBuilder({ minify: false }))
       .build();
   }
   const flowData = pipeline.createFlowData();

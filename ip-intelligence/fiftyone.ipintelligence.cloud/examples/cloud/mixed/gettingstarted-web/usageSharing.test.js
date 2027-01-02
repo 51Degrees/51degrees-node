@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -31,14 +31,23 @@ const path = require('path');
 
 const example = require(path.join(__dirname, 'gettingStarted.js'));
 
-// The example's own configuration, with a stand-in Resource Key, as
-// building the Pipeline makes no request to the cloud service.
+// Building the Pipeline asks the cloud service for the key's properties. The
+// tests need only the Pipeline, so this takes each request and sends nothing.
+const requestClient = {
+  get: () => new Promise(() => {}),
+  post: () => new Promise(() => {})
+};
+
+// The example's own configuration, with a stand-in Resource Key and request
+// client, and no time limit, as no answer comes.
 const ownConfiguration = () => {
   const options = JSON.parse(
     fs.readFileSync(path.join(__dirname, '51d.json'), 'utf8'));
   for (const element of options.PipelineOptions.Elements) {
     if (element.elementName.endsWith('cloudRequestEngine')) {
       element.elementParameters.resourceKey = 'stand-in';
+      element.elementParameters.requestClient = requestClient;
+      element.elementParameters.timeoutSeconds = 0;
     }
   }
   return options;

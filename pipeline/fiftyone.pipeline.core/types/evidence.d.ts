@@ -52,8 +52,14 @@ declare class Evidence {
     /**
      * Add evidence to flowData from an HTTP request
      * This helper automatically adds evidence:
-     * headers, cookies, session values, protocol, IP, query params and, for a
-     * POST with a form body, the form values.
+     * headers, cookies, session values, protocol, the scheme of the connection,
+     * IP, query params and, for a POST with a form body, the form values. The
+     * pseudo-headers of an HTTP/2 request, such as :path, are not headers, so
+     * they are not added.
+     *
+     * The host is the :authority of an HTTP/2 request, or the one in the request
+     * line's target where that is a full URL, and otherwise the Host header. An
+     * http or https URL that names no host gives none.
      *
      * Form values are added as query evidence after the query string, so a
      * form value replaces a query string value of the same name. They are
@@ -69,12 +75,14 @@ declare class Evidence {
      * The web request is also added as server.http-request, whether or not an
      * element accepts it, as a frozen object holding every value read from
      * the request under the key it has as evidence, with the request line as
-     * server.request-method, server.request-path and server.request-query.
-     * It is there
-     * for elements that read the request without accepting evidence, such as
-     * the usage sharing element, and so that what the request carried can be
-     * used once processing is done, when the request's socket may have
-     * closed.
+     * server.request-method, server.request-path and server.request-query, and
+     * the scheme of the connection as server.request-scheme. Each of these four
+     * is evidence as well where an element accepts it. The path and query are
+     * those of request.originalUrl where a framework gives it, as Express does,
+     * so they have the path a router is mounted at. The object is there for
+     * elements that read the request without accepting evidence, such as the
+     * usage sharing element, and so that what the request carried can be used
+     * once processing is done, when the request's socket may have closed.
      *
      * @param {object} request an HTTP request object
      * @returns {Evidence} return updated evidence

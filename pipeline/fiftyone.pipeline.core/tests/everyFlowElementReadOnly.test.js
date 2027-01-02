@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -50,6 +50,8 @@ const READ_ONLY_TESTS = {
     'pipeline/fiftyone.pipeline.cloudrequestengine/tests/readOnly.test.js',
   DerivedCloudEngine:
     'pipeline/fiftyone.pipeline.cloudrequestengine/tests/readOnly.test.js',
+  BrowserDerivedCloudEngine:
+    'pipeline/fiftyone.pipeline.cloudrequestengine/tests/readOnly.test.js',
   TranslationEngine:
     'pipeline/fiftyone.pipeline.translation/tests/readOnly.test.js',
   DerivedPropertyElement:
@@ -72,7 +74,9 @@ const READ_ONLY_TESTS = {
   CountriesTranslationEngine:
     'ip-intelligence/fiftyone.ipintelligence.translation/tests/' +
     'readOnly.test.js',
-  GeoLocationCloud: 'location/tests/readOnly.test.js'
+  GeoLocationCloud: 'location/tests/readOnly.test.js',
+  AgentSignatureElement:
+    'pipeline/fiftyone.pipeline.agentsignature/tests/readOnly.test.js'
 };
 
 // Folders that hold no package source.

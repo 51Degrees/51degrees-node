@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,7 +21,7 @@
  * ********************************************************************* */
 
 // Checks the data update service against the Data update page of the
-// pipeline specification, which sets the If-Modified-Since fallback, when
+// pipeline specification, which sets the If-Modified-Since header, when
 // the first check is made, programmatic update of a memory data file and
 // the log messages.
 
@@ -37,6 +37,31 @@ const AutoUpdateStatus = require(
   path.resolve(__dirname, '..', 'autoUpdateStatus'));
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// How many tests have ended.
+let ended = 0;
+
+// What a running test has to keep. A watcher holds its service and data file
+// weakly, as the Pipeline and engine keep them for as long as they're in use.
+// Without those, they could be collected before a change was seen.
+const inUse = new Set();
+
+afterEach(() => {
+  inUse.clear();
+  ended++;
+});
+
+// A short pause between two looks at something. It fails once the test has
+// ended, so a test that has run out of time does nothing more.
+const pauseWithinTest = () => {
+  const endedBefore = ended;
+  return async () => {
+    await sleep(50);
+    if (ended !== endedBefore) {
+      throw new Error('The test ended before what it waited for.');
+    }
+  };
+};
 
 const MinuteMilliseconds = 60000;
 const HourMilliseconds = 60 * MinuteMilliseconds;
@@ -69,6 +94,7 @@ const loggingService = () => {
   const service = new DataFileUpdateService({
     log: (level, message) => logs.push({ level, message })
   });
+  inUse.add(service);
   return { service, logs };
 };
 
@@ -161,10 +187,30 @@ const accessError = (url) => expect.stringMatching(new RegExp(
   url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') +
   "' for engine 'TestEngine'\\. Error detail: .+$"));
 
+// Keeps the listener that fs.watch is given, so that a test raises the event
+// of a change itself. fs.watch can miss a change made straight after it
+// starts, on macOS in particular, and doesn't say when it's ready.
+const holdWatcher = () => {
+  const listeners = [];
+  const spy = jest.spyOn(fs, 'watch').mockImplementation(
+    (watchedPath, options, listener) => {
+      listeners.push(listener);
+      return { on: () => {}, close: () => {} };
+    });
+  return {
+    changed: () => listeners.forEach((listener) => listener('change')),
+    restore: () => spy.mockRestore()
+  };
+};
+
 // Resolves at the next updateComplete event.
 const completed = (service) => new Promise((resolve) => {
   service.once('updateComplete', (status) => resolve(status));
 });
+
+// How long a test that waits for the file watcher may take before Jest
+// reports it as stuck.
+const WatchedFileTestMilliseconds = 30000;
 
 describe('If-Modified-Since', () => {
   let folder;
@@ -205,7 +251,7 @@ describe('If-Modified-Since', () => {
     expect(header).toBe('Mon, 01 Jun 2026 12:00:00 GMT');
   });
 
-  test('is the file last modified time when there is no published date',
+  test('is not sent when there is no published date',
     async () => {
       const header = await check(standInDataFile({
         path: file,
@@ -213,22 +259,55 @@ describe('If-Modified-Since', () => {
           throw new Error('The data file has no published date.');
         }
       }));
-      expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+      expect(header).toBeUndefined();
     });
 
-  test('is the file last modified time when the published date is not a ' +
-    'date', async () => {
+  test('is not sent when the published date is not a date', async () => {
     const header = await check(standInDataFile({
       path: file,
       getDatePublished: () => new Date(NaN)
     }));
-    expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+    expect(header).toBeUndefined();
   });
 
-  test('is the file last modified time when there is no way to get a ' +
-    'published date', async () => {
-    const header = await check(standInDataFile({ path: file }));
-    expect(header).toBe('Thu, 15 Jan 2026 08:30:00 GMT');
+  test('is not sent when there is no way to get a published date',
+    async () => {
+      const header = await check(standInDataFile({ path: file }));
+      expect(header).toBeUndefined();
+    });
+
+  test('is the date in the header of the file when no data is loaded',
+    async () => {
+      const read = jest.fn(() => new Date(Date.UTC(2026, 4, 2)));
+      const header = await check(standInDataFile({
+        path: file,
+        getDatePublished: () => undefined,
+        getDatePublishedFromFile: read
+      }));
+      expect(header).toBe('Sat, 02 May 2026 00:00:00 GMT');
+      expect(read).toHaveBeenCalledWith(file);
+    });
+
+  test('is not sent when no data is loaded and the header of the file ' +
+    'cannot be read', async () => {
+    const header = await check(standInDataFile({
+      path: file,
+      getDatePublished: () => undefined,
+      getDatePublishedFromFile: () => {
+        throw new Error('The file is not a data file.');
+      }
+    }));
+    expect(header).toBeUndefined();
+  });
+
+  // The date in the file at the path is not that of the data in use.
+  test('is not sent when the loaded data has no published date', async () => {
+    const header = await check(standInDataFile({
+      path: file,
+      getDatePublished: () => new Date(0),
+      getDatePublishedFromFile: () => new Date(Date.UTC(2026, 4, 2))
+    }));
+    expect(header).toBeUndefined();
   });
 
   test('is not sent when there is no published date and no file',
@@ -708,6 +787,88 @@ describe('log messages', () => {
     }
   }, FailedRefreshTestMilliseconds);
 
+  // Flow Data is processed while the data refreshes (data-updates.md lines 43
+  // to 45), so the update ends when the promise of the refresh does. A refresh
+  // that fails is tried again as one that throws is.
+  test('an update waits for a refresh that goes on by itself', async () => {
+    const remote = await serve(200, 'version 2');
+    try {
+      const { service, logs } = loggingService();
+      const events = [];
+      const dataFile = standInDataFile({
+        updateUrl: remote.url,
+        tempDataDirectory: folder,
+        path: file,
+        refresh: () => events.push('refresh'),
+        refreshAsync: async () => {
+          events.push('start');
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          events.push('end ' + dataFile.updating);
+          if (events.length < 6) {
+            throw new Error('The data cannot be used yet.');
+          }
+        }
+      });
+      const done = completed(service).then((status) => {
+        events.push(status);
+      });
+      service.updateDataFile(dataFile);
+      await done;
+      expect(events).toEqual(['start', 'end true', 'start', 'end true',
+        'start', 'end true', AutoUpdateStatus.AUTO_UPDATE_SUCCESS]);
+      expect(dataFile.updating).toBe(false);
+      expect(logs.filter((log) => log.level === 'error')).toEqual([]);
+    } finally {
+      stop(remote.server);
+    }
+  }, FailedRefreshTestMilliseconds);
+
+  test('an update ends where a refresh gives something other than a promise',
+    async () => {
+      const remote = await serve(200, 'version 2');
+      try {
+        const { service, logs } = loggingService();
+        const done = completed(service);
+        service.updateDataFile(standInDataFile({
+          updateUrl: remote.url,
+          tempDataDirectory: folder,
+          path: file,
+          refreshAsync: () => true
+        }));
+        expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+        expect(logs.filter((log) => log.level === 'error')).toEqual([]);
+      } finally {
+        stop(remote.server);
+      }
+    }, FailedRefreshTestMilliseconds);
+
+  test('an update fails when a refresh that goes on by itself does',
+    async () => {
+      const remote = await serve(200, 'version 2');
+      try {
+        const { service, logs } = loggingService();
+        const dataFile = standInDataFile({
+          updateUrl: remote.url,
+          tempDataDirectory: folder,
+          path: file,
+          refreshAsync: () => Promise.reject(
+            new Error('The data cannot be used.'))
+        });
+        const done = completed(service);
+        service.updateDataFile(dataFile);
+        expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+        expect(logs.filter((log) => log.level === 'error')
+          .map((log) => log.message)).toEqual([
+          'Error during check for data update. Error detail: ' +
+          'An error occurred when applying a data ' +
+          "update to engine 'TestEngine' after 10 tries. Error detail: The " +
+          'data cannot be used.'
+        ]);
+      } finally {
+        stop(remote.server);
+      }
+    }, FailedRefreshTestMilliseconds);
+
   test('a response with no MD5 header is a warning and the check goes on',
     async () => {
       const remote = await serve(200, 'version 2');
@@ -915,8 +1076,10 @@ describe('file system watcher', () => {
         }
       }
     });
+    inUse.add(dataFile);
     // The wait for the next automatic update is on fake timers, so that it
     // never runs and does not keep the process alive.
+    const watch = jest.spyOn(fs, 'watch');
     jest.useFakeTimers();
     try {
       service.registerDataFile(dataFile);
@@ -927,24 +1090,25 @@ describe('file system watcher', () => {
     try {
       expect(logs.map((log) => log.message)
         .includes('Creating file system watcher')).toBe(watched);
+      expect(watch).toHaveBeenCalledTimes(watched ? 1 : 0);
 
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
-      fs.writeFileSync(file, 'version 2');
-      for (let waited = 0; waited < 3000; waited += 50) {
-        if (loaded.includes('version 2')) {
-          break;
+      // The file is written again until it's loaded, because fs.watch can
+      // miss a change made straight after it starts, on macOS in particular.
+      if (watched) {
+        const nextLook = pauseWithinTest();
+        while (!loaded.includes('version 2')) {
+          fs.writeFileSync(file, 'version 2');
+          await nextLook();
         }
-        await sleep(50);
       }
-      expect(loaded.includes('version 2')).toBe(watched);
     } finally {
+      watch.mockRestore();
       // The folder is left in place. On Windows, removing the folder of a
       // watched file makes fs.watch raise an error that nothing handles.
       finished = true;
       fs.unlinkSync(file);
     }
-  });
+  }, WatchedFileTestMilliseconds);
 
   // A changed file is not loaded until it opens for reading, so a copy
   // still under way is not read part written. The service tries every half
@@ -972,24 +1136,13 @@ describe('file system watcher', () => {
     return held;
   };
 
-  // Waits until the condition holds, or until the time given has passed.
-  // The time is counted in waits rather than read from the clock, which one
-  // test below moves on.
-  const until = async (condition, milliseconds) => {
-    for (let waited = 0; waited < milliseconds; waited += 50) {
-      if (condition()) {
-        return;
-      }
-      await sleep(50);
+  // Waits until the condition holds, with only the test's own limit over it.
+  const until = async (condition) => {
+    const nextLook = pauseWithinTest();
+    while (!condition()) {
+      await nextLook();
     }
   };
-
-  // How long a test waits for the watcher to see a change and report it,
-  // which in the first test below follows three half second waits.
-  const WatchedFileMilliseconds = 10000;
-
-  // Each test below waits at most twice that, after half a second.
-  const WatchedFileTestMilliseconds = 30000;
 
   // A watched data file at version 1, with each status the service reports
   // and, for each refresh, the file's content and the opens made by then.
@@ -1012,6 +1165,7 @@ describe('file system watcher', () => {
         }
       }
     });
+    watch.watcher = holdWatcher();
     service.registerDataFile(watch.dataFile);
     return watch;
   };
@@ -1020,6 +1174,7 @@ describe('file system watcher', () => {
   const unwatch = (watch) => {
     watch.finished = true;
     watch.held.spy.mockRestore();
+    watch.watcher.restore();
     fs.unlinkSync(watch.file);
   };
 
@@ -1036,11 +1191,9 @@ describe('file system watcher', () => {
     const watch = watchedDataFile();
     watch.held = holdFile(watch.file, 3);
     try {
-      // On macOS fs.watch can miss a change made straight after it starts.
-      await sleep(500);
       fs.writeFileSync(watch.file, 'version 2');
-      await until(() => ended(watch.statuses).length > 0,
-        WatchedFileMilliseconds);
+      watch.watcher.changed();
+      await until(() => ended(watch.statuses).length > 0);
       expect(watch.loaded[0]).toEqual({ data: 'version 2', opens: 4 });
       expect(ended(watch.statuses)[0])
         .toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
@@ -1060,13 +1213,11 @@ describe('file system watcher', () => {
     const clock = jest.spyOn(Date, 'now')
       .mockImplementation(() => now.call(Date) + moved);
     try {
-      // As in the test above.
-      await sleep(500);
       fs.writeFileSync(watch.file, 'version 2');
-      await until(() => watch.held.opens > 0, WatchedFileMilliseconds);
+      watch.watcher.changed();
+      await until(() => watch.held.opens > 0);
       moved = WatchedFileWaitMilliseconds;
-      await until(() => ended(watch.statuses).length > 0,
-        WatchedFileMilliseconds);
+      await until(() => ended(watch.statuses).length > 0);
       expect(ended(watch.statuses))
         .toEqual([AutoUpdateStatus.AUTO_UPDATE_TIMEOUT]);
       expect(watch.loaded).toEqual([]);
@@ -1107,7 +1258,9 @@ describe('every update reports one status', () => {
       tempDataDirectory: folder
     });
     const seen = record(service, dataFile);
+    const done = completed(service);
     expect(() => service.updateDataFile(dataFile, true)).not.toThrow();
+    await done;
     await sleep(100);
     expect(seen).toEqual([
       { status: AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR, updating: false }
@@ -1130,7 +1283,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(500);
       expect(seen).toEqual([
         { status: AutoUpdateStatus.AUTO_UPDATE_HTTPS_ERR, updating: false }
@@ -1209,7 +1365,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1263,7 +1422,10 @@ describe('every update reports one status', () => {
           decompress
         });
         const seen = record(service, dataFile);
+        const done = completed(service);
         service.updateDataFile(dataFile);
+        await done;
+        // Long enough for a second report, if there were one, to arrive.
         await sleep(1000);
         expect(seen).toEqual([{ status, updating: false }]);
         const errors = logs.filter((log) => log.level === 'error');
@@ -1308,7 +1470,10 @@ describe('every update reports one status', () => {
         verifyMD5: true
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1339,7 +1504,10 @@ describe('every update reports one status', () => {
         path: path.join(folder, 'missing-folder', 'data.dat')
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         {
@@ -1365,7 +1533,10 @@ describe('every update reports one status', () => {
         path: file
       });
       const seen = record(service, dataFile);
+      const done = completed(service);
       service.updateDataFile(dataFile);
+      await done;
+      // Long enough for a second report, if there were one, to arrive.
       await sleep(1000);
       expect(seen).toEqual([
         { status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, updating: false }
@@ -1422,11 +1593,9 @@ describe('the statuses the service can report', () => {
     expect(AutoUpdateStatus.AUTO_UPDATE_TIMEOUT).toBe('Timeout');
   });
 
-  // .NET reports this from a programmatic check with no configuration,
-  // which this service does not have, so a status nothing sets is not
-  // offered.
-  test('leave out the statuses nothing here reports', () => {
-    expect(AutoUpdateStatus.AUTO_UPDATE_NO_CONFIGURATION).toBeUndefined();
+  test('has the status of a data file that is not registered', () => {
+    expect(AutoUpdateStatus.AUTO_UPDATE_NO_CONFIGURATION)
+      .toBe('No Configuration');
   });
 });
 
@@ -1449,7 +1618,8 @@ describe('every check is reported', () => {
         path: file,
         tempDataDirectory: folder,
         updateUrl: undefined,
-        getDatePublished: () => new Date(Date.now() + DayMilliseconds)
+        getDatePublished: () => new Date(Date.now() + DayMilliseconds),
+        getDatePublishedFromFile: () => new Date()
       });
       const done = completed(service);
       service.updateDataFile(dataFile);
@@ -1470,6 +1640,185 @@ describe('every check is reported', () => {
       service.updateDataFile(dataFile);
       expect(await done).toBe(AutoUpdateStatus.AUTO_UPDATE_IN_PROGRESS);
     });
+});
+
+// A programmatic update downloads where there is an update URL, and
+// otherwise checks the file at the path.
+describe('a programmatic update', () => {
+  const Loaded = Date.UTC(2026, 5, 10);
+  let folder;
+  let file;
+  let remote;
+
+  beforeEach(async () => {
+    folder = newFolder();
+    file = path.join(folder, 'data.dat');
+    fs.writeFileSync(file, 'version 1');
+    remote = await serve(304, '');
+  });
+
+  afterEach(() => {
+    stop(remote.server);
+    jest.restoreAllMocks();
+  });
+
+  // Checks a data file with the options given, and resolves with the
+  // status, the number of refreshes and the errors logged.
+  const check = async (options, automatic) => {
+    const { service, logs } = loggingService();
+    const refresh = jest.fn();
+    const dataFile = standInDataFile({
+      path: file,
+      tempDataDirectory: folder,
+      updateUrl: undefined,
+      getDatePublished: () => new Date(Loaded),
+      refresh,
+      ...options
+    });
+    const done = completed(service);
+    service.updateDataFile(dataFile, automatic);
+    const status = await done;
+    expect(dataFile.updating).toBe(false);
+    return {
+      status,
+      refreshes: refresh.mock.calls.length,
+      errors: logs.filter((log) => log.level === 'error')
+        .map((log) => log.message)
+    };
+  };
+
+  const published = (offset) => ({
+    getDatePublishedFromFile: () => new Date(Loaded + offset)
+  });
+
+  test('requests new data from the update URL with autoUpdate off',
+    async () => {
+      const result = await check({
+        updateUrl: remote.url, ...published(DayMilliseconds)
+      });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+      expect(result.refreshes).toBe(0);
+      expect(remote.requests.length).toBe(1);
+    });
+
+  test('loads a later file in place where there is no update URL',
+    async () => {
+      const read = jest.fn(() => new Date(Loaded + DayMilliseconds));
+      expect(await check({ getDatePublishedFromFile: read })).toEqual({
+        status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, refreshes: 1, errors: []
+      });
+      expect(read).toHaveBeenCalledWith(file);
+    });
+
+  test('loads a later file in place, and requests nothing, where the ' +
+    'update URL needs a License Key and there is none', async () => {
+    const result = await check({
+      updateUrl: remote.url,
+      noKeyForUpdates: true,
+      ...published(DayMilliseconds)
+    });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(result.refreshes).toBe(1);
+    expect(remote.requests.length).toBe(0);
+  });
+
+  test.each([
+    ['on the same day', DayMilliseconds - 1],
+    ['a day earlier', -DayMilliseconds]
+  ])('does not load a file published %s', async (name, offset) => {
+    expect(await check(published(offset))).toEqual({
+      status: AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED,
+      refreshes: 0,
+      errors: []
+    });
+  });
+
+  test.each([
+    ['the engine has no way to read a date from a file', {}],
+    ['the loaded data has no published date', {
+      getDatePublished: () => {
+        throw new Error('The data file has no published date.');
+      },
+      ...published(0)
+    }],
+    ['the engine has loaded no data', {
+      getDatePublished: () => undefined, ...published(0)
+    }]
+  ])('loads the file where %s', async (name, options) => {
+    const result = await check(options);
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
+    expect(result.refreshes).toBe(1);
+  });
+
+  test.each([
+    ['cannot be read', () => {
+      throw new Error('The file is not a data file.');
+    }, 'The file is not a data file.'],
+    ['has no date', () => new Date(0), 'has no published date.']
+  ])('reports a file whose header %s once, after 10 tries',
+    async (name, read, cause) => {
+      const tried = jest.fn(read);
+      const result = await check({ getDatePublishedFromFile: tried });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_UNKNOWN_ERROR);
+      expect(result.refreshes).toBe(0);
+      expect(tried).toHaveBeenCalledTimes(RefreshTries);
+      expect(result.errors.length).toBe(1);
+      expect(result.errors[0]).toContain('Error during check for data ' +
+        'update. Error detail: An error occurred when reading the header ' +
+        "of a new data file for engine 'TestEngine' after 10 tries.");
+      expect(result.errors[0]).toContain(cause);
+    }, FailedRefreshTestMilliseconds);
+
+  test('loads a file whose header is complete on a later try', async () => {
+    let tries = 0;
+    const result = await check({
+      getDatePublishedFromFile: () => {
+        if (++tries < 3) {
+          throw new Error('The file is shorter than its header.');
+        }
+        return new Date(Loaded + DayMilliseconds);
+      }
+    });
+    expect(result).toEqual({
+      status: AutoUpdateStatus.AUTO_UPDATE_SUCCESS, refreshes: 1, errors: []
+    });
+  });
+
+  test('reports a file that cannot be opened as a failed refresh',
+    async () => {
+      const read = jest.fn();
+      const result = await check({
+        path: path.join(folder, 'missing.dat'), getDatePublishedFromFile: read
+      });
+      expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+      expect(result.refreshes).toBe(0);
+      expect(read).not.toHaveBeenCalled();
+      expect(result.errors.length).toBe(1);
+      expect(result.errors[0]).toContain('An error occurred when applying a ' +
+        "data update to engine 'TestEngine' after 10 tries.");
+    }, FailedRefreshTestMilliseconds);
+
+  test('reports a refresh from the file that failed', async () => {
+    const result = await check({
+      refresh: () => { throw new Error('bad data'); },
+      ...published(DayMilliseconds)
+    });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+    expect(result.errors.length).toBe(1);
+  }, FailedRefreshTestMilliseconds);
+
+  test('has nothing to do where the data is held in memory', async () => {
+    const result = await check({ path: undefined });
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+    expect(result.refreshes).toBe(0);
+  });
+
+  test('is the only check that looks at the file in place', async () => {
+    const read = jest.fn();
+    const result = await check({ getDatePublishedFromFile: read }, true);
+    expect(result.status).toBe(AutoUpdateStatus.AUTO_UPDATE_NOT_NEEDED);
+    expect(read).not.toHaveBeenCalled();
+  });
 });
 
 // An unexpected error anywhere in a check is logged in the words .NET uses

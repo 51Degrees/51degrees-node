@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -32,12 +32,13 @@
 
 const { spawn } = require('child_process');
 const http = require('http');
-const net = require('net');
 const { join } = require('path');
 const { redeemRoute } = require('../examples/creator-context-web/server');
 const {
   FodId, RedeemResult, DidNotSupportedError, DidArgumentError, DidClientError
 } = require('../index');
+const { nodeOptions, portVariables, portOf, outputWith } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 const { canonicalPayload, envelopeBase64 } = require('./envelope');
 
 const fod = FodId.fromBase64(envelopeBase64(canonicalPayload()));
@@ -266,20 +267,6 @@ describe('creator context example endpoint', () => {
     __dirname, '..', 'examples', 'creator-context-web', 'server.js');
 
   /**
-   * A port nothing is listening on.
-   *
-   * @returns {Promise<number>} the port
-   */
-  const freePort = () => new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const port = probe.address().port;
-      probe.close(() => resolve(port));
-    });
-  });
-
-  /**
    * The headers and body of one GET request.
    *
    * @param {string} url the URL to get
@@ -304,32 +291,45 @@ describe('creator context example endpoint', () => {
   const pageServedWith = async (endpointVariables) => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
-    const port = await freePort();
-    const child = spawn(process.execPath, [serverPath], {
+    const child = spawn(process.execPath, [...nodeOptions, serverPath], {
       env: Object.assign(environment, endpointVariables, {
         _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     try {
-      await new Promise((resolve, reject) => {
-        let output = '';
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('51Did demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
-      return await get('http://127.0.0.1:' + port + '/');
+      return await get('http://127.0.0.1:' + await portOf(child) + '/');
     } finally {
       child.kill();
     }
   };
+
+  test('with no License Key it says where to ask for one', async () => {
+    const environment = Object.assign({}, process.env);
+    delete environment._51DEGREES_CLOUD_ENDPOINT;
+    delete environment._51DEGREES_LICENSE_KEY;
+    const child = spawn(process.execPath, [serverPath], {
+      env: Object.assign(environment, {
+        _51DEGREES_RESOURCE_KEY: 'AQTestResourceKey',
+        ...portVariables
+      }),
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output;
+    try {
+      output = await outputWith(child, '51Did demo on');
+    } finally {
+      child.kill();
+    }
+    const line = output.split(/\r?\n/)
+      .find((text) => text.startsWith('No _51DEGREES_LICENSE_KEY set.'));
+    expect(line).toMatch(new RegExp(
+      'Contact us for a License Key at https://51degrees\\.com/contact-us' +
+      '\\?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+      '&utm_content=fiftyone\\.pipeline\\.did-examples-creator-context-' +
+      'web-server\\.js&utm_term=license-key-required$'));
+  }, 30000);
 
   // The line of the page that carries the API base.
   const apiLine = (base) => 'var API = "' + base + '";';

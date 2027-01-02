@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -74,6 +74,14 @@ class CloudEngine extends Engine {
      */
     this._missingElementReported = false;
 
+    /**
+     * Whether to log an answer that lacks this engine's element. Set it
+     * false in an engine whose element only comes with some requests.
+     *
+     * @type {boolean}
+     */
+    this.warnsOnMissingElement = true;
+
     this.registrationCallbacks.push((pipeline, flowElement) => {
       this.handlePipelineRegistration(pipeline, flowElement);
     });
@@ -110,11 +118,7 @@ class CloudEngine extends Engine {
   updateEngineWhenCloudRequestEngineReady (resolve, reject) {
     this._cloudRequestEngine.ready()
       .then(() => {
-        // The cloud names some products in other letters than the answer
-        // does, such as FODid for fodid, so the product is found in any case.
-        this._flowElement.properties = memberIgnoringCase(
-          this._cloudRequestEngine.flowElementProperties,
-          this._flowElement.dataKey);
+        this._flowElement.properties = productMetadata(this);
         this.updateProperties();
         this._flowElement.evidenceKeyFilter = new BasicListEvidenceKeyFilter(this._cloudRequestEngine.evidenceKeys);
         resolve(this);
@@ -134,6 +138,25 @@ class CloudEngine extends Engine {
    */
   ready () {
     return new Promise((resolve, reject) => this.updateEngineWhenCloudRequestEngineReady(resolve, reject));
+  }
+
+  /**
+   * The Properties this engine populates. They come from the Cloud Request
+   * Engine's discovery, which is made when that engine is built, so they are
+   * here as soon as the cloud service has answered and no request has to be
+   * processed first. Until then there are none. A list the engine was given,
+   * such as by a class that extends this one, is kept.
+   *
+   * @returns {object} the metadata of each Property, by name
+   */
+  getProperties () {
+    const request = this._cloudRequestEngine;
+    const listed = this.properties !== undefined &&
+      Object.keys(this.properties).length > 0;
+    if (listed || !request || !request.keysAndPropertiesFetched) {
+      return this.properties;
+    }
+    return productMetadata(this) || this.properties;
   }
 
   /**
@@ -178,6 +201,21 @@ class CloudEngine extends Engine {
   }
 
   /**
+   * A cloud response parsed from JSON, with the License Key left out of its
+   * values, its reasons and any error, because the cloud's text can name the
+   * key it was sent.
+   *
+   * @param {string} text the response
+   * @returns {*} the response parsed
+   */
+  parseAnswer (text) {
+    const request = this._cloudRequestEngine;
+    return request && request.parseAnswer
+      ? request.hideInAnswer(request.parseAnswer(text))
+      : JSON.parse(text);
+  }
+
+  /**
    * Internal process method for all cloud engines
    *
    * @param {FlowData} flowData FlowData to process
@@ -188,7 +226,9 @@ class CloudEngine extends Engine {
 
     // Where the Cloud Request Engine failed before it added its data, such
     // as when its discovery failed, that failure is this engine's too,
-    // rather than a reason to ask for discovery again.
+    // rather than a reason to ask for discovery again. The copy of the
+    // failure under this engine's own key in flowData.errors is deprecated.
+    // Read it under the Cloud Request Engine's key, which is cloud.
     const request = engine._cloudRequestEngine;
     if (request && flowData.tryGet(request.dataKey) === undefined &&
       flowData.errors && flowData.errors[request.dataKey] !== undefined) {
@@ -201,7 +241,7 @@ class CloudEngine extends Engine {
       if (response === undefined) {
         return;
       }
-      const cloudData = JSON.parse(response);
+      const cloudData = engine.parseAnswer(response);
       const elementData = cloudData
         ? memberIgnoringCase(cloudData, engine.dataKey)
         : undefined;
@@ -214,7 +254,8 @@ class CloudEngine extends Engine {
         // while the keys and the list stay the same, so it is a warning,
         // logged once rather than on every request, and the request carries
         // on with empty element data.
-        if (engine._missingElementReported === false) {
+        if (engine.warnsOnMissingElement &&
+          engine._missingElementReported === false) {
           engine._missingElementReported = true;
           flowData.pipeline.log('warn', util.format(
             errorMessages.elementMissing, engine.dataKey, engine.dataKey,
@@ -226,15 +267,18 @@ class CloudEngine extends Engine {
         const reason = memberIgnoringCase(
           cloudData, engine.dataKey + 'nullreason');
         flowData.pipeline.log('error', engine.dataKey + ' not populated. ' +
-          (reason || util.format(errorMessages.elementNullNoReason,
-            productHint(flowData, engine.dataKey))));
+          (reason
+            ? flowData.textToLog(String(reason), undefined, engine)
+            : util.format(errorMessages.elementNullNoReason,
+              productHint(flowData, engine.dataKey))));
       } else {
         // A property with no value has a '<name>nullreason' beside it.
         Object.entries(elementData).forEach(function ([key, value]) {
           result[key] = new AspectPropertyValue();
 
           if (elementData[key + 'nullreason']) {
-            result[key].noValueMessage = elementData[key + 'nullreason'];
+            result[key].noValueMessage =
+              String(elementData[key + 'nullreason']);
           } else {
             result[key].value = value;
           }
@@ -247,14 +291,35 @@ class CloudEngine extends Engine {
           AspectPropertyValue, (key) => missingReason(engine, key));
       }
 
-      const data = new AspectDataDictionary(
-        {
-          flowElement: engine,
-          contents: result
-        });
-
-      flowData.setElementData(data);
+      flowData.setElementData(engine._newElementData(result));
     });
+  }
+
+  /**
+   * Why there is no Element Data where the cloud request failed.
+   *
+   * @param {FlowData} flowData the Flow Data that was read
+   * @returns {string | undefined} the reason, or undefined where the request
+   * did not fail
+   */
+  missingDataReason (flowData) {
+    const request = this._cloudRequestEngine;
+    return request !== undefined && flowData.errors &&
+      flowData.errors[request.dataKey] !== undefined
+      ? errorMessages.noDataRequestFailed
+      : undefined;
+  }
+
+  /**
+   * Makes the Element Data for a request. An engine whose data can be read in
+   * more ways gives a class of its own.
+   *
+   * @private
+   * @param {object} contents the values, by Property key
+   * @returns {AspectDataDictionary} the Element Data
+   */
+  _newElementData (contents) {
+    return new AspectDataDictionary({ flowElement: this, contents });
   }
 
   /**
@@ -339,6 +404,20 @@ function memberIgnoringCase (owner, name) {
   const lower = String(name).toLowerCase();
   const found = Object.keys(owner).find((key) => key.toLowerCase() === lower);
   return found === undefined ? undefined : owner[found];
+}
+
+/**
+ * The metadata the Cloud Request Engine's discovery gave for an engine's
+ * product. The cloud names some products in other letters than the answer
+ * does, such as FODid for fodid, so the product is found in any case.
+ *
+ * @param {CloudEngine} engine the cloud engine
+ * @returns {object|undefined} the metadata of each Property, by name, or
+ * undefined where the keys in use do not include the product
+ */
+function productMetadata (engine) {
+  return memberIgnoringCase(
+    engine._cloudRequestEngine.flowElementProperties, engine.dataKey);
 }
 
 /**

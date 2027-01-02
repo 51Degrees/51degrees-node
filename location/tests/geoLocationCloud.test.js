@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,33 +21,27 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const GeoLocation = require(path.resolve(__dirname, '..'));
-// These tests call the live cloud service, so each fails rather than skips
-// when no resource key is set.
+// These tests call the live cloud service, so each is skipped when no
+// resource key is set.
 const resourceKeyName = '_51DEGREES_RESOURCE_KEY_BESPOKE';
-const currentResourceKey = (process.env[resourceKeyName] || '').trim();
-const myResourceKey = currentResourceKey || '!!YOUR_RESOURCE_KEY!!';
-const noResourceKey = 'This test calls the live 51Degrees cloud service, ' +
-  'so it needs a resource key and there is nothing to fall back on. ' +
-  resourceKeyName + ' is not set. The ' +
-  'key has to carry the location product, because the test asks the ' +
-  'service for the location properties of a latitude and longitude. To ' +
-  'see the products a key carries, open ' +
-  'https://cloud.51degrees.com/api/v4/accessibleproperties?resource=<key>. ' +
-  'Create a key at https://51degrees.com/configure?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.geolocation-tests-geolocationcloud.test.js&utm_term=resource-key-required.';
+const myResourceKey = (process.env[resourceKeyName] || '').trim();
+const needsKey = needs.resourceKey(resourceKeyName, 'location');
 
 const TestLat = '51.4578261';
 const TestLon = '-0.975922996290084';
 
+// These tests check what the service answers, not how fast. A call waits for
+// the two discovery requests, made together, and then for its own.
+require('../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
+
 // Check that if no evidence is yet available for location
 // engine, accessing a valid property will return HasValue=false
 // and a correct error message.
-test('No evidence error message', done => {
-  if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
-    throw new Error(noResourceKey);
-  }
-
+needs.test(needsKey, 'No evidence error message', done => {
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
     resourceKey: myResourceKey
   }).build();
@@ -68,11 +62,7 @@ test('No evidence error message', done => {
   });
 });
 
-test('Available Properties 51Degrees', async done => {
-  if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
-    throw new Error(noResourceKey);
-  }
-
+needs.test(needsKey, 'Available Properties 51Degrees', async done => {
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
     resourceKey: myResourceKey,
     locationProvider: 'fiftyonedegrees'
@@ -82,11 +72,7 @@ test('Available Properties 51Degrees', async done => {
   await testAvailableProperties(done, pipeline, engine);
 });
 
-test('Value Types 51Degrees', async done => {
-  if (myResourceKey === '!!YOUR_RESOURCE_KEY!!') {
-    throw new Error(noResourceKey);
-  }
-
+needs.test(needsKey, 'Value Types 51Degrees', async done => {
   const pipeline = new GeoLocation.GeoLocationPipelineBuilder({
     resourceKey: myResourceKey,
     locationProvider: 'fiftyonedegrees'

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -31,6 +31,26 @@ const DataFileUpdateService = require('./dataFileUpdateService');
  * @typedef {import('./dataKeyedCache')} DataKeyedCache
  * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
  */
+
+/**
+ * Logs an error of an engine's cache.
+ *
+ * @param {Engine} engine the engine
+ * @param {*} error the error
+ * @param {FlowData} flowData the flow data whose result was not stored
+ */
+const logCacheError = (engine, error, flowData) => {
+  try {
+    const text = `The result of '${engine.dataKey}' could not be stored in ` +
+      `the cache. ${error && error.stack ? error.stack : error}`;
+    // An earlier version of the core package has no textToLog.
+    engine._log('error', flowData.textToLog
+      ? flowData.textToLog(text, error, engine)
+      : `The result of '${engine.dataKey}' could not be stored in the cache.`);
+  } catch {
+    // An error from logging goes no further.
+  }
+};
 
 /**
  * An Engine is an extension of a FlowElement which adds
@@ -160,6 +180,18 @@ class Engine extends FlowElement {
     return Promise.resolve(this.processInternal(flowData)).then(function () {
       if (engine.cache) {
         const data = flowData.get(engine.dataKey);
+        // Every element, also from an earlier version of the core package,
+        // where flowElements has only one for each Data Key.
+        const pipeline = flowData.pipeline || {};
+        const elements = pipeline.allFlowElements ||
+          (pipeline.flowElementsChain ||
+            Object.values(pipeline.flowElements || {})).flat(Infinity);
+        if (data.flowElement !== engine &&
+          elements.includes(data.flowElement)) {
+          // An engine caches only its own data, which can come from an engine
+          // it wraps that is not in the Pipeline.
+          return;
+        }
         if (typeof data.hasLazyProperties === 'function' &&
           data.hasLazyProperties()) {
           // The cache may come to share the data with other requests, so
@@ -170,16 +202,22 @@ class Engine extends FlowElement {
           // Data with a lazy property is cached once its tasks have given
           // their values, so a failed task is never served from the cache.
           // That includes a task that failed before processing returned.
+          // An error of the cache is logged.
           data.lazySettled().then(function (succeeded) {
             if (succeeded && engine.isCacheable(data)) {
-              engine.cache.put(key, data);
+              return engine.cache.put(key, data);
             }
-          });
+          }).catch((error) => logCacheError(engine, error, flowData));
         } else if (engine.isCacheable(data)) {
           // The cache shares the data with other requests, so it never
           // goes back to a pool.
           ElementDataPool.share(data);
-          engine.cache.put(key, data);
+          const stored = engine.cache.put(key, data);
+          // A cache can answer with a promise, whose error is logged.
+          if (stored && typeof stored.then === 'function') {
+            stored.then(undefined,
+              (error) => logCacheError(engine, error, flowData));
+          }
         }
       }
     });

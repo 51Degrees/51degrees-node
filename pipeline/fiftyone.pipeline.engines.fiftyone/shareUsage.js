@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -66,13 +66,23 @@ const PIPELINE_VERSION =
  */
 const SHARE_USAGE_MAX_EVIDENCE_CODE_POINTS = 10000;
 
-const SHARE_USAGE_VERSION = '1.1';
+// The number of entries a message is started at.
+const PACKAGE_SIZE_DEFAULT = 50;
 
 /**
  * The default maximum number of entries waiting to be sent, unless ten times
  * the requested package size is larger.
  */
 const MAX_QUEUE_SIZE_DEFAULT = 1000;
+
+/**
+ * The most characters the entries waiting to be sent hold together, or
+ * QUEUE_CHARACTERS_PER_ENTRY for each entry the queue may hold where that is
+ * more, up to QUEUE_CHARACTERS_LIMIT.
+ */
+const QUEUE_CHARACTERS_DEFAULT = 64 * 1024 * 1024;
+const QUEUE_CHARACTERS_PER_ENTRY = 8 * 1024;
+const QUEUE_CHARACTERS_LIMIT = 256 * 1000 * 1000;
 
 /**
  * While the queue is full, a message is logged for the first entry dropped
@@ -108,6 +118,18 @@ const INVARIANT_INTERVAL_MILLIS = 60 * 60 * 1000;
  */
 
 /**
+ * Every element of a pipeline. One made by an earlier version of the core
+ * package has them in flowElementsChain, and flowElements holds the last of
+ * those that share a data key.
+ *
+ * @param {import('fiftyone.pipeline.core').Pipeline} pipeline the pipeline
+ * @returns {ReadonlyArray<FlowElement>} the elements
+ */
+const allFlowElements = (pipeline) =>
+  pipeline.allFlowElements || (pipeline.flowElementsChain ||
+    Object.values(pipeline.flowElements || {})).flat(Infinity);
+
+/**
  * The ShareUsage element sends usage data to 51Degrees in zipped batches
  */
 class ShareUsage extends Engine {
@@ -121,7 +143,7 @@ class ShareUsage extends Engine {
    * @param {number} options.requestedPackageSize The usage element
    * will group data into single requests before sending it.
    * This setting controls the minimum number of entries before
-   * data is sent.
+   * data is sent. The default is 50, or maximumQueueSize if that is smaller.
    * If you are sharing large amounts of data, increasing this value
    * is recommended in order to reduce the overhead of sending HTTP
    * messages.
@@ -133,7 +155,7 @@ class ShareUsage extends Engine {
    * @param {boolean} [options.shareAllQueryStringParameters] Deprecated, and
    * has no effect. A query string or HTTP form parameter is shared when its
    * name starts with '51D_' or a Flow Element of the Pipeline accepts it,
-   * whatever the settings.
+   * whatever the settings, apart from the evidence that is never shared.
    * @param {Array<string>|string|null} [options.queryWhitelist] Deprecated,
    * and has no effect, as shareAllQueryStringParameters says.
    * @param {Array<string>|string} options.headerBlacklist By default, all
@@ -146,8 +168,9 @@ class ShareUsage extends Engine {
    * sharing data. The default is https://devices-v4.51degrees.com/new.ashx.
    * @param {boolean} options.shareAll If true, all evidence is shared apart
    * from the email address, the salt used for hashed email identifiers, the
-   * request's query string and path, and every cookie whose name does not
-   * start with '51D_'. False by default.
+   * request's query string and path, a sealed Human Confidence result and
+   * its page id, and every cookie whose name does not start with '51D_'.
+   * False by default.
    * @param {boolean} options.trackSession If true, the cookie named by
    * cookie is used to tell user sessions apart, so evidence already shared
    * is shared again when it comes from a new session. False by default. It
@@ -155,7 +178,10 @@ class ShareUsage extends Engine {
    * true.
    * @param {number} options.maximumQueueSize The most entries held while
    * waiting to be sent. When the queue is full, new entries are dropped. The
-   * default is 1000, or ten times requestedPackageSize if that is larger.
+   * default is 1000, or ten times requestedPackageSize if that is larger. The
+   * queue is also full when its entries hold 64 Mi characters together, or
+   * 8,192 for each entry it may hold if that is more, up to 256 million. An
+   * entry longer than that divided by requestedPackageSize is dropped.
    * @param {number} options.requestTimeout The time in milliseconds to wait
    * for the service to answer before the send counts as failed. 60000 by
    * default.
@@ -170,11 +196,13 @@ class ShareUsage extends Engine {
    * be, in seconds. 300 by default.
    * @param {number} options.recoveryMultiplier What the pause is multiplied
    * by each time the send tried when a pause ends fails. 2 by default.
+   * @throws {RangeError} when maximumQueueSize is smaller than
+   * requestedPackageSize, or a setting of the back off is out of range
    */
   constructor (
     {
       interval = 1200000,
-      requestedPackageSize = 10,
+      requestedPackageSize,
       cookie,
       shareAllQueryStringParameters = true,
       queryWhitelist,
@@ -226,6 +254,13 @@ class ShareUsage extends Engine {
 
     this.tracker = new ShareUsageTracker({ interval });
 
+    // A queue smaller than the default was enough for a message when the
+    // default was 10, so it is still allowed and a full queue is sent.
+    if (requestedPackageSize === undefined) {
+      requestedPackageSize = maximumQueueSize === undefined
+        ? PACKAGE_SIZE_DEFAULT
+        : Math.max(1, Math.min(PACKAGE_SIZE_DEFAULT, maximumQueueSize));
+    }
     this.requestedPackageSize = requestedPackageSize;
 
     this.sharePercentage = sharePercentage;
@@ -233,7 +268,10 @@ class ShareUsage extends Engine {
     // The entries waiting to be sent, oldest first.
     this.shareData = [];
 
-    // The entries dropped since the queue last had room.
+    // The characters the entries waiting to be sent hold together.
+    this.queuedCharacters = 0;
+
+    // The entries dropped since any were last taken from the queue.
     this.dropped = 0;
 
     this.maximumQueueSize = maximumQueueSize === undefined
@@ -243,6 +281,15 @@ class ShareUsage extends Engine {
       throw new RangeError(
         'maximumQueueSize cannot be smaller than requestedPackageSize.');
     }
+
+    this.maximumQueueCharacters = Math.min(QUEUE_CHARACTERS_LIMIT,
+      Math.max(QUEUE_CHARACTERS_DEFAULT,
+        QUEUE_CHARACTERS_PER_ENTRY * this.maximumQueueSize));
+
+    // The most characters in one entry, being its share of the queue when
+    // the queue has just enough entries for a message.
+    this.maximumEntryCharacters = Math.floor(
+      this.maximumQueueCharacters / this.requestedPackageSize);
 
     this.requestTimeout = requestTimeout;
 
@@ -312,7 +359,10 @@ class ShareUsage extends Engine {
         const cacheKey = {};
         for (const key of Object.keys(found)) {
           if (this.shares(this.trackerEvidenceKeyFilter, key, flowData)) {
-            cacheKey[key] = found[key];
+            const passedOn = core.passedOnValue(key, found[key]);
+            if (passedOn !== undefined) {
+              cacheKey[key] = passedOn;
+            }
           }
         }
 
@@ -324,8 +374,9 @@ class ShareUsage extends Engine {
         }
       }
     } catch (err) {
-      this._log('error', 'Usage sharing could not record a request. ' +
-        (err && err.stack ? err.stack : err));
+      this._log('error', flowData.textToLog(
+        'Usage sharing could not record a request. ' +
+        (err && err.stack ? err.stack : err), err, this));
     }
   }
 
@@ -392,18 +443,25 @@ class ShareUsage extends Engine {
         data.sessionId = value;
       } else if (lowerKey === 'query.sequence') {
         // The Sequence is dealt with separately.
-        const sequence = parseInt(value);
+        // Text that only starts with digits is not a number.
+        const sequence = /^\s*[+-]?\d+\s*$/.test(value)
+          ? Number(value)
+          : NaN;
 
-        if (isNaN(sequence) === false) {
+        if (Number.isSafeInteger(sequence)) {
           data.sequence = sequence;
         } else {
-          this._log('error',
-            `The value '${value}' could not be parsed to an integer.`);
+          const text =
+            `The value '${value}' could not be parsed to an integer.`;
+          this._log('error', flowData.textToLog(text, undefined, this));
         }
       } else {
         // Check if we can send this piece of evidence
         if (this.shares(this.dataEvidenceKeyFilter, key, flowData)) {
-          data.tryAddToData(key, value);
+          const passedOn = core.passedOnValue(key, value);
+          if (passedOn !== undefined) {
+            data.tryAddToData(key, passedOn);
+          }
         }
       }
     });
@@ -414,7 +472,8 @@ class ShareUsage extends Engine {
    * Whether a key is shared. A query string or form parameter the filter
    * leaves out is still shared when a Flow Element of the Pipeline accepts
    * it, being Evidence the Pipeline uses, as the element's specification
-   * lists it where the element gives that list.
+   * lists it where the element gives that list. Evidence that is never shared
+   * stays left out.
    *
    * @param {ShareUsageEvidenceKeyFilter} filter the filter to ask first
    * @param {string} key the evidence key
@@ -431,7 +490,7 @@ class ShareUsage extends Engine {
       return false;
     }
     return ShareUsageEvidenceKeyFilter.isParameter(key) &&
-      Object.values(flowData.pipeline.flowElements).some((element) => {
+      allFlowElements(flowData.pipeline).some((element) => {
         // An element whose filter accepts more than its specification
         // lists, as the JavaScript Builder's does, is asked about the
         // keys its specification lists.
@@ -471,7 +530,7 @@ class ShareUsage extends Engine {
       // Every 51Degrees package in use, with its version, so that the
       // spread of each package's releases can be measured
       const elements = this.pipelines.length === 1
-        ? Object.values(this.pipelines[0].flowElements)
+        ? allFlowElements(this.pipelines[0])
         : [];
       packageVersions(elements).forEach(({ name, version }) => {
         xml += `<Package Name="${new ReplacedString(name).result}">` +
@@ -499,16 +558,9 @@ class ShareUsage extends Engine {
   addToShareUsage (data) {
     // When the queue is full, the newest entries are dropped.
     if (this.shareData.length >= this.maximumQueueSize) {
-      this.dropped++;
-      if (this.dropped === 1 || this.dropped % QUEUE_FULL_LOG_EVERY === 0) {
-        warn(this, 'The usage sharing queue is full at ' +
-          `${this.maximumQueueSize} entries, so usage data is being ` +
-          `dropped. ${this.dropped} entries have been dropped since the ` +
-          'queue last had room.');
-      }
+      this.drop();
       return;
     }
-    this.dropped = 0;
 
     let xml = '';
 
@@ -517,36 +569,37 @@ class ShareUsage extends Engine {
     // The process identifier, in every record, which ties a record that
     // leaves out the invariant data to the record that carries it
     xml += `<ProcessId>${this.processId}</ProcessId>`;
-
-    // --- write invariant data, to the first record and again to the first
-    // once an hour has passed since they were last written
-    const now = ShareUsage.now();
-    if (this.invariantWrittenAt === null ||
-      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
-      xml += this.getConstantXml();
-      this.invariantWrittenAt = now;
-    }
-
-    // --- write variable data
     // The SessionID used to track a series of requests
     xml += '<SessionId>' + new ReplacedString(data.sessionId).result +
       '</SessionId>';
     // The sequence number of the request in a series of requests.
     xml += '<Sequence>' + new ReplacedString(data.sequence).result +
       '</Sequence>';
+    // The UTC date and time this entry was written, to the second
+    const date = new Date().toISOString().substring(0, 19);
+    xml += `<DateSent>${date}</DateSent>`;
+
+    // The invariant data, in the first record and again in the first once an
+    // hour has passed since it was last written. The client IP goes between
+    // two parts of it.
+    let invariant = '';
+    const now = ShareUsage.now();
+    if (this.invariantWrittenAt === null ||
+      now - this.invariantWrittenAt >= INVARIANT_INTERVAL_MILLIS) {
+      invariant = this.getConstantXml();
+    }
+    const server = invariant.indexOf('<ServerIP>');
+    const split = server < 0 ? invariant.length : server;
+    xml += invariant.substring(0, split);
     // The client IP of the request, empty where there is none
     xml += '<ClientIP>' + new ReplacedString(data.clientIP).result +
       '</ClientIP>';
-
-    // The UTC date/time this entry was written
-    const date = new Date().toISOString();
-
-    xml += `<DateSent>${date}</DateSent>`;
+    xml += invariant.substring(split);
 
     // Write all other evidence data that has been included.
     Object.keys(data.evidenceData).forEach(categoryKey => {
       const categoryValue = data.evidenceData[categoryKey];
-      Object.keys(categoryValue).forEach(entryKey => {
+      fieldsInOrder(data, categoryKey).forEach(entryKey => {
         const entryValue = categoryValue[entryKey];
         const replacedString = new ReplacedString(entryValue);
         // Write start element
@@ -578,9 +631,42 @@ class ShareUsage extends Engine {
 
     xml += '</Device>';
 
-    this.shareData.push(xml);
+    if (this.shareData.length === 0) {
+      this.queuedCharacters = 0;
+    }
+    if (xml.length > this.maximumEntryCharacters) {
+      this.drop('A usage sharing entry is longer than the ' +
+        `${this.maximumEntryCharacters} characters allowed`);
+      return;
+    }
+    if (this.queuedCharacters + xml.length > this.maximumQueueCharacters) {
+      this.drop();
+      return;
+    }
+    this.queuedCharacters += xml.length;
+    // Held as one piece of text, not the pieces it was built from.
+    this.shareData.push(Buffer.from(xml, 'utf8').toString('utf8'));
+    if (invariant !== '') {
+      this.invariantWrittenAt = now;
+    }
 
     this.sendShareUsage();
+  }
+
+  /**
+   * Counts an entry that is dropped, and logs the first and then one in every
+   * QUEUE_FULL_LOG_EVERY.
+   *
+   * @param {string} reason why the entry is dropped
+   */
+  drop (reason = 'The usage sharing queue is full at ' +
+    `${this.shareData.length} entries`) {
+    this.dropped++;
+    if (this.dropped === 1 || this.dropped % QUEUE_FULL_LOG_EVERY === 0) {
+      warn(this, `${reason}, so usage data is being dropped. ` +
+        `${this.dropped} entries have been dropped since a message was last ` +
+        'taken from the queue.');
+    }
   }
 
   /**
@@ -630,8 +716,11 @@ class ShareUsage extends Engine {
    */
   sendNext () {
     const shareData = this.shareData.splice(0, 2 * this.requestedPackageSize);
-    const data = `<Devices version="${SHARE_USAGE_VERSION}">${shareData.join('')}</Devices>`;
-    this.post(data, accepted => {
+    for (const entry of shareData) {
+      this.queuedCharacters -= entry.length;
+    }
+    this.dropped = 0;
+    const done = accepted => {
       let pause = 0;
       if (accepted) {
         if (this.backOff.succeeded()) {
@@ -652,7 +741,17 @@ class ShareUsage extends Engine {
         return;
       }
       this.sendNext();
-    });
+    };
+    // An error here counts as a failed send.
+    let data;
+    try {
+      data = `<Devices>${shareData.join('')}</Devices>`;
+    } catch (e) {
+      warn(this, e);
+      done(false);
+      return;
+    }
+    this.post(data, done);
   }
 
   /**
@@ -674,14 +773,14 @@ class ShareUsage extends Engine {
 
     const options = {
       hostname: this.endpoint.hostname,
-      path: this.endpoint.pathname,
+      path: this.endpoint.pathname + this.endpoint.search,
       port: this.endpoint.port,
       method: 'POST',
-      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml; charset=utf-8' },
+      headers: { 'Content-Encoding': 'gzip', 'Content-Type': 'text/xml' },
       timeout: this.requestTimeout
     };
 
-    zlib.gzip(data, function (err, buffer) {
+    const send = function (err, buffer) {
       if (err) {
         warn(usageEngine, err);
         finish(false);
@@ -730,7 +829,13 @@ class ShareUsage extends Engine {
         warn(usageEngine, e);
         finish(false);
       }
-    });
+    };
+    try {
+      zlib.gzip(data, send);
+    } catch (e) {
+      warn(this, e);
+      finish(false);
+    }
   }
 
   /**
@@ -748,7 +853,7 @@ class ShareUsage extends Engine {
       this.flowElements = [];
       if (this.pipelines.length === 1) {
         const list = [];
-        for (const [, value] of Object.entries(this.pipelines[0].flowElements)) {
+        for (const value of allFlowElements(this.pipelines[0])) {
           list.push(value.constructor.name);
         }
         this.flowElements = list;
@@ -795,18 +900,13 @@ function serverAddress () {
 }
 
 /**
- * Whether a character is allowed in XML 1.0, which allows tab, line feed,
+ * The characters that are written another way, being the special characters
+ * of XML and every one that XML 1.0 does not allow. It allows tab, line feed,
  * carriage return, and the ranges U+0020 to U+D7FF, U+E000 to U+FFFD and
  * U+10000 to U+10FFFF.
- *
- * @param {number} code the UTF-16 code unit
- * @returns {boolean} true if the character is allowed
  */
-function isValidXmlChar (code) {
-  return code === 0x9 || code === 0xA || code === 0xD ||
-    (code >= 0x20 && code <= 0xD7FF) ||
-    (code >= 0xE000 && code <= 0xFFFD);
-}
+const REPLACED_CHARS =
+  /[&"'<>]|[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu;
 
 /**
  * Prepares a value for the XML. A value that is not a string is written as
@@ -830,21 +930,14 @@ class ReplacedString {
         value = points.slice(0, SHARE_USAGE_MAX_EVIDENCE_CODE_POINTS)
           .join('');
       }
-      for (let i = 0; i < value.length; i++) {
-        const code = value.charCodeAt(i);
-        if (code >= 0xD800 && code <= 0xDBFF &&
-          i + 1 < value.length &&
-          value.charCodeAt(i + 1) >= 0xDC00 &&
-          value.charCodeAt(i + 1) <= 0xDFFF) {
-          this.result += value.substring(i, i + 2);
-          i++;
-        } else if (isValidXmlChar(code)) {
-          this.result += ESCAPED_CHARS[value[i]] || value[i];
-        } else {
-          this.result += '\\x' + code.toString(16).padStart(4, '0');
-          this.escaped = true;
+      this.result = value.replace(REPLACED_CHARS, (char) => {
+        const known = ESCAPED_CHARS[char];
+        if (known !== undefined) {
+          return known;
         }
-      }
+        this.escaped = true;
+        return '\\x' + char.charCodeAt(0).toString(16).padStart(4, '0');
+      });
     }
   }
 }
@@ -864,6 +957,8 @@ const ESCAPED_CHARS = {
 class ShareUsageData {
   constructor () {
     this.evidenceData = {};
+    // The fields of each category, in the order they were added.
+    this.fieldOrder = new Map();
     this.sessionId = '';
     this.clientIP = '';
     this.sequence = '';
@@ -887,13 +982,37 @@ class ShareUsageData {
     }
 
     // Add the evidence to the dictionary.
-    let categoryDict = this.evidenceData[category];
+    let categoryDict = this.fieldOrder.has(category)
+      ? this.evidenceData[category]
+      : undefined;
     if (!categoryDict) {
       categoryDict = {};
       this.evidenceData[category] = categoryDict;
+      this.fieldOrder.set(category, new Set());
     }
     categoryDict[field] = value.toString();
+    this.fieldOrder.get(category).add(field);
   }
+}
+
+/**
+ * The fields of a category in the order they were added. An object lists the
+ * names that are whole numbers before the others.
+ *
+ * @param {ShareUsageData} data the data that has the category
+ * @param {string} category the category
+ * @returns {Array<string>} the fields
+ */
+function fieldsInOrder (data, category) {
+  const fields = Object.keys(data.evidenceData[category]);
+  const added = data.fieldOrder && data.fieldOrder.get(category);
+  if (!added || !/^\d+$/.test(fields[0])) {
+    return fields;
+  }
+  // A field put in the data some other way goes last.
+  const present = new Set(fields);
+  return [...new Set([...added, ...fields])]
+    .filter((field) => present.has(field));
 }
 
 // Reads another element's lazy properties only with getAsync, so a Cloud

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -37,6 +37,17 @@ const defaultDecimalPlaces = 3;
 // two properties the IP Intelligence data model gives as those types are
 // named here instead.
 const locationProperties = ['latitude', 'longitude'];
+
+// The weighted type each other type is read as when a property's weighted
+// values are asked for. Any type not here is read as weighted strings.
+const weightedTypes = {
+  bool: 'weightedbool',
+  int: 'weightedint',
+  single: 'weightedsingle',
+  double: 'weighteddouble',
+  wkb: 'weightedwkb',
+  wkbr: 'weightedwkbr'
+};
 
 /**
  * Rounds a number to the decimal places, to the binary floating point number
@@ -89,9 +100,6 @@ class SwigData extends AspectData {
     const property = this.flowElement.properties[key];
 
     if (property) {
-      let value;
-      let isWeighted = false;
-
       let type = property.type;
 
       // The MCC property is a list of weighted strings even though
@@ -100,84 +108,130 @@ class SwigData extends AspectData {
         type = 'weightedstring';
       }
 
-      switch (type) {
-        case 'bool':
-          value = this.swigResults.getValueAsBool(property.name);
-          break;
-        case 'string':
-          value = this.swigResults.getValueAsString(property.name);
-          break;
-        case 'javascript':
-          value = this.swigResults.getValueAsString(property.name);
-          break;
-        case 'int':
-          value = this.swigResults.getValueAsInteger(property.name);
-          break;
-        case 'single':
-        case 'double':
-          value = this.swigResults.getValueAsDouble(property.name);
-          break;
-        case 'ipaddress':
-          value = this.swigResults.getValueAsString(property.name);
-          break;
-        case 'wkb':
-        case 'wkbr':
-          value = this.swigResults.getValueAsString(property.name);
-          break;
-        case 'string[]':
-          value = this.swigResults.getValues(property.name);
-          break;
-        case 'weightedbool':
-          value = this.swigResults.getValuesAsWeightedBoolList(property.name);
-          isWeighted = true;
-          break;
-        case 'weightedint':
-          value = this.swigResults.getValuesAsWeightedIntegerList(property.name);
-          isWeighted = true;
-          break;
-        case 'weightedsingle':
-        case 'weighteddouble':
-          value = this.swigResults.getValuesAsWeightedDoubleList(property.name);
-          isWeighted = true;
-          break;
-        case 'weightedstring':
-        case 'weightedipaddress':
-          value = this.swigResults.getValuesAsWeightedStringList(property.name);
-          isWeighted = true;
-          break;
-        case 'weightedwkb':
-        case 'weightedwkbr':
-          value = this.swigResults.getValuesAsWeightedWKTStringList(
-            property.name, defaultDecimalPlaces);
-          isWeighted = true;
-          break;
-        default:
-          value = this.swigResults.getValueAsString(property.name);
-          break;
-      }
-
-      const result = new AspectPropertyValue();
-
-      if (value.hasValue()) {
-        result.value = value.getValue();
-
-        if (isWeighted) {
-          result.value = swigHelpers.weightedVectorToArray(result.value);
-          if (locationProperties.includes(property.name.toLowerCase()) &&
-            (type === 'weightedsingle' || type === 'weighteddouble')) {
-            result.value.forEach(function (weighted) {
-              weighted.value = roundLocation(weighted.value);
-            });
-          }
-        } else if (type === 'string[]') {
-          result.value = swigHelpers.vectorToArray(result.value);
-        }
-      } else {
-        result.noValueMessage = value.getNoValueMessage();
-      }
-
-      return result;
+      return this._read(property, type);
     }
+  }
+
+  /**
+   * Retrieves a property as a list of weighted values, whether or not get
+   * gives it as one. Each is an object with 'value', 'weight' and
+   * 'rawWeight' entries, as get gives a weighted property's values. A
+   * property with one value has a list of one, with the weight the data
+   * file gives it. These are the engine's own values, so a value another
+   * flow element has set in place of one is only given by get.
+   *
+   * @param {string} key the property key to retrieve, in any letter case
+   * @returns {AspectPropertyValue} the property's weighted values, or why
+   * there are none
+   * @throws {Error} when the property is not available, as get does
+   */
+  getWeighted (key) {
+    const properties = this.flowElement.properties;
+    const name = String(key).toLowerCase();
+
+    // Only the engine's own names, and not one every object has, such as
+    // constructor.
+    if (!Object.prototype.hasOwnProperty.call(properties, name)) {
+      // Throws with the reason the property is missing.
+      return this.missingPropertyService.check(key, this.flowElement);
+    }
+    const property = properties[name];
+
+    return this._read(property, weightedTypes[property.type] ||
+      (property.type.startsWith('weighted')
+        ? property.type
+        : 'weightedstring'));
+  }
+
+  /**
+   * Reads a property from the swig results as a type.
+   *
+   * @private
+   * @param {object} property the property's metadata
+   * @param {string} type the type to read it as, in lower case
+   * @returns {AspectPropertyValue} the property's value
+   */
+  _read (property, type) {
+    let value;
+    let isWeighted = false;
+
+    switch (type) {
+      case 'bool':
+        value = this.swigResults.getValueAsBool(property.name);
+        break;
+      case 'string':
+        value = this.swigResults.getValueAsString(property.name);
+        break;
+      case 'javascript':
+        value = this.swigResults.getValueAsString(property.name);
+        break;
+      case 'int':
+        value = this.swigResults.getValueAsInteger(property.name);
+        break;
+      case 'single':
+      case 'double':
+        value = this.swigResults.getValueAsDouble(property.name);
+        break;
+      case 'ipaddress':
+        value = this.swigResults.getValueAsString(property.name);
+        break;
+      case 'wkb':
+      case 'wkbr':
+        value = this.swigResults.getValueAsString(property.name);
+        break;
+      case 'string[]':
+        value = this.swigResults.getValues(property.name);
+        break;
+      case 'weightedbool':
+        value = this.swigResults.getValuesAsWeightedBoolList(property.name);
+        isWeighted = true;
+        break;
+      case 'weightedint':
+        value = this.swigResults.getValuesAsWeightedIntegerList(property.name);
+        isWeighted = true;
+        break;
+      case 'weightedsingle':
+      case 'weighteddouble':
+        value = this.swigResults.getValuesAsWeightedDoubleList(property.name);
+        isWeighted = true;
+        break;
+      case 'weightedstring':
+      case 'weightedipaddress':
+        value = this.swigResults.getValuesAsWeightedStringList(property.name);
+        isWeighted = true;
+        break;
+      case 'weightedwkb':
+      case 'weightedwkbr':
+        value = this.swigResults.getValuesAsWeightedWKTStringList(
+          property.name, defaultDecimalPlaces);
+        isWeighted = true;
+        break;
+      default:
+        value = this.swigResults.getValueAsString(property.name);
+        break;
+    }
+
+    const result = new AspectPropertyValue();
+
+    if (value.hasValue()) {
+      result.value = value.getValue();
+
+      if (isWeighted) {
+        result.value = swigHelpers.weightedVectorToArray(result.value);
+        if (locationProperties.includes(property.name.toLowerCase()) &&
+          (type === 'weightedsingle' || type === 'weighteddouble')) {
+          result.value.forEach(function (weighted) {
+            weighted.value = roundLocation(weighted.value);
+          });
+        }
+      } else if (type === 'string[]') {
+        result.value = swigHelpers.vectorToArray(result.value);
+      }
+    } else {
+      result.noValueMessage = value.getNoValueMessage();
+    }
+
+    return result;
   }
 
   /**

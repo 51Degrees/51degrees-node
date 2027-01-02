@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -31,12 +31,97 @@ const template = fs.readFileSync(
 
 const FlowElement = require('./flowElement.js');
 const EvidenceKeyFilter = require('./evidenceKeyFilter.js');
+const acceptsEvidence = require('./acceptsEvidence');
 const BasicListEvidenceKeyFilter =
   require('./basicListEvidenceKeyFilter.js');
 const ElementDataDictionary = require('./elementDataDictionary.js');
 const Constants = require('./constants.js');
 const callbackUrl = require('./callbackUrl.js');
 const uglifyJS = require('uglify-js');
+
+// The names of the template's sections, which are the parts of the script a
+// setting turns on or off.
+const sections = [...new Set(
+  [...template.matchAll(/{{[#^]\s*(\w+)\s*}}/g)].map((match) => match[1]))];
+
+// What the minified script has in place of each value that differs between
+// requests. All but the object name stand for a whole expression, so that
+// nothing is worked out from a value while minifying.
+const placeholders = {
+  _objName: 'fiftyoneDegreesObjectNamePlaceholder',
+  _jsonObject: 'fiftyoneDegreesJsonPlaceholder',
+  _parameters: 'fiftyoneDegreesParametersPlaceholder',
+  _sessionId: 'fiftyoneDegreesSessionIdPlaceholder',
+  _sequence: 'fiftyoneDegreesSequencePlaceholder',
+  _url: 'fiftyoneDegreesUrlPlaceholder'
+};
+const placeholderPattern =
+  new RegExp('(' + Object.values(placeholders).join('|') + ')');
+
+// The minified script of each set of sections, as a list of the text between
+// placeholders and the placeholders, or the error that stopped it being
+// minified. Each is minified once, by the first request that needs it.
+const minifiedScripts = new Map();
+
+/**
+ * The script minified, with a placeholder for each value that differs between
+ * requests.
+ *
+ * @param {object} settings the template's settings for a request
+ * @returns {{parts: string[], error: *}} the parts of the script, or the
+ * error where it could not be minified
+ */
+const minifiedScript = function (settings) {
+  const key = sections.map((name) => settings[name] ? '1' : '0').join('');
+  let script = minifiedScripts.get(key);
+  if (script === undefined) {
+    const view = {
+      _objName: placeholders._objName,
+      _jsonObject: placeholders._jsonObject,
+      _parameters: placeholders._parameters,
+      _sequence: placeholders._sequence,
+      // The template puts these two in quotes, which are closed around the
+      // placeholder so that it is an expression.
+      _sessionId: '" + ' + placeholders._sessionId + ' + "',
+      _url: "' + " + placeholders._url + " + '"
+    };
+    sections.forEach((name) => { view[name] = Boolean(settings[name]); });
+    const minified = uglifyJS.minify(mustache.render(template, view));
+    script = {
+      parts: minified.error
+        ? undefined
+        : minified.code.split(placeholderPattern),
+      error: minified.error
+    };
+    minifiedScripts.set(key, script);
+  }
+  return script;
+};
+
+/**
+ * The minified script with the values of a request in place.
+ *
+ * @param {string[]} parts the parts of the script
+ * @param {object} settings the template's settings for the request
+ * @returns {string} the script
+ */
+const fillIn = function (parts, settings) {
+  // The same characters uglify-js writes as escapes. They are only ever in
+  // the text of the JSON.
+  const json = settings._jsonObject.replace(/<(?=[/!])|[\u2028\u2029]/g,
+    (character) => '\\u' +
+      character.charCodeAt(0).toString(16).padStart(4, '0'));
+  const values = {
+    [placeholders._objName]: settings._objName,
+    [placeholders._jsonObject]: '(' + json + ')',
+    [placeholders._parameters]: '(' + settings._parameters + ')',
+    [placeholders._sequence]: '(' + settings._sequence + ')',
+    [placeholders._sessionId]: '"' + settings._sessionId + '"',
+    [placeholders._url]: "'" + settings._url + "'"
+  };
+  // Every other part is a placeholder, as split gives what it matched.
+  return parts.map((part, i) => i % 2 === 1 ? values[part] : part).join('');
+};
 
 // Evidence names the rendered script is not configured with. The script
 // appends both to its own request itself, so naming them here as well would
@@ -191,17 +276,39 @@ function quotedForLog (text) {
  * @typedef {import('./flowData')} FlowData
  */
 
+// The four Evidence keys the element's specification lists as accepted, in
+// lower case. It accepts no other key.
+const acceptedEvidence = [
+  'header.host',
+  'header.protocol',
+  'query.fod-js-object-name',
+  'query.fod-js-enable-cookies'
+];
+
 /**
- * The script reads the query string, and the host and protocol it calls
- * back to, so those are the evidence that can change it.
+ * Accepts the four keys the element's specification lists, in any letter
+ * case. It is a function rather than a list, so it gives the headers for the
+ * Vary header of a client-side response itself.
  */
 class JSEvidenceKeyFilter extends EvidenceKeyFilter {
+  constructor () {
+    super();
+    this.unlistedVary = acceptedEvidence.filter(
+      (key) => key.startsWith('header.'));
+  }
+
   filterEvidenceKey (key) {
     // Evidence keys ignore letter case.
-    const lower = String(key).toLowerCase();
-    return lower.startsWith('query.') ||
-      lower === 'header.host' ||
-      lower === 'header.protocol';
+    return acceptedEvidence.includes(String(key).toLowerCase());
+  }
+}
+
+/**
+ * Matches every query evidence key, in any letter case.
+ */
+class QueryEvidenceKeyFilter extends EvidenceKeyFilter {
+  filterEvidenceKey (key) {
+    return String(key).toLowerCase().startsWith('query.');
   }
 }
 
@@ -240,7 +347,8 @@ class JavaScriptBuilderElement extends FlowElement {
    * stored results of client side processing in cookies. This can also
    * be set per request, using the "query.fod-js-enable-cookies" evidence key.
    * For more details on personal data policy, see https://51degrees.com/terms/client-services-privacy-policy/?utm_source=code&utm_medium=comment&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.core-javascriptbuilder.js&utm_term=constructor
-   * @param {boolean} options.minify Whether to minify the JavaScript
+   * @param {boolean} options.minify Whether to minify the JavaScript, which
+   * is true by default
    * @throws {Error} when objName is not a valid name, or when protocol is
    * given and is not http or https
    */
@@ -250,7 +358,7 @@ class JavaScriptBuilderElement extends FlowElement {
     host = '',
     endPoint = '',
     enableCookies = true,
-    minify = false
+    minify = true
   } = {}) {
     super(...arguments);
 
@@ -286,12 +394,15 @@ class JavaScriptBuilderElement extends FlowElement {
     this.dataKey = 'javascriptbuilder';
     this.evidenceKeyFilter = new JSEvidenceKeyFilter();
 
+    // Query evidence is kept, so an element that reads a parameter without
+    // accepting it still can. Being kept doesn't make it accepted, so it is
+    // not written to the script or sent on because of this element.
+    this.keptEvidenceKeyFilter = new QueryEvidenceKeyFilter();
+
     /**
      * The Evidence the element's specification lists as accepted, which
      * usage sharing counts as Evidence the Pipeline uses. The filter above
-     * also accepts every query string parameter, because the element writes
-     * each one into its script, and it decides the cache key, the ETag and
-     * the Vary header.
+     * accepts the same keys.
      *
      * @type {EvidenceKeyFilter}
      */
@@ -372,19 +483,21 @@ class JavaScriptBuilderElement extends FlowElement {
         'evidence. This is reported once.');
     }
 
-    // The parameters are the query evidence, each named by everything after
-    // the first dot of its key so that a name such as id.usage is kept whole,
-    // and leaving out the names in excludedParameters. The script joins
-    // them into its request body as they stand, so each name and value is
-    // encoded here. They are written with or without a callback URL, as the
-    // script reads them either way.
-    const evidence = this.evidenceKeyFilter.filterEvidence(
-      flowData.evidence.getAll()
-    );
+    // The parameters are the query evidence that a Flow Element in the
+    // Pipeline accepts, each named by everything after the first dot of its
+    // key so that a name such as id.usage is kept whole, and leaving out the
+    // names in excludedParameters and the keys that are never passed on. The script joins them into its request
+    // body as they stand, so each name and value is encoded here. They are
+    // written with or without a callback URL, as the script reads them
+    // either way.
+    const evidence = flowData.evidence.getAll();
     const scriptParameters = {};
     for (const key in evidence) {
       // Evidence keys ignore case, so the prefix and the excluded names do.
-      if (key.toLowerCase().startsWith('query.')) {
+      const lower = key.toLowerCase();
+      if (lower.startsWith('query.') &&
+        Constants.evidenceNeverPassedOn.includes(lower) === false &&
+        acceptsEvidence(flowData.pipeline, key)) {
         const name = key.substring('query.'.length);
         if (excludedParameters.indexOf(name.toLowerCase()) === -1) {
           scriptParameters[urlEncode(name)] = urlEncode(evidence[key]);
@@ -449,18 +562,20 @@ class JavaScriptBuilderElement extends FlowElement {
       }
     }
 
-    let output = mustache.render(template, settings);
-
     // uglify-js gives an error only when minifying failed, and the script
     // is then given as it is.
+    let output;
     if (settings._minify) {
-      const minified = uglifyJS.minify(output);
-      if (minified.error) {
+      const minified = minifiedScript(settings);
+      if (minified.parts === undefined) {
         this._log('warn', 'The JavaScript could not be minified, so it is ' +
           'given as it is. ' + minified.error);
       } else {
-        output = minified.code;
+        output = fillIn(minified.parts, settings);
       }
+    }
+    if (output === undefined) {
+      output = mustache.render(template, settings);
     }
 
     const data = this.pooledElementData(() => new ElementDataDictionary({

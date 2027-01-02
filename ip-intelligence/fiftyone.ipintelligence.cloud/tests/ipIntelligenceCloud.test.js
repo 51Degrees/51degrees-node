@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../node_modules/', requestedPackage));
@@ -33,8 +34,12 @@ const IpIntelligenceCloudPipelineBuilder =
   require51('fiftyone.ipintelligence.cloud').IpIntelligenceCloudPipelineBuilder;
 const keyUtils = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).keyUtils;
 const tc = require(path.join(__dirname, '../../fiftyone.ipintelligence.shared')).testConstants;
+require('../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
 
 const resourceKeyName = tc.envVars.resourceKeyBespokeVariable;
+
+const needsKey = needs.resourceKey(resourceKeyName, 'ip');
 
 describe('ipIntelligenceCloud', () => {
   // Check that the cloud engine sets its data key correctly so
@@ -46,14 +51,9 @@ describe('ipIntelligenceCloud', () => {
     expect(engine.dataKey).toBe('ip');
   });
 
-  // Process an IP address using the live cloud service, which fails
-  // rather than skips when no resource key is set.
-  test('process IP address', async () => {
+  // Process an IP address using the live cloud service.
+  needs.test(needsKey, 'process IP address', async () => {
     const resourceKey = keyUtils.getResourceKey(resourceKeyName);
-    if (!resourceKey) {
-      throw new Error(keyUtils.missingResourceKeyMessage(resourceKeyName,
-        'ip', 'the registered country of 8.8.8.8'));
-    }
     const pipeline = new IpIntelligenceCloudPipelineBuilder({
       resourceKey
     }).build();

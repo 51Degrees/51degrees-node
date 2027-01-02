@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -26,6 +26,8 @@
  * This can be used to determine whether a request can be cached
  * Or to filter out evidence not needed by any element in a pipeline
  * This base class is always extended for a specific filter type
+ * A filter that accepts a header by function sets unlistedVary to the header
+ * keys the Vary header should name, such as ['header.accept-language']
  */
 class EvidenceKeyFilter {
   /**

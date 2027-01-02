@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -123,6 +123,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
    * @param {FlowData} flowData The FlowData object
    * @returns {Promise<void>|void} resolves once the Element Data is set,
    * where the response has not yet arrived
+   * @throws {Error} when the response can't be read
    */
   processInternal (flowData) {
     const engine = this;
@@ -132,7 +133,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
       cloud.hasPendingLazyProperties()) {
       return engine.readResponse(flowData).then(function (response) {
         if (response !== undefined) {
-          engine.setProfiles(flowData, JSON.parse(response));
+          engine.setProfiles(flowData, engine.parseAnswer(response));
         }
       });
     }
@@ -149,7 +150,7 @@ class HardwareProfileCloudEngine extends CloudEngine {
       }
       throw e;
     }
-    engine.setProfiles(flowData, JSON.parse(response));
+    engine.setProfiles(flowData, engine.parseAnswer(response));
   }
 
   /**

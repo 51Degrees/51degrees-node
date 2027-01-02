@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,8 +22,8 @@
 
 // The Human Confidence web example's read on the server, run against the
 // staging cloud service with a resource key outside the Bespoke product and
-// no License Key, as the page sends it when the client script gives no
-// sealed result. The key gets no HumanConfidenceSource. The example reads a property the
+// no License Key, and text that is no sealed result. The key gets no
+// HumanConfidenceSource. The example reads a property the
 // answer leaves out as null, the same as one the answer gives as null, so
 // the test also reads the cloud's own answer. That answer has to carry
 // HumanConfidenceSource as null with a reason, which a cloud that does not
@@ -32,9 +32,12 @@
 // alone, and fails rather than skips when either is not set. The key is
 // never printed.
 
-const { demoRoutes } = require('../examples/human-confidence-web/server');
+const {
+  demoRoutes, LOG_PREFIX
+} = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
+const { limitLiveRequests } = require('./liveCloud');
 
 const BASIC_KEY_NAME = '_51DEGREES_RESOURCE_KEY_BASIC';
 
@@ -42,7 +45,7 @@ const resource = keys.findKey(BASIC_KEY_NAME);
 
 describe('Human Confidence example on the staging cloud service with a ' +
   'key outside Bespoke', () => {
-  jest.setTimeout(30000);
+  limitLiveRequests(__dirname, 2);
 
   test('the cloud answers the source as null, with a reason', async () => {
     const api = live.stagingApi();
@@ -53,12 +56,21 @@ describe('Human Confidence example on the staging cloud service with a ' +
     }
     const cloud = live.keepingAnswers();
     const response = live.fakeResponse();
+    const logged = [];
     await demoRoutes({
-      resource, license: '', api, requestClient: cloud.requestClient
+      resource,
+      license: '',
+      api,
+      requestClient: cloud.requestClient,
+      log: (line) => logged.push(line)
     }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
       response);
 
-    const answer = JSON.parse(response.body);
+    // The page gets no body, and what the server read is in its log.
+    expect(response.status).toBe(204);
+    expect(response.body).toBe('');
+    expect(logged).toHaveLength(1);
+    const answer = JSON.parse(logged[0].slice(LOG_PREFIX.length));
     expect(answer.error).toBeUndefined();
     expect(answer.source).toBeNull();
 

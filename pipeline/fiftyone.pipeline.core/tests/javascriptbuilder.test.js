@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,8 +22,16 @@
 
 const core = require('fiftyone.pipeline.core');
 
+// The engine accepts the query keys these tests read back from the
+// script's parameters, which carry only the query values that a Flow
+// Element in the Pipeline accepts.
 const testEngine = new core.FlowElement({
   dataKey: 'testengine',
+  evidenceKeyFilter: new core.BasicListEvidenceKeyFilter([
+    'query.a b', 'query.client-ip', 'query.humanconfidence',
+    'query.humanconfidencepage', 'query.id.usage', 'query.mark',
+    'query.user-agent'
+  ]),
   properties: {
     one: {
       type: 'int'
@@ -129,7 +137,8 @@ const parameterPipeline = new core.PipelineBuilder({
   javascriptBuilderSettings: {
     host: 'localhost',
     protocol: 'https',
-    endPoint: '/json'
+    endPoint: '/json',
+    minify: false
   }
 })
   .add(testEngine)
@@ -404,10 +413,11 @@ test('JavaScriptBuilder - Verify minify default setting', (done) => {
   done();
 });
 
-// Check that the default setting of minify is false
+// Check that the default setting of minify is true (javascript-builder.md
+// line 357).
 test('JavaScriptBuilder - Verify minify default setting', (done) => {
   expect(flowData.pipeline.flowElements.javascriptbuilder.settings.minify)
-    .toBe(false);
+    .toBe(true);
 
   done();
 });
@@ -419,7 +429,7 @@ test('JavaScriptBuilder - Verify minify default setting', (done) => {
 // Renders the script for the given evidence and builder settings.
 const renderScript = async (settings, evidence) => {
   const renderPipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: settings
+    javascriptBuilderSettings: { minify: false, ...settings }
   })
     .add(testEngine)
     .build();
@@ -531,7 +541,7 @@ test('only query evidence becomes a parameter', async () => {
 test('neither builder gives the sealed Human Confidence result or its page',
   async () => {
     const humanPipeline = new core.PipelineBuilder({
-      javascriptBuilderSettings: { endPoint: '/json' }
+      javascriptBuilderSettings: { endPoint: '/json', minify: false }
     })
       .add(testEngine)
       .build();
@@ -559,7 +569,7 @@ test('neither builder gives the sealed Human Confidence result or its page',
 // returns them with the errors the pipeline logged.
 const renderScripts = async (hosts) => {
   const renderPipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: { endPoint: '/json' }
+    javascriptBuilderSettings: { endPoint: '/json', minify: false }
   })
     .add(testEngine)
     .build();
@@ -574,6 +584,28 @@ const renderScripts = async (hosts) => {
   }
   return { scripts, errors };
 };
+
+// The callback goes to the host the request was for.
+test.each([
+  ['/p', 'http://h.example/json', { host: 'h.example' }],
+  ['http://h.example:8080/p', 'http://h.example:8080/json', {}]
+])('the callback of a request for %s is %s', async (target, expected, headers) => {
+  const pipeline = new core.PipelineBuilder({
+    javascriptBuilderSettings: { endPoint: '/json', minify: false }
+  })
+    .add(testEngine)
+    .build();
+  const flowData = pipeline.createFlowData();
+  flowData.evidence.addFromRequest({
+    method: 'GET',
+    url: target,
+    headers,
+    connection: { remoteAddress: '127.0.0.1', localAddress: '127.0.0.1' }
+  });
+  await flowData.process();
+  const urls = requestUrls(flowData.javascriptbuilder.javascript);
+  expect(new Set(urls)).toEqual(new Set([expected]));
+});
 
 // A host the check refuses gives a script with no callback, and the refusal
 // is logged as an error the first time only, whatever the requests in
@@ -684,7 +716,7 @@ test.each(['http', 'https', 'HTTPS'])(
 test('a refused protocol from the request is left out and logged once',
   async () => {
     const renderPipeline = new core.PipelineBuilder({
-      javascriptBuilderSettings: { endPoint: '/json' }
+      javascriptBuilderSettings: { endPoint: '/json', minify: false }
     })
       .add(testEngine)
       .build();

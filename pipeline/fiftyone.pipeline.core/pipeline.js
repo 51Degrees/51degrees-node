@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -26,6 +26,7 @@ const { hasMember } = require('./elementDataMembers');
 const FlowData = require('./flowData');
 const EventEmitter = require('events');
 const EvidenceKeyFilter = require('./evidenceKeyFilter');
+const varyHeaders = require('./varyHeaders');
 
 /**
  * @typedef {import('./flowElement')} FlowElement
@@ -56,7 +57,7 @@ class PipelineEvidenceKeyFilter extends EvidenceKeyFilter {
    * @returns {boolean} whether any element accepts the key
    */
   filterEvidenceKey (key) {
-    return Object.values(this.pipeline.flowElements).some(element =>
+    return this.pipeline.allFlowElements.some(element =>
       element.evidenceKeyFilter &&
       element.evidenceKeyFilter.filterEvidenceKey(key));
   }
@@ -142,9 +143,25 @@ class Pipeline {
    * @param {boolean} suppressProcessExceptions If true then pipeline
    * will suppress exceptions added to FlowData.
    * @param {DataFileUpdateService} dataFileUpdateService Service that registers FlowElements
+   * @param {Promise[]} [startUpTasks] given by a builder that waits for the
+   * Flow Elements to start. Each Flow Element that starts something adds its
+   * promise as it is registered, and rejects it where the build must fail.
+   * It is given the Pipeline as its pipeline property
    */
-  constructor (flowElements = [], suppressProcessExceptions = false, dataFileUpdateService = null) {
+  constructor (flowElements = [], suppressProcessExceptions = false, dataFileUpdateService = null, startUpTasks = undefined) {
     const pipeline = this;
+
+    /**
+     * What the Flow Elements have started, where a builder waits for it, and
+     * undefined where none does, so that each reports its own failure.
+     *
+     * @type {Promise[] | undefined}
+     */
+    this.startUpTasks = startUpTasks;
+    if (startUpTasks) {
+      // The builder has no other way to the Pipeline if this throws.
+      startUpTasks.pipeline = this;
+    }
 
     // The chain of flowElements to run, including arrays of parallel
     // elements. A frozen copy, so a built Pipeline cannot change whatever
@@ -162,6 +179,15 @@ class Pipeline {
      * @type {EventEmitter}
      */
     this.eventEmitter = new EventEmitter();
+
+    /**
+     * Every element the pipeline contains, in order, each once. Elements can
+     * share a data key, and flowElements has only the last of those.
+     *
+     * @type {ReadonlyArray<FlowElement>}
+     */
+    this.allFlowElements = /** @type {ReadonlyArray<FlowElement>} */ (Object.freeze(
+      [...new Set(this.flowElementsChain.flat(Infinity))]));
 
     // Flattened dictionary of flowElements the pipeline contains, frozen
     // once the constructor has filled it
@@ -261,26 +287,31 @@ class Pipeline {
 
             const local = {};
 
-            // Element data another flow element added under this key is
-            // open for writing again while this one processes.
-            setFinished(flowData.tryGet(flowElement.dataKey), false);
+            // Element data this element provides, under its own data key, is
+            // open for writing again while it processes, and finished again
+            // after.
+            const open = function (writable) {
+              setFinished(flowData.tryGet(flowElement.dataKey), !writable);
+            };
+
+            open(true);
 
             let process;
 
             try {
               process = Promise.resolve(flowElement.process(flowData, local));
             } catch (e) {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               return setError(e);
             }
 
             // The data is finished in the same step that ends the Flow
             // Element, whether it succeeded or failed.
             process.then(function () {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               resolve(flowData);
             }, function (error) {
-              setFinished(flowData.tryGet(flowElement.dataKey), true);
+              open(false);
               setError(error);
             });
           });
@@ -376,6 +407,43 @@ class Pipeline {
    */
   getElement (key) {
     return this.flowElements[key];
+  }
+
+  /**
+   * The Properties each element of the Pipeline can populate, with their
+   * metadata. An element that gets its list from a data file or the cloud
+   * service can have an empty one until that has arrived.
+   *
+   * Elements that share a Data Key are listed together under it, and where two
+   * of them have a Property of one name, the metadata is that of the first in
+   * the Pipeline. Keys and names are in the letter case the element gives.
+   *
+   * @returns {Promise<object>} the metadata by the Data Key of the element and
+   * then by the name of the Property. It rejects with the error of an element
+   * that can't give its list.
+   */
+  async getElementAvailableProperties () {
+    const elements = this.allFlowElements;
+    const lists = await Promise.all(
+      elements.map((element) => element.getProperties()));
+    const all = {};
+    elements.forEach(({ dataKey }, i) => {
+      all[dataKey] = { ...lists[i], ...all[dataKey] };
+    });
+    return all;
+  }
+
+  /**
+   * The names of the HTTP headers the Pipeline's elements read, for the Vary
+   * header of a response that depends on its results. The response helpers
+   * set Vary themselves, so this is for a web integration that writes its
+   * own responses. The names can change once an element's data or the cloud
+   * service's answer arrives, so ask for them with each response.
+   *
+   * @returns {string[]} the names in lower case, sorted, each once
+   */
+  getVaryHeaders () {
+    return varyHeaders(this);
   }
 
   /**

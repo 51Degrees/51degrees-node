@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -31,15 +31,17 @@
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const http = require('http');
-const net = require('net');
 const path = require('path');
 const vm = require('vm');
 const humanConfidence = require('../humanConfidence');
+const { nodeOptions, portVariables, portOf, outputWith } =
+  require('../../fiftyone.pipeline.core/tests/exampleProcess');
 
 const FOLDER = path.join(__dirname, '..', 'examples', 'human-confidence-web');
 const SERVER = path.join(FOLDER, 'server.js');
 const {
-  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, NOTHING_TO_REDEEM
+  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, NOTHING_TO_REDEEM,
+  ALREADY_SENT, LOG_PREFIX
 } = require('../examples/human-confidence-web/server');
 
 /**
@@ -76,10 +78,11 @@ const accessible = (...names) => ({
   }
 });
 
-// The evidence keys the stand-in lists. Only two are headers.
+// The evidence keys the stand-in lists. Only two are headers. It lists
+// query.humanconfidence, as the cloud service does.
 const KEYS = [
   'header.user-agent', 'header.Sec-CH-UA', 'query.user-agent',
-  'server.client-ip'
+  'server.client-ip', 'query.humanconfidence'
 ];
 
 /**
@@ -91,6 +94,7 @@ const KEYS = [
  * content, returns the answer, or throws to fail the call
  * @param {object} [options.properties] the accessible properties answer
  * @param {*} [options.failure] what every request rejects with
+ * @param {string[]} [options.keys] the evidence keys answer
  * @returns {object} the stand-in, with the calls made in its calls member
  */
 function cloudAnswering ({
@@ -143,8 +147,34 @@ function fakeResponse () {
   };
 }
 
+// The lines the routes wrote to the server's log, from the latest test.
+let serverLog = [];
+beforeEach(() => { serverLog = []; });
+const log = (line) => serverLog.push(line);
+
+// What the server read on each call, in order, from its log.
+const reads = () => serverLog.map((line) => {
+  expect(line.startsWith(LOG_PREFIX)).toBe(true);
+  return JSON.parse(line.slice(LOG_PREFIX.length));
+});
+
+/**
+ * What a route read, from the server's log, having checked the page got
+ * no body. The page never holds the level.
+ *
+ * @param {object} response the response the route wrote
+ * @returns {object} the latest read, without its step
+ */
+const readOf = (response) => {
+  expect(response.status).toBe(204);
+  expect(response.body).toBe('');
+  const { step, ...read } = reads().pop();
+  expect(['passive', 'humanconfidence']).toContain(step);
+  return read;
+};
+
 const routesWith = (requestClient, license = LICENSE) =>
-  demoRoutes({ resource: RESOURCE, license, api: API, requestClient });
+  demoRoutes({ resource: RESOURCE, license, api: API, requestClient, log });
 
 // What the server decides to do for each level.
 const ACTIONS = {
@@ -229,8 +259,7 @@ describe('Human Confidence example /passive route', () => {
     const response = fakeResponse();
     await routesWith(cloud).passive(visitor(), response);
 
-    expect(response.status).toBe(200);
-    expect(JSON.parse(response.body)).toEqual(answerOf('Passive', 'Medium'));
+    expect(readOf(response)).toEqual(answerOf('Passive', 'Medium'));
     expect(cloud.calls).toHaveLength(1);
     expect(cloud.calls[0].url).toBe(API + RESOURCE + '.json');
     const content = cloud.calls[0].content;
@@ -287,7 +316,7 @@ describe('Human Confidence example /passive route', () => {
       const cloud = cloudAnswering({ json: () => ({ derived: {} }) });
       const response = fakeResponse();
       await routesWith(cloud).passive(visitor(), response);
-      expect(JSON.parse(response.body)).toEqual({
+      expect(readOf(response)).toEqual({
         source: null,
         humanConfidence: null,
         humanConfidenceNullReason: expect.stringMatching(/'humanconfidence'/i),
@@ -296,6 +325,23 @@ describe('Human Confidence example /passive route', () => {
         action: null
       });
     });
+
+  // Without a redemption the cloud can give HumanConfidence sealed, which is
+  // no level, so the log says why there is none and holds none of it.
+  test('a sealed result in the answer is no level', async () => {
+    const cloud = cloudAnswering({
+      json: () => ({
+        derived: { humanconfidence: SEALED, humanconfidencesource: 'Passive' }
+      })
+    });
+    const response = fakeResponse();
+    await routesWith(cloud).passive(visitor(), response);
+    expect(readOf(response)).toEqual(answerOf('Passive', null, {
+      humanConfidence: 'No value: the cloud gave a sealed result, which ' +
+        'only a redemption can read.'
+    }));
+    expect(serverLog.join('\n')).not.toContain(SEALED);
+  });
 
   // A key outside the Bespoke product is answered with no source, with or
   // without a level. The route gives what the Pipeline gave, with its
@@ -315,7 +361,7 @@ describe('Human Confidence example /passive route', () => {
       const cloud = cloudAnswering({ json: () => ({ derived }) });
       const response = fakeResponse();
       await routesWith(cloud).passive(visitor(), response);
-      expect(JSON.parse(response.body)).toEqual(answerOf(null, level,
+      expect(readOf(response)).toEqual(answerOf(null, level,
         { source: reason, humanConfidence: level === null ? reason : null }));
     });
 
@@ -330,7 +376,7 @@ describe('Human Confidence example /passive route', () => {
     const response = fakeResponse();
     await routesWith(cloud, '').passive(visitor(), response);
     expect(PASSIVE_NEEDS_LICENSE).toEqual(expect.any(String));
-    expect(JSON.parse(response.body)).toEqual(answerOf(null, null, {
+    expect(readOf(response)).toEqual(answerOf(null, null, {
       source: PASSIVE_NEEDS_LICENSE, humanConfidence: PASSIVE_NEEDS_LICENSE
     }));
     expect(cloud.calls).toHaveLength(0);
@@ -347,7 +393,7 @@ describe('Human Confidence example /passive route', () => {
       const response = fakeResponse();
       const logged = await errorsLoggedBy(() =>
         routesWith(cloud).passive(visitor(), response));
-      expect(JSON.parse(response.body)).toEqual({ error: READ_FAILED });
+      expect(readOf(response)).toEqual({ error: READ_FAILED });
       expect(logged.join('\n')).toContain('403');
     });
 
@@ -370,11 +416,12 @@ describe('Human Confidence example /passive route', () => {
           ? routes.passive(visitor(), response)
           : routes.humanConfidence(visitor(), SEALED, 'aPage', response));
 
-      expect(JSON.parse(response.body)).toEqual(route === 'humanconfidence'
-        ? { error: READ_FAILED, humanConfidence: 'Medium', action: ACTIONS.Medium }
-        : { error: READ_FAILED });
+      expect(route === 'check' ? JSON.parse(response.body) : readOf(response))
+        .toEqual(route === 'humanconfidence'
+          ? { error: READ_FAILED, humanConfidence: 'Medium', action: ACTIONS.Medium }
+          : { error: READ_FAILED });
       expect(logged.length).toBeGreaterThan(0);
-      const text = response.body + '\n' + logged.join('\n');
+      const text = [response.body].concat(logged, serverLog).join('\n');
       expect(parts.filter((part) => text.includes(part))).toEqual([]);
     });
 });
@@ -444,8 +491,7 @@ describe('Human Confidence example /humanconfidence route', () => {
     const response = fakeResponse();
     await routes.humanConfidence(visitor(), SEALED, page.page, response);
 
-    expect(response.status).toBe(200);
-    expect(JSON.parse(response.body)).toEqual(answerOf(source, 'High'));
+    expect(readOf(response)).toEqual(answerOf(source, 'High'));
     // Redeemed in the Pipeline's own JSON call, with the License Key and
     // the page's transaction, and through nothing else.
     expect(cloud.calls).toHaveLength(1);
@@ -454,6 +500,19 @@ describe('Human Confidence example /humanconfidence route', () => {
       humanconfidence: SEALED, transaction: page.transaction, license: LICENSE
     });
     expect(cloud.calls[0].content.humanconfidencepage).toBeUndefined();
+  });
+
+  test('a sealed result sent again for the same page is Medium with no ' +
+    'source, and is not sent to the cloud again', async () => {
+    const page = {};
+    const cloud = cloudAnswering({ json: redeeming(() => page.transaction) });
+    const routes = routesWith(cloud);
+    Object.assign(page, newPage(routes));
+    await routes.humanConfidence(visitor(), SEALED, page.page, fakeResponse());
+    const second = fakeResponse();
+    await routes.humanConfidence(visitor(), SEALED, page.page, second);
+    expect(readOf(second)).toEqual(notRedeemed(ALREADY_SENT));
+    expect(cloud.calls).toHaveLength(1);
   });
 
   test.each([
@@ -471,33 +530,23 @@ describe('Human Confidence example /humanconfidence route', () => {
       const response = fakeResponse();
       await routes.humanConfidence(visitor(), sealed,
         withPage ? newPage(routes).page : '', response);
-      expect(JSON.parse(response.body)).toEqual(notRedeemed(NOTHING_TO_REDEEM));
+      expect(readOf(response)).toEqual(notRedeemed(NOTHING_TO_REDEEM));
       expect(cloud.calls).toHaveLength(0);
     });
 
-  test('decides and logs what it would do for each level before it ' +
-    'answers', async () => {
-    for (const level of ['High', 'Medium', 'Low']) {
-      const cloud = cloudAnswering({
-        json: () => ({
-          derived: { humanconfidence: level, humanconfidencesource: 'Active' }
-        })
-      });
-      const routes = routesWith(cloud);
-      const response = fakeResponse();
-      const logged = [];
-      const spy = jest.spyOn(console, 'log')
-        .mockImplementation((...items) => logged.push(items.join(' ')));
-      try {
-        await routes.humanConfidence(visitor(), SEALED, newPage(routes).page,
-          response);
-      } finally {
-        spy.mockRestore();
-      }
-      expect(JSON.parse(response.body).action).toBe(ACTIONS[level]);
-      expect(logged.join('\n')).toContain(level + ', so the server would ' +
-        ACTIONS[level] + '.');
-    }
+  test.each(['High', 'Medium', 'Low'])('logs what it would do for %s, and ' +
+    'the page gets neither', async (level) => {
+    const cloud = cloudAnswering({
+      json: () => ({
+        derived: { humanconfidence: level, humanconfidencesource: 'Active' }
+      })
+    });
+    const routes = routesWith(cloud);
+    const response = fakeResponse();
+    await routes.humanConfidence(visitor(), SEALED, newPage(routes).page,
+      response);
+    expect(readOf(response)).toEqual(answerOf('Active', level));
+    expect(readOf(response).action).toBe(ACTIONS[level]);
   });
 
   test('a sealed result the cloud does not redeem is Medium with no source',
@@ -507,7 +556,7 @@ describe('Human Confidence example /humanconfidence route', () => {
       const response = fakeResponse();
       await routes.humanConfidence(visitor(), SEALED, newPage(routes).page,
         response);
-      expect(JSON.parse(response.body)).toEqual(notRedeemed(EXPIRED));
+      expect(readOf(response)).toEqual(notRedeemed(EXPIRED));
       expect(cloud.calls[0].content.humanconfidence).toBe(SEALED);
     });
 
@@ -517,7 +566,7 @@ describe('Human Confidence example /humanconfidence route', () => {
     const response = fakeResponse();
     await routesWith(cloud).humanConfidence(visitor(), SEALED, 'notAPage',
       response);
-    expect(JSON.parse(response.body))
+    expect(readOf(response))
       .toEqual(notRedeemed(REASONS.noTransaction));
     expect(cloud.calls[0].content.humanconfidence).toBeUndefined();
   });
@@ -535,7 +584,7 @@ describe('Human Confidence example /humanconfidence route', () => {
     const response = fakeResponse();
     await routes.humanConfidence(visitor(), SEALED, newPage(routes).page,
       response);
-    expect(JSON.parse(response.body))
+    expect(readOf(response))
       .toEqual(notRedeemed(REASONS.noLicenseKey));
     expect(cloud.calls[0].content.humanconfidence).toBeUndefined();
     expect(cloud.calls[0].content.license).toBeUndefined();
@@ -556,7 +605,7 @@ describe('Human Confidence example /humanconfidence route', () => {
     const routes = routesWith(cloud);
     const response = fakeResponse();
     await routes.humanConfidence(visitor(), SEALED, 'notAPage', response);
-    const answer = JSON.parse(response.body);
+    const answer = readOf(response);
     expect(answer.humanConfidence).toBe('Medium');
     expect(answer.action).toBe(ACTIONS.Medium);
     expect(JSON.stringify(answer)).not.toContain('ALF85FX');
@@ -573,7 +622,7 @@ describe('Human Confidence example /humanconfidence route', () => {
     const response = fakeResponse();
     await errorsLoggedBy(() => routes.humanConfidence(visitor(), SEALED,
       newPage(routes).page, response));
-    expect(JSON.parse(response.body))
+    expect(readOf(response))
       .toEqual(notRedeemed(REASONS.requestFailed));
   });
 });
@@ -628,7 +677,9 @@ async function runPage (routes, derived) {
     } else {
       throw new Error('the page asked for ' + url);
     }
-    return { json: () => Promise.resolve(JSON.parse(response.body)) };
+    return url === 'check'
+      ? { json: () => Promise.resolve(JSON.parse(response.body)) }
+      : { ok: response.status < 300, status: response.status };
   })());
 
   const window = {};
@@ -687,12 +738,18 @@ describe('Human Confidence example page', () => {
       call.content.humanconfidence === SEALED);
     expect(redeeming).toHaveLength(1);
     expect(redeeming[0].content).toMatchObject({ license: LICENSE });
-    expect(shown['server-source']).toBe('Active');
-    expect(shown['server-level']).toBe('High');
-    expect(shown['server-action']).toBe(ACTIONS.High);
-    expect(shown['passive-source']).toBe('Passive');
-    expect(shown['passive-level']).toBe('Low');
-    expect(shown['passive-action']).toBe(ACTIONS.Low);
+    expect(reads()).toEqual(expect.arrayContaining([
+      { step: 'humanconfidence', ...answerOf('Active', 'High') },
+      { step: 'passive', ...answerOf('Passive', 'Low') }
+    ]));
+    // The page shows only that the server read them, and never a level.
+    expect(shown['server-source']).toBe('read on the server');
+    expect(shown['server-level']).toBe('in the server log');
+    expect(shown['passive-level']).toBe('in the server log');
+    expect(Object.values(shown).join(' ')).not.toMatch(/High|Low|Medium/);
+    for (const action of Object.values(ACTIONS)) {
+      expect(Object.values(shown).join(' ')).not.toContain(action);
+    }
   });
 
   test('sends an empty humanconfidence and its page id when the client ' +
@@ -704,17 +761,26 @@ describe('Human Confidence example page', () => {
     ]);
   });
 
-  test('with no License Key shows why for each step, and reads no level ' +
+  test('with no License Key logs why for each step, and reads no level ' +
     'from a call with the Resource Key alone', async () => {
     const cloud = cloudFor('Active');
     const { posted, shown } = await runPage(routesWith(cloud, ''),
       { humanconfidence: SEALED, humanconfidencesource: 'Active' });
 
     expect(posted).toHaveLength(1);
-    expect(shown['passive-source']).toBe(PASSIVE_NEEDS_LICENSE);
-    expect(shown['passive-level']).toBe(PASSIVE_NEEDS_LICENSE);
-    expect(shown['server-source']).toBe(REASONS.noLicenseKey);
-    expect(shown['server-level']).toBe('Medium');
+    expect(reads()).toEqual(expect.arrayContaining([
+      {
+        step: 'passive',
+        ...answerOf(null, null, {
+          source: PASSIVE_NEEDS_LICENSE, humanConfidence: PASSIVE_NEEDS_LICENSE
+        })
+      },
+      {
+        step: 'humanconfidence',
+        ...answerOf(null, 'Medium', { source: REASONS.noLicenseKey })
+      }
+    ]));
+    expect(Object.values(shown).join(' ')).not.toMatch(/High|Low|Medium/);
     expect(cloud.calls.every((call) =>
       call.content.humanconfidence === undefined)).toBe(true);
   });
@@ -788,7 +854,8 @@ describe('Human Confidence example redirects', () => {
   const routes = () => demoRoutes({
     resource: RESOURCE,
     license: LICENSE,
-    api: 'http://127.0.0.1:' + redirecting.address().port + '/api/v4/'
+    api: 'http://127.0.0.1:' + redirecting.address().port + '/api/v4/',
+    log
   });
 
   /**
@@ -796,18 +863,18 @@ describe('Human Confidence example redirects', () => {
    * endpoint and the status, neither holds a key, and the second server
    * was never asked.
    *
-   * @param {string} body the body the page received
+   * @param {object} read what the route read
    * @param {Array<string>} logged what the server logged
    * @param {string} endpoint the endpoint that redirected
    * @param {number} status the redirect's status code
    */
-  const expectRefused = (body, logged, endpoint, status) => {
-    expect(JSON.parse(body)).toEqual({ error: READ_FAILED });
-    const text = logged.join('\n');
+  const expectRefused = (read, logged, endpoint, status) => {
+    expect(read).toEqual({ error: READ_FAILED });
+    const text = logged.concat(serverLog).join('\n');
     expect(text).toContain(endpoint);
     expect(text).toContain(String(status));
     for (const key of [LICENSE, RESOURCE]) {
-      expect(body + text).not.toContain(key);
+      expect(text).not.toContain(key);
     }
     expect(targetRequests).toBe(0);
   };
@@ -817,7 +884,8 @@ describe('Human Confidence example redirects', () => {
     redirectedPath = 'accessibleproperties';
     const response = fakeResponse();
     const logged = await errorsLoggedBy(() => routes().check(response));
-    expectRefused(response.body, logged, 'accessibleproperties', status);
+    expectRefused(JSON.parse(response.body), logged, 'accessibleproperties',
+      status);
   });
 
   test.each([302, 307])('/passive stops at a %i', async (status) => {
@@ -826,7 +894,7 @@ describe('Human Confidence example redirects', () => {
     const response = fakeResponse();
     const logged = await errorsLoggedBy(() =>
       routes().passive(visitor(), response));
-    expectRefused(response.body, logged, '.json', status);
+    expectRefused(readOf(response), logged, '.json', status);
   });
 
   test.each([302, 307])('/humanconfidence stops at a %i', async (status) => {
@@ -836,9 +904,9 @@ describe('Human Confidence example redirects', () => {
     const response = fakeResponse();
     const logged = await errorsLoggedBy(() => demo.humanConfidence(visitor(),
       SEALED, demo.page().page, response));
-    expect(JSON.parse(response.body)).toEqual(answerOf(null, 'Medium',
+    expect(readOf(response)).toEqual(answerOf(null, 'Medium',
       { source: REASONS.requestFailed }));
-    const text = logged.join('\n');
+    const text = logged.concat(serverLog).join('\n');
     expect(text).toContain('.json');
     expect(text).toContain(String(status));
     for (const secret of [LICENSE, RESOURCE, SEALED]) {
@@ -851,20 +919,6 @@ describe('Human Confidence example redirects', () => {
 // The example reads its settings from the environment when it starts, so
 // each case starts it as its own process.
 describe('Human Confidence example as a process', () => {
-  /**
-   * A port nothing is listening on.
-   *
-   * @returns {Promise<number>} the port
-   */
-  const freePort = () => new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', () => {
-      const port = probe.address().port;
-      probe.close(() => resolve(port));
-    });
-  });
-
   /**
    * The body of one GET request.
    *
@@ -890,29 +944,16 @@ describe('Human Confidence example as a process', () => {
   const pageServedWith = async (endpointVariables) => {
     const environment = Object.assign({}, process.env);
     delete environment._51DEGREES_CLOUD_ENDPOINT;
-    const port = await freePort();
-    const child = spawn(process.execPath, [SERVER], {
+    const child = spawn(process.execPath, [...nodeOptions, SERVER], {
       env: Object.assign(environment, endpointVariables, {
         _51DEGREES_RESOURCE_KEY: RESOURCE,
         _51DEGREES_LICENSE_KEY: LICENSE,
-        _51DEGREES_EXAMPLE_HTTP_PORTS: String(port)
+        ...portVariables
       }),
-      stdio: ['ignore', 'pipe', 'ignore']
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc']
     });
     try {
-      await new Promise((resolve, reject) => {
-        let output = '';
-        child.stdout.on('data', (chunk) => {
-          output += chunk;
-          if (output.includes('Human Confidence demo on')) {
-            resolve();
-          }
-        });
-        child.once('error', reject);
-        child.once('exit', (code) =>
-          reject(new Error('the example stopped with code ' + code)));
-      });
-      return await get('http://127.0.0.1:' + port + '/');
+      return await get('http://127.0.0.1:' + await portOf(child) + '/');
     } finally {
       child.kill();
     }
@@ -941,6 +982,32 @@ describe('Human Confidence example as a process', () => {
       expect(page).toMatch(/var PAGE = "[\w-]{16,}";/);
       expect(page).not.toContain(LICENSE);
     }, 30000);
+
+  test('with no License Key it says where to ask for one', async () => {
+    const environment = Object.assign({}, process.env);
+    delete environment._51DEGREES_CLOUD_ENDPOINT;
+    delete environment._51DEGREES_LICENSE_KEY;
+    const child = spawn(process.execPath, [SERVER], {
+      env: Object.assign(environment, {
+        _51DEGREES_RESOURCE_KEY: RESOURCE,
+        ...portVariables
+      }),
+      stdio: ['ignore', 'pipe', 'pipe']
+    });
+    let output;
+    try {
+      output = await outputWith(child, 'Human Confidence demo on');
+    } finally {
+      child.kill();
+    }
+    const line = output.split(/\r?\n/)
+      .find((text) => text.startsWith('No _51DEGREES_LICENSE_KEY set.'));
+    expect(line).toMatch(new RegExp(
+      'Contact us for a License Key at https://51degrees\\.com/contact-us' +
+      '\\?utm_source=code&utm_medium=example&utm_campaign=51degrees-node' +
+      '&utm_content=fiftyone\\.pipeline\\.cloudrequestengine-examples-' +
+      'human-confidence-web-server\\.js&utm_term=license-key-required$'));
+  }, 30000);
 
   test('with no resource key it ends cleanly and says how to get one',
     () => {

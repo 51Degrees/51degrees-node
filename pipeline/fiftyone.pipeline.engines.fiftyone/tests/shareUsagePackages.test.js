@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -26,7 +26,8 @@
 
 const http = require('http');
 const zlib = require('zlib');
-const { PipelineBuilder, FlowElement } = require('fiftyone.pipeline.core');
+const { PipelineBuilder, FlowElement, BasicListEvidenceKeyFilter } =
+  require('fiftyone.pipeline.core');
 const ShareUsage = require('../shareUsage');
 
 // The longest to wait for the element to send what it queued.
@@ -73,7 +74,7 @@ afterEach(done => {
 
 // Shares one request through a Pipeline of the elements given and usage
 // sharing, and gives the message the receiver got.
-const messageFor = async (elements) => {
+const messageFor = async (elements, evidence = {}) => {
   const builder = new PipelineBuilder();
   for (const element of elements) {
     builder.add(element);
@@ -86,6 +87,7 @@ const messageFor = async (elements) => {
     .build();
   const flowData = pipeline.createFlowData();
   flowData.evidence.add('header.user-agent', 'agent value');
+  flowData.evidence.addObject(evidence);
   await flowData.process();
   const end = Date.now() + SEND_TIMEOUT_MS;
   while (received.length === 0 && Date.now() < end) {
@@ -118,6 +120,26 @@ test('an element of the application adds no package', async () => {
   const packages = packagesIn(await messageFor([new Application()]));
 
   expect(packages.slice().sort()).toEqual(EXPECTED.slice().sort());
+}, SEND_TIMEOUT_MS + 5000);
+
+test('elements that share a data key are all in the record', async () => {
+  // Each accepts a parameter that is shared only because an element does.
+  class First extends FlowElement {}
+  class Second extends FlowElement {}
+  const options = (key) => ({
+    dataKey: 'same',
+    evidenceKeyFilter: new BasicListEvidenceKeyFilter([key]),
+    processInternal: () => {}
+  });
+  const message = await messageFor(
+    [new First(options('query.one')), new Second(options('query.two'))],
+    { 'query.one': 'value 1', 'query.two': 'value 2', 'query.three': 'value 3' });
+
+  expect(message.match(/<FlowElement>(First|Second)</g))
+    .toEqual(['<FlowElement>First<', '<FlowElement>Second<']);
+  expect(message).toContain('value 1');
+  expect(message).toContain('value 2');
+  expect(message).not.toContain('value 3');
 }, SEND_TIMEOUT_MS + 5000);
 
 test('the Package elements come after the FlowElement elements', async () => {

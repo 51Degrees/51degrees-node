@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -222,6 +222,13 @@ const server = http.createServer(async (req, res) => {
         browserVersion: getValueHelper(flowData, 'browserversion')
       })
     );
+  }).catch(function (error) {
+    // Processing failed, or the answer couldn't be built.
+    console.error(error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
   });
 });
 

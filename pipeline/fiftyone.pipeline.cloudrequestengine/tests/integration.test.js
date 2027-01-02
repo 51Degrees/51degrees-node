@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,7 +22,9 @@
 
 const path = require('path');
 const CloudRequestEngine = require('../cloudRequestEngine');
+const RequestClient = require('../requestClient');
 const keys = require('./liveCloudKeys');
+const needs = require('../../fiftyone.pipeline.engines/tests/needs');
 
 // CloudEngine does not use relative path to import module so update the module
 // lookups path here via setting of NODE_PATH environment variable.
@@ -39,22 +41,74 @@ const CloudEngine = require(cloudEnginePath);
 // engine built on the installed copy.
 const { PipelineBuilder } = require('fiftyone.pipeline.core');
 
-// These tests call the live cloud service, so each fails rather than
-// skips when no resource key is set.
+// These tests call the live cloud service, so each is skipped
+// when no resource key is set.
 const myResourceKey = keys.findKey(keys.RESOURCE_KEY_NAME);
 
+// These tests check what the service answers, not how fast, so they wait
+// longer than the Cloud Request Engine's 2 second default, which is the one
+// customers get. Each engine below is given the limit.
+const { SECONDS: cloudTimeoutSeconds } = require('./liveCloud');
+
+// A call waits for the two discovery requests, made together, and then for
+// its own. The longest test makes two calls, so it can wait for four time
+// limits in turn. The time limit of a test has to be longer than that, or it
+// would stop a slow request before the engine does.
+jest.setTimeout((4 * cloudTimeoutSeconds + 15) * 1000);
+
+// What each request of this file asked for, how it ended, and how long it took.
+// A line reads "started" until the request ends, so one that never does shows.
+const requestTimes = [];
+
 /**
- * Fails with the message for a missing key when no key is set.
+ * Notes how long a request takes to be answered in full or to fail.
  *
- * @param {string} product the product the key has to carry
- * @param {string} asksFor what the test asks the cloud service for
+ * @param {string} method the HTTP method
+ * @param {string} url the URL, whose query and resource key are left out
+ * @param {Function} send sends the request and returns its promise
+ * @returns {Promise<string>} the promise of the request
  */
-const requireKey = function (product, asksFor) {
-  if (!myResourceKey) {
-    throw new Error(keys.noKeyMessage(keys.RESOURCE_KEY_NAME, product,
-      asksFor));
-  }
+const timed = function (method, url, send) {
+  const started = performance.now();
+  // The address without its query, with the resource key as <key>.
+  const asked = url.split(myResourceKey).join('<key>').split('?')[0];
+  const line = requestTimes.push(`${method} ${asked} started`) - 1;
+  const note = (outcome) => {
+    const seconds = ((performance.now() - started) / 1000).toFixed(3);
+    requestTimes[line] = `${method} ${asked} ${outcome} in ${seconds} seconds`;
+  };
+  // A failure is noted by its code.
+  const reason = (error) => (error && (error.statusCode ||
+    (error.cause && error.cause.code) || error.name)) || 'no reason given';
+  const request = send();
+  request.then(() => note('answered'),
+    (error) => note(`failed (${reason(error)})`));
+  return request;
 };
+
+/**
+ * The client the engine uses, which also notes the time of each request, so
+ * the time limit can be compared with what the service does on each system.
+ */
+class TimedRequestClient extends RequestClient {
+  get (url, ...rest) {
+    return timed('GET', url, () => super.get(url, ...rest));
+  }
+
+  post (url, ...rest) {
+    return timed('POST', url, () => super.post(url, ...rest));
+  }
+}
+
+afterAll(() => {
+  if (requestTimes.length > 0) {
+    console.log(requestTimes.join('\n'));
+  }
+});
+
+const needsDevice = needs.resourceKey(keys.RESOURCE_KEY_NAME, 'device');
+const needsDid = needs.resourceKey(keys.RESOURCE_KEY_NAME, 'FODid',
+  'CloudV5FODiD');
 
 /**
  * Verify that cloud engine returns isMobile property in response.
@@ -62,10 +116,11 @@ const requireKey = function (product, asksFor) {
  * so any problems with that service could affect the result
  * of this test.
  */
-test('valid response', async () => {
-  requireKey('device', 'the IsMobile property of a User-Agent');
+needs.test(needsDevice, 'valid response', async () => {
   const cloud = new CloudRequestEngine({
-    resourceKey: myResourceKey
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
   });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
@@ -87,10 +142,12 @@ test('valid response', async () => {
  * so any problems with that service could affect the result
  * of this test.
  */
-test('post with sequence evidence', async () => {
-  requireKey('device', 'device detection with sequence evidence');
-
-  const cloud = new CloudRequestEngine({ resourceKey: myResourceKey });
+needs.test(needsDevice, 'post with sequence evidence', async () => {
+  const cloud = new CloudRequestEngine({
+    resourceKey: myResourceKey,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
+  });
   const engine = new CloudEngine();
   engine.dataKey = 'device';
   const pipeline = new PipelineBuilder()
@@ -121,7 +178,9 @@ test('post with sequence evidence', async () => {
 const serverCall = async (requestedProperties, pageValues) => {
   const cloud = new CloudRequestEngine({
     resourceKey: myResourceKey,
-    requestedProperties
+    requestedProperties,
+    timeoutSeconds: cloudTimeoutSeconds,
+    requestClient: new TimedRequestClient()
   });
   const pipeline = new PipelineBuilder()
     .add(cloud)
@@ -158,9 +217,7 @@ const serverCall = async (requestedProperties, pageValues) => {
  * as 51D_BTDone. This is an integration test that uses the live cloud
  * service.
  */
-test('51Did on the call that carries the browser test answers', async () => {
-  requireKey('FODid', 'FODiD.IdProbGlobal for the standard usage, which ' +
-    'also needs the CloudV5FODiD product');
+needs.test(needsDid, '51Did on the call that carries the browser test answers', async () => {
   const first = await serverCall(['FODiD.IdProbGlobal']);
   const sealed = first.derived && first.derived.humanconfidence;
   if (typeof sealed !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(sealed)) {

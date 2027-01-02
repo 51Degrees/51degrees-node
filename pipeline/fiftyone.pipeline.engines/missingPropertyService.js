@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -37,7 +37,9 @@ const listed = function (properties, key) {
   if (!properties || typeof key !== 'string') {
     return undefined;
   }
-  if (properties[key] !== undefined) {
+  // A name every object has, such as constructor, is not a Property.
+  if (Object.prototype.hasOwnProperty.call(properties, key) &&
+    properties[key] !== undefined) {
     return properties[key];
   }
   const lower = key.toLowerCase();

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -137,108 +137,50 @@ describe('the letter case work of a read with the native engine', () => {
     });
 });
 
-// Finds nothing for a key not found as given, as every read did before letter
-// case was ignored, so the read before and after can be timed in the same
-// job.
-class ReadByKeyOnly extends SwigData {
-  getInternalIgnoringCase (key) {
-    return undefined;
+// Counts the calls that fold or compare letter case while work runs.
+const letterCaseCalls = (work) => {
+  let calls = 0;
+  const spies = ['toLowerCase', 'toUpperCase', 'toLocaleLowerCase',
+    'toLocaleUpperCase', 'localeCompare'].map((name) => {
+    const original = String.prototype[name];
+    return jest.spyOn(String.prototype, name)
+      .mockImplementation(function (...args) {
+        calls++;
+        return original.apply(this, args);
+      });
+  });
+  try {
+    work();
+  } finally {
+    spies.forEach((spy) => spy.mockRestore());
   }
-}
+  return calls;
+};
 
-// A measurement takes a few seconds, and one over the allowance is taken
-// again, so the test gets more than the ten seconds setup.js gives.
-const timingTestTimeoutMilliseconds = 120000;
-
-// Backstop for a read made slower in a way the count above cannot see, such
-// as letter case folded inside getInternal rather than in the second look.
-describe('the time of a read with the native engine', () => {
-  test('a read by name is no slower than it was', async () => {
-    const timedReads = 2000;
-    const pairs = 10;
-    const roundsPerPair = 20;
-    // The most the read may cost over the read it replaced, as a ratio. Two
-    // reads of the same code measure within 1.04 of each other on every
-    // runner. Folding letter case inside getInternal measures over 1.05 on
-    // every runner but macOS, where it can measure 1.03, and the count above
-    // is the exact check.
-    const allowedRatio = 1.05;
-    const engine = build(['IsMobile', 'BrowserName', 'PlatformName']);
-    const swigResults = (await processed(engine)).device.swigResults;
-    const timeOf = (data, key) => {
-      for (let i = 0; i < timedReads; i++) {
-        data.get(key);
-      }
-      const start = process.hrtime.bigint();
-      for (let i = 0; i < timedReads; i++) {
-        data.get(key);
-      }
-      return Number(process.hrtime.bigint() - start) / timedReads;
-    };
-    const middleOf = (values) => {
-      const sorted = [...values].sort((a, b) => a - b);
-      return sorted[Math.floor(sorted.length / 2)];
-    };
-    // Both reads are timed one after the other inside each round and that
-    // round keeps its own ratio, so a runner that speeds up or slows down
-    // between rounds moves both times together. Which goes first changes each
-    // round. Each pair is built fresh because the engine can settle on a
-    // faster shape for one object in a process, which has nothing to do with
-    // the code. The middle of the rounds decides a measurement.
-    const measure = () => {
-      const beforeTimes = [];
-      const afterTimes = [];
-      const ratios = [];
-      let last;
-      for (let pair = 0; pair < pairs; pair++) {
-        const before = new ReadByKeyOnly({ flowElement: engine, swigResults });
-        const after = new SwigData({ flowElement: engine, swigResults });
-        last = after;
-        for (let round = 0; round < roundsPerPair; round++) {
-          let beforeTime;
-          let afterTime;
-          if (round % 2 === 0) {
-            beforeTime = timeOf(before, 'ismobile');
-            afterTime = timeOf(after, 'ismobile');
-          } else {
-            afterTime = timeOf(after, 'ismobile');
-            beforeTime = timeOf(before, 'ismobile');
-          }
-          beforeTimes.push(beforeTime);
-          afterTimes.push(afterTime);
-          ratios.push(afterTime / beforeTime);
+// A read made slower in a way the count above cannot see, such as letter case
+// folded inside getInternal rather than in the second look, shows in what the
+// read calls. That is the same on every runner, as the time of a read is not.
+describe('the work of a read with the native engine', () => {
+  test('a read by name folds no letter case and asks the engine once',
+    async () => {
+      const engine = build(['IsMobile', 'BrowserName', 'PlatformName']);
+      const swigResults = (await processed(engine)).device.swigResults;
+      const asked = [];
+      const counted = new Proxy(swigResults, {
+        get: (target, name) => {
+          const member = target[name];
+          return typeof member !== 'function'
+            ? member
+            : (...args) => {
+                asked.push(name);
+                return member.apply(target, args);
+              };
         }
-      }
-      return {
-        before: middleOf(beforeTimes),
-        after: middleOf(afterTimes),
-        ratio: middleOf(ratios),
-        lowest: Math.min(...ratios),
-        highest: Math.max(...ratios),
-        mixedCase: timeOf(last, 'IsMobile')
-      };
-    };
-    // A whole measurement can land in a slow patch, so one over the allowance
-    // is taken again and the better of the two decides it. A read that really
-    // is slower is slower in both.
-    let result = measure();
-    let measurements = 1;
-    if (result.ratio > allowedRatio) {
-      const again = measure();
-      measurements = 2;
-      if (again.ratio < result.ratio) {
-        result = again;
-      }
-    }
-    console.log(
-      `Read of ismobile, the middle of ${pairs * roundsPerPair} rounds of ` +
-      `${timedReads} reads, each round timing a before and an after side by ` +
-      `side, before ${result.before.toFixed(0)} ns, after ` +
-      `${result.after.toFixed(0)} ns, middle ratio ${result.ratio.toFixed(3)}, ` +
-      `the rounds ranging from ${result.lowest.toFixed(3)} to ` +
-      `${result.highest.toFixed(3)}, from ${measurements} measurement` +
-      `${measurements === 1 ? '' : 's'}. A read of IsMobile, which found ` +
-      `nothing before, ${result.mixedCase.toFixed(0)} ns.`);
-    expect(result.ratio).toBeLessThanOrEqual(allowedRatio);
-  }, timingTestTimeoutMilliseconds);
+      });
+      const data = new SwigData({ flowElement: engine, swigResults: counted });
+      expect(letterCaseCalls(() => data.get('ismobile'))).toBe(0);
+      expect(asked).toEqual(['getValueAsBool']);
+      // The count does see the letter case a second look folds.
+      expect(letterCaseCalls(() => data.get('IsMobile'))).toBeGreaterThan(0);
+    });
 });

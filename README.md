@@ -6,6 +6,8 @@
 
 Our User-Agent parser for Node.js supports Device Detection, browser detection, mobile detection, and crawler detection on-premise or in the cloud. IP Intelligence adds IP geolocation, including IP to country data.
 
+An alternative to MaxMind, IP2Location, IPinfo, DB-IP and Digital Element.
+
 It reads User-Agent and User-Agent Client Hints, HTTP request headers that carry browser and device information. For cloud bot detection, Human Confidence reports confidence that a person is viewing the page.
 
 ## Install
@@ -116,7 +118,8 @@ npm run tsc
 
 The tests that use the cloud need a Resource Key, which is read from the
 `_51DEGREES_RESOURCE_KEY_BESPOKE` environment variable. See each folder's readme for
-the keys and data files its tests use. The Human Confidence tests that call
+the keys and data files its tests use. A test is skipped, and says what it needs, where
+its key, or a data file that comes with a license, is missing. The Human Confidence tests that call
 the staging cloud read CI-only names, so `npm run integration-test` leaves
 them out, as the
 [cloud request engine's readme](pipeline/fiftyone.pipeline.cloudrequestengine/readme.md#tests)
@@ -127,7 +130,9 @@ says.
 The wrappers are generated and must not be edited by hand. Use SWIG 4.5.0
 (https://www.swig.org), and run the commands below. The `swig` folder
 holds copies of SWIG's runtime files and fragments that SWIG reads ahead of
-its own, changed so the wrappers build with no compiler warning.
+its own. The copies are changed so the wrappers build with no compiler
+warning, each module keeps its types to itself, and more than one thread can
+load a module. Keep those changes when you move to a newer SWIG.
 
 ```
 cd device-detection/fiftyone.devicedetection.onpremise

@@ -1,8 +1,7 @@
 name: Cloud Human Confidence Tests
 
 # Runs the Human Confidence web example's live tests against the staging
-# cloud service, because the production cloud does not serve
-# HumanConfidenceSource yet. They are the files in
+# cloud service. They are the files in
 # pipeline/fiftyone.pipeline.cloudrequestengine/tests that end
 # .staging.integration.test.js, which the integration-test script leaves
 # out. humanConfidenceWeb checks that a call with a Bespoke key's Resource
@@ -34,6 +33,7 @@ on:
     paths:
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/examples/human-confidence-web/**'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/humanConfidenceLive.js'
+      - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud.js'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloudKeys.js'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/*.staging.integration.test.js'
       - 'pipeline/setup.js'

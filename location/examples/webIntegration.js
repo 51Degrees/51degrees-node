@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -79,6 +79,13 @@ const FIND_OUT_MORE = [
 // paid Resource Key.
 const myResourceKey = process.env._51DEGREES_RESOURCE_KEY ||
   '!!YOUR_RESOURCE_KEY!!';
+// Text as HTML, so that the page shows it as it is.
+const escapeHtml = (text) => String(text)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
 // We need 'server' to be defined here so that, when this example
 // is executed as part of a unit test, the server can be closed
 // once the test is complete.
@@ -166,6 +173,9 @@ if (myResourceKey.substring(0, 2) === '!!') {
     </p>
     `
           : '';
+        // The value of a property, or why there is none, as HTML.
+        const show = (property) =>
+          escapeHtml(ExampleUtils.describeValue(data, property));
         // Print results of client side processing to the page.
         output += `<h2>Example</h2>
 
@@ -177,23 +187,15 @@ if (myResourceKey.substring(0, 2) === '!!') {
     </p>
     <dl>
         <dt><strong>Country</strong></dt>
-        <dv>` + (data && data.country && data.country.hasValue
-            ? data.country.value
-            : ('Unknown (' + (data && data.country ? data.country.noValueMessage : 'no data') + ')')) + `</dv>
+        <dv>` + show('country') + `</dv>
         <dt><strong>State</strong></dt>
-        <dv>` + (data && data.state && data.state.hasValue
-            ? data.state.value
-            : ('Unknown (' + (data && data.state ? data.state.noValueMessage : 'no data') + ')')) + `</dv>          
+        <dv>` + show('state') + `</dv>
         <dt><strong>County</strong></dt>
-        <dv>` + (data && data.county && data.county.hasValue
-            ? data.county.value
-            : ('Unknown (' + (data && data.county ? data.county.noValueMessage : 'no data') + ')')) + `</dv>
+        <dv>` + show('county') + `</dv>
         <dt><strong>Town/City</strong></dt>
-        <dv>` + (data && data.town && data.town.hasValue
-            ? data.town.value
-            : ('Unknown (' + (data && data.town ? data.town.noValueMessage : 'no data') + ')')) + `</dv>
+        <dv>` + show('town') + `</dv>
         <dt><strong>Road</strong></dt>
-        <dv>` + ExampleUtils.describeValue(data, 'road') + `</dv>
+        <dv>` + show('road') + `</dv>
     </dl>
     ` + paidNote + `<p>
         When the button below is clicked, JavaScript running on the client-side 
@@ -266,6 +268,13 @@ if (myResourceKey.substring(0, 2) === '!!') {
 
         res.end(js + output);
       }
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   });
 

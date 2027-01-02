@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -289,9 +289,20 @@ const FIND_OUT_MORE = [
   '\tContact us: https://51degrees.com/contact-us?utm_source=code&utm_medium=example&utm_campaign=51degrees-node&utm_content=fiftyone.pipeline.cloudrequestengine-examples-human-confidence-gate-server.js&utm_term=find-out-more-contact'
 ].join('\n');
 
-const server = createServer(async (req, res) => {
+/**
+ * Answers one request.
+ *
+ * @param {import('http').IncomingMessage} req the request
+ * @param {import('http').ServerResponse} res the response
+ */
+async function respond (req, res) {
+  let path;
+  try {
+    path = new URL(req.url, 'http://localhost').pathname;
+  } catch (error) {
+    return send(res, 400, '');
+  }
   const session = sessionOf(req, res);
-  const path = new URL(req.url, 'http://localhost').pathname;
 
   // The holding page posts the sealed value here.
   if (req.method === 'POST' && path === '/human-check') {
@@ -340,9 +351,19 @@ const server = createServer(async (req, res) => {
       'software, ask us about a data license.');
   }
   send(res, 404, 'Not found');
+}
+
+const server = createServer((req, res) => {
+  respond(req, res).catch((error) => {
+    console.error(error);
+    if (!res.headersSent) res.statusCode = 500;
+    res.end();
+  });
 });
 
-server.listen(PORT, () => {
+// Only the machine the example runs on, at 127.0.0.1 rather than localhost,
+// which can resolve to the IPv6 loopback alone.
+server.listen(PORT, '127.0.0.1', () => {
   console.log(`Open http://localhost:${PORT}/products/1`);
   console.log(FIND_OUT_MORE);
 });

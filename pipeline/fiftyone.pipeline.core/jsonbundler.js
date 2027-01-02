@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -97,6 +97,21 @@ const isWeightedItem = function (item) {
       typeof item.rawweighting === 'number');
 };
 
+// The types of a Property whose value is WKT text, in lower case.
+const wktTypes = ['wkb', 'wkbr', 'wkt', 'wktstring'];
+
+/**
+ * The type a Property's metadata gives, in lower case.
+ *
+ * @param {object} metadata the Property's metadata
+ * @returns {string} the type, or empty text where there is none
+ */
+const typeOf = function (metadata) {
+  const key = Object.keys(metadata).find(
+    (name) => name.toLowerCase() === 'type');
+  return key === undefined ? '' : String(metadata[key]).toLowerCase();
+};
+
 /**
  * A Property's value as the JSON carries it. Each item of a weighted value
  * has the lower-case keys rawweighting and value, and keeps the weight and
@@ -136,6 +151,36 @@ const jsonValue = function (value) {
 // From this sequence number on, no JavaScript properties are listed, so that
 // the JavaScript does not call back to the server without end.
 const MaxJavaScriptSequence = 10;
+
+// The HumanConfidence levels, in lower case.
+const humanConfidenceLevels = ['high', 'medium', 'low'];
+
+/**
+ * Whether a Property is left out of the JSON the page receives. The page
+ * only ever holds a sealed Human Confidence result, which its server
+ * redeems, so derived.humanconfidence is written only where it is a sealed
+ * result, being text that is not blank and not a level once trimmed. A
+ * level, or a HumanConfidenceSource with a value, comes from the server
+ * route, and the visitor could read or change it in the page.
+ * HumanConfidenceSource with no value keeps its reason.
+ *
+ * @param {string} flowElement the element's data key
+ * @param {string} property the Property's name
+ * @param {*} value the value
+ * @returns {boolean} true where the Property is left out
+ */
+const leftOutOfPage = function (flowElement, property, value) {
+  if (flowElement.toLowerCase() !== 'derived') {
+    return false;
+  }
+  const name = property.toLowerCase();
+  if (name === 'humanconfidence') {
+    const text = typeof value === 'string' ? value.trim() : '';
+    return text === '' || humanConfidenceLevels.includes(text.toLowerCase());
+  }
+  return name === 'humanconfidencesource' &&
+    value !== null && value !== undefined;
+};
 
 const elementBlacklist = [
   'jsonbundler', 'javascriptbuilder', 'set-headers', 'cloud', 'shareUsage'
@@ -332,7 +377,7 @@ class JSONBundlerElement extends FlowElement {
           output[flowElement.toLowerCase()][property.toLowerCase() + 'evidenceproperties'] = propertyCache.evidenceProperties[property];
         }
 
-        if (!found) {
+        if (!found || leftOutOfPage(flowElement, property, value)) {
           continue;
         }
 
@@ -341,17 +386,21 @@ class JSONBundlerElement extends FlowElement {
           output[flowElement.toLowerCase()][property.toLowerCase() + 'nullreason'] = nullReason;
         }
 
+        // WKT is an object with the one member, value, under the Property's
+        // name and wkt. The text under the name alone is deprecated.
+        const wktName = property.toLowerCase() + 'wkt';
+        if (value !== null && value !== undefined &&
+          wktTypes.includes(typeOf(properties[property])) &&
+          Object.keys(properties).every(
+            (name) => name.toLowerCase() !== wktName)) {
+          output[flowElement.toLowerCase()][wktName] =
+            typeof value === 'string' ? { value } : value;
+        }
+
         const propertyObject = properties[property];
 
         if (sequence < MaxJavaScriptSequence) {
-          const type =
-            propertyObject[
-              Object.keys(propertyObject).find(
-                (key) => key.toLowerCase() === 'type'
-              )
-            ];
-
-          if (type && type.toLowerCase() === 'javascript') {
+          if (typeOf(propertyObject) === 'javascript') {
             if (value) {
               output.javascriptProperties.push(flowElement.toLowerCase() + '.' + property.toLowerCase());
             }

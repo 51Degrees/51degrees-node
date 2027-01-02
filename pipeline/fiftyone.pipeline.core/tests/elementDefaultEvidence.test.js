@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -66,17 +66,18 @@ test('an element that declares no evidence widens nothing', () => {
 });
 
 /**
- * The JavaScript builder reads the query string, the host and the protocol,
- * and nothing else.
+ * The JavaScript builder accepts the four keys its specification lists, and
+ * nothing else.
  */
 test('the JavaScript builder accepts only what it reads', () => {
   const filter = new JavaScriptBuilderElement({}).evidenceKeyFilter;
-  ['query.a', 'query.session-id', 'query.fod-js-object-name', 'header.host',
+  ['query.fod-js-object-name', 'query.fod-js-enable-cookies', 'header.host',
     'header.protocol', 'Header.Host'].forEach((key) => {
     expect(filter.filterEvidenceKey(key)).toBe(true);
   });
-  ['header.x-test', 'header.x-query', 'header.user-agent', 'cookie.query',
-    'server.client-ip', 'header.query.a'].forEach((key) => {
+  ['query.a', 'query.session-id', 'header.x-test', 'header.x-query',
+    'header.user-agent', 'cookie.query', 'server.client-ip',
+    'header.query.a'].forEach((key) => {
     expect(filter.filterEvidenceKey(key)).toBeFalsy();
   });
 });

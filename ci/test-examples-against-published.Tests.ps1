@@ -2,7 +2,8 @@
 # Tests that ci/test-examples-against-published.ps1 stops when the run would
 # not prove the published packages work. That is a package that is not from
 # the npm registry or not the latest, a data file or release tag that is
-# missing, and a run where no test passed.
+# missing, and a run where no test passed. Also that the TAC file gets the
+# name Enterprise-HashV41.hash only when a test reads that name.
 #
 # The script runs from a copy in a temporary folder, with npm and node
 # replaced by functions that give what each test needs.
@@ -65,9 +66,18 @@ Describe 'ci/test-examples-against-published.ps1' {
         }
         $global:Passed = 3
         $global:Latest = $script:Latest
+        $global:NpmError = 'npm error code E404'
 
         function global:npm {
-            if ($args[0] -eq 'view') { return $global:Latest }
+            if ($args[0] -eq 'view') {
+                if ($args[1] -ne 'fiftyone.pipeline.new') {
+                    $global:LASTEXITCODE = 0
+                    return $global:Latest
+                }
+                Write-Error $global:NpmError -ErrorAction Continue
+                $global:LASTEXITCODE = 1
+                return
+            }
             New-Item -ItemType Directory -Force -Path 'node_modules/fiftyone.pipeline.core' | Out-Null
             Set-Content 'node_modules/fiftyone.pipeline.core/index.js' ''
             @{ packages = @{
@@ -100,7 +110,8 @@ Describe 'ci/test-examples-against-published.ps1' {
     AfterEach {
         Remove-Item -Recurse -Force $script:Work
         Remove-Item Function:\npm, Function:\node
-        Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem
+        Remove-Variable -Scope Global -Name Package, Passed, Latest, NewItem, NpmError
+        Remove-Variable -Scope Global -Name TacLinks -ErrorAction SilentlyContinue
     }
 
     It 'passes when the latest package from npm passes the tests' {
@@ -108,6 +119,28 @@ Describe 'ci/test-examples-against-published.ps1' {
         { Invoke-Script $script:Work } | Should -Not -Throw
         Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.core/examples/example.js" |
             Should -BeTrue
+    }
+
+    It 'leaves out a package that has never been released' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core'
+        { Invoke-Script $script:Work -FromTags } | Should -Not -Throw
+        Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.core/examples" | Should -BeTrue
+        Test-Path "$script:Work/out/run/pipeline/fiftyone.pipeline.new" | Should -BeFalse
+        Get-Content -Raw "$script:Work/out/run/package.json" | Should -Not -Match 'fiftyone.pipeline.new'
+    }
+
+    It 'fails when npm does not have a package that has a release tag' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core', 'fiftyone.pipeline.new'
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*no latest version of fiftyone.pipeline.new*'
+    }
+
+    It 'fails when npm gives another error for a new package' {
+        Add-Assets $script:Work
+        Add-NewPackage 'fiftyone.pipeline.core'
+        $global:NpmError = 'npm error code ETIMEDOUT'
+        { Invoke-Script $script:Work -FromTags } | Should -Throw '*ETIMEDOUT*'
     }
 
     It 'names the data file that is missing' {
@@ -130,6 +163,87 @@ Describe 'ci/test-examples-against-published.ps1' {
         Add-Assets $script:Work
         $global:Passed = 0
         { Invoke-Script $script:Work } | Should -Throw '*No test passed*'
+    }
+
+    BeforeAll {
+        # Adds a package npm does not have, in a repository with a release
+        # tag for each name given.
+        function Add-NewPackage ([string[]]$Tagged) {
+            $repo = "$script:Work/repo"
+            $new = 'pipeline/fiftyone.pipeline.new'
+            New-Item -ItemType Directory -Path "$repo/$new/examples" | Out-Null
+            Set-Content "$repo/$new/examples/example.js" ''
+            ConvertTo-Json -Depth 5 @(
+                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+                @{ Name = 'fiftyone.pipeline.new'; Path = $new; Publish = $true }
+            ) | Set-Content "$repo/ci/packages.json"
+            git init --quiet $repo
+            git -C $repo add --all
+            git -C $repo -c user.name=test -c user.email=test@example.com commit --quiet -m release
+            foreach ($name in $Tagged) {
+                git -C $repo tag "$name/$script:Latest"
+            }
+        }
+
+        # Puts device detection example tests in the checkout, in a folder the
+        # script copies whole, each holding the text given.
+        function Add-DeviceDetectionTests ([string[]]$Contents) {
+            $repo = "$script:Work/repo"
+            $shared = 'device-detection/fiftyone.devicedetection.shared'
+            New-Item -ItemType Directory -Path "$repo/$shared/examples" | Out-Null
+            for ($i = 0; $i -lt $Contents.Count; $i++) {
+                Set-Content "$repo/$shared/examples/example$i.test.js" $Contents[$i]
+            }
+            ConvertTo-Json -Depth 5 @(
+                @{ Name = 'fiftyone.pipeline.core'; Path = 'pipeline/fiftyone.pipeline.core'; Publish = $true },
+                @{ Name = 'fiftyone.devicedetection.shared'; Path = $shared; Publish = $false }
+            ) | Set-Content "$repo/ci/packages.json"
+        }
+
+        # How many times the TAC file was linked under the name given.
+        function Get-TacLinks ([string]$Name) {
+            $count = 0
+            foreach ($call in @($global:TacLinks)) {
+                if ($call.Path -like "*/cxx/data/device-detection/$Name") { $count++ }
+            }
+            return $count
+        }
+    }
+
+    It 'links the TAC file as Enterprise-HashV41.hash too when a test reads that name' {
+        Add-Assets $script:Work
+        Add-DeviceDetectionTests "const a = 'TAC-HashV41.hash';",
+            "const b = path.join(DATA, 'Enterprise-HashV41.hash');", "const c = 1;"
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 1
+    }
+
+    It 'links the TAC file under its own name only when no test reads Enterprise-HashV41.hash' {
+        Add-Assets $script:Work
+        Add-DeviceDetectionTests "const a = 'TAC-HashV41.hash';", "const b = 2;", "const c = 1;"
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 0
+    }
+
+    It 'links the TAC file under its own name only when there are no device detection tests' {
+        Add-Assets $script:Work
+        $global:TacLinks = [System.Collections.Generic.List[object]]::new()
+        Mock New-Item -ParameterFilter { $ItemType -eq 'SymbolicLink' } {
+            $global:TacLinks.Add(@{ Path = "$Path"; Target = "$Target" })
+        }
+        { Invoke-Script $script:Work } | Should -Not -Throw
+        Get-TacLinks 'TAC-HashV41.hash' | Should -Be 1
+        Get-TacLinks 'Enterprise-HashV41.hash' | Should -Be 0
     }
 
     It 'copies the examples'' shared helpers from the release tag beside them' {

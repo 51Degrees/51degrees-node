@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -44,6 +44,7 @@ class Languages {
    *
    * @param {string} locale locale code for the language e.g. 'en_GB', 'fr_FR'
    * @param {Translator} translator translator for the language
+   * @throws {Error} when the locale or the translator is missing
    */
   addLanguage (locale, translator) {
     if (locale === null || locale === undefined || translator === null ||

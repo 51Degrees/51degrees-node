@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -28,6 +28,8 @@
 // Find out more section.
 
 const childProcess = require('child_process');
+const { limitChild } =
+  require('../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud');
 
 const TIMEOUT_MS = 60000;
 // The name the examples read their resource key from, and the name the
@@ -86,10 +88,16 @@ const expectFindOutMore = (file, lines) => {
   expect(tagged.filter((line) => !line.includes(content))).toEqual([]);
 };
 
-// Runs an example and returns its exit status, its error output and the
-// lines of its output.
+// What an example wrote, with the test's resource key as <key>.
+const withoutKey = (text) => hasKey
+  ? text.split(testKey).join('<key>')
+    .split(encodeURIComponent(testKey)).join('<key>')
+  : text;
+
+// Runs an example and returns its exit status, the signal that ended it, any
+// error in running it, its error output, and the lines of its output.
 const runExample = (file) => {
-  const env = Object.assign({}, process.env);
+  const env = limitChild(Object.assign({}, process.env));
   delete env[RESOURCE_KEY];
   if (hasKey) {
     env[RESOURCE_KEY] = testKey;
@@ -103,8 +111,9 @@ const runExample = (file) => {
   return {
     error: result.error,
     status: result.status,
-    stderr: result.stderr,
-    lines: (result.stdout || '').split(/\r?\n/).filter((line) => line !== '')
+    signal: result.signal,
+    stderr: withoutKey(result.stderr || ''),
+    lines: withoutKey(result.stdout || '').split(/\r?\n/).filter((line) => line !== '')
   };
 };
 
@@ -114,7 +123,16 @@ const runExample = (file) => {
 const expectLines = (file, lines) => {
   const result = runExample(file);
   const rule = result.lines.lastIndexOf(RULE);
-  expect(rule).toBeGreaterThan(-1);
+  if (rule === -1) {
+    // An example that stops with an error prints no rule, and what it wrote
+    // is the only sign of why.
+    const end = result.signal
+      ? `signal ${result.signal}`
+      : `status ${result.status}`;
+    throw new Error(`${file} ended with ${end} and no Find out more ` +
+      'section. It wrote:\n' +
+      [result.error, ...result.lines, result.stderr].filter(Boolean).join('\n'));
+  }
   const printed = result.lines.slice(0, rule);
   const note = [createLine(file), contactLine(file)];
   // Any note line that appears is one of the two expected lines, and the
@@ -131,6 +149,7 @@ const expectLines = (file, lines) => {
     .toEqual({
       error: undefined,
       status: 0,
+      signal: null,
       stderr: '',
       lines
     });

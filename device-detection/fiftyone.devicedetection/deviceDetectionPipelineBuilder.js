@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -23,7 +23,9 @@
 const core = require('fiftyone.pipeline.core');
 const DeviceDetectionOnPremise = require('fiftyone.devicedetection.onpremise').DeviceDetectionOnPremise;
 const DeviceDetectionCloud = require('fiftyone.devicedetection.cloud').DeviceDetectionCloud;
-const CloudRequestEngine = require('fiftyone.pipeline.cloudrequestengine').CloudRequestEngine;
+const {
+  CloudRequestEngine, BrowserDerivedCloudEngine
+} = require('fiftyone.pipeline.cloudrequestengine');
 const PipelineBuilder = core.PipelineBuilder;
 const engines = require('fiftyone.pipeline.engines');
 const LruCache = engines.LruCache;
@@ -56,7 +58,8 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * @param {number} options.updateTimeMaximumRandomisation
    * Maximum randomisation offset in seconds to polling time interval
    * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
-   * path for changes
+   * path for changes. A changed file is loaded where it was published on a
+   * later day, in UTC, than the data in use
    * @param {boolean} options.updateOnStart whether to download / update a
    * dataFile to the path specified in options.dataFile on start
    * @param {boolean} options.shareUsage whether to include the share
@@ -116,7 +119,8 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
    * again, once 10 requests within 100 seconds have failed discovery with
    * no answer or a 5xx. Requests in that time fail at once. 60 by default,
    * and zero or less means there is no wait.
-   *
+   * @throws {Error} when a data file and a cache size are both given, as the
+   * on-premise engine has no cache
    */
   constructor (
     {
@@ -203,6 +207,12 @@ class DeviceDetectionPipelineBuilder extends PipelineBuilder {
           timeoutSeconds,
           recoverySeconds
         }));
+
+      // The browserderived engine goes in next. Its JavaScript Properties
+      // are the browser tests that come with HumanConfidence, and the
+      // client script runs them.
+
+      this.flowElements.push(new BrowserDerivedCloudEngine());
 
       // Then add the cloud device detection engine
 

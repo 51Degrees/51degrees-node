@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -170,4 +170,63 @@ describe('Translation Engine options', () => {
     });
     expect(await outcome(pipeline)).toEqual(EXPECTED.FlowError);
   });
+});
+
+/**
+ * An Element accepts only the Evidence that can change its results.
+ *
+ * @see https://github.com/51Degrees/specifications/blob/main/pipeline-specification/features/advertize-accepted-evidence.md
+ */
+test.each([
+  [null, true], ['', true], [' ', true],
+  ['fr_FR', false], ['fr', false], ['de', false]
+])(
+  'With the fixed language %s, the language keys are accepted: %s',
+  (fixedLanguage, accepted) => {
+    const engine = new TranslationEngine({
+      ...shared(), sourceElementDataKey: 'source', fixedLanguage
+    });
+    for (const key of ['query.translation', 'query.accept-language',
+      'header.accept-language']) {
+      expect(Boolean(engine.evidenceKeyFilter.filterEvidenceKey(key)))
+        .toBe(accepted);
+    }
+  });
+
+describe('A fixed language', () => {
+  // Translates Germany for a request that asks for German, with a file for
+  // French and one for German.
+  const translated = async (fixedLanguage) => {
+    const pipeline = new core.PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(new CountrySourceElement())
+      .add(new TranslationEngine({
+        ...shared(),
+        sources: {
+          'countries.fr_FR.yml': '{Germany: Allemagne}',
+          'countries.de_DE.yml': '{Germany: Deutschland}'
+        },
+        sourceElementDataKey: 'ip',
+        fixedLanguage
+      }))
+      .build();
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.accept-language', 'de-DE');
+    await flowData.process();
+    return flowData.translation.knowntranslated;
+  };
+
+  test.each(['fr_FR', 'fr-FR', 'fr', 'FR', 'fr-fr', ' fr '])(
+    '%j gives French, whatever the request asks for', async (language) => {
+      expect(await translated(language)).toBe('Allemagne');
+    });
+
+  test.each(['es', 'es_ES', 'en', 'not a language'])(
+    '%j, which has no file, leaves the text as it is', async (language) => {
+      expect(await translated(language)).toBe('Germany');
+    });
+
+  test.each([null, undefined, '', ' '])(
+    '%j is none, so the request decides', async (language) => {
+      expect(await translated(language)).toBe('Deutschland');
+    });
 });

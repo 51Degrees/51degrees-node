@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -110,3 +110,67 @@ test('a Property is found at the Pipeline level by a metadata value',
       propertyName: 'javascript', flowElementKey: 'javascriptbuilder'
     });
   });
+
+test('one call gives the Properties of every element by its Data Key',
+  async () => {
+    const pipeline = build();
+    const all = await pipeline.getElementAvailableProperties();
+    expect(Object.keys(all)).toEqual(Object.keys(pipeline.flowElements));
+    for (const [dataKey, element] of Object.entries(pipeline.flowElements)) {
+      expect(all[dataKey]).toEqual(element.getProperties());
+    }
+    expect(all.extra.size.type).toBe('int');
+  });
+
+test('one call gives the Properties of all the elements that share a Data Key',
+  async () => {
+    const sharing = (properties) => new FlowElement({ dataKey: 'same', properties });
+    const first = { type: 'int', category: 'First' };
+    const elements = [
+      sharing({ one: { type: 'string' }, both: first }),
+      sharing({ two: { type: 'bool' }, both: { type: 'string' } })
+    ];
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    })
+      .add(elements[0])
+      .addParallel([extraElement(), elements[1]])
+      .build();
+    // Asking for one element by the Data Key gives the last of them.
+    expect(pipeline.getElement('same')).toBe(elements[1]);
+    const all = await pipeline.getElementAvailableProperties();
+    expect(Object.keys(all).sort()).toEqual(['extra', 'same']);
+    expect(all.same).toEqual({
+      one: { type: 'string' }, two: { type: 'bool' }, both: first
+    });
+    // The elements' own lists are left as they were.
+    expect(elements.map((element) => element.getProperties())).toEqual([
+      { one: { type: 'string' }, both: { type: 'int', category: 'First' } },
+      { two: { type: 'bool' }, both: { type: 'string' } }
+    ]);
+  });
+
+test('one call waits for an element that gives its Properties later',
+  async () => {
+    const late = extraElement();
+    const properties = late.properties;
+    late.getProperties = () => new Promise((resolve) =>
+      setImmediate(() => resolve(properties)));
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    }).add(late).build();
+    expect(await pipeline.getElementAvailableProperties())
+      .toEqual({ extra: properties });
+  });
+
+test('an element with no list yet has an empty one', async () => {
+  const none = extraElement();
+  none.getProperties = () => undefined;
+  const pipeline = new PipelineBuilder({
+    addJavaScriptBuilder: false,
+    useSetHeaderProperties: false
+  }).add(none).build();
+  expect(await pipeline.getElementAvailableProperties()).toEqual({ extra: {} });
+});

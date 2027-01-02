@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -56,7 +56,8 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
    * @param {number} options.updateTimeMaximumRandomisation
    * Maximum randomisation offset in seconds to polling time interval
    * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
-   * path for changes
+   * path for changes. A changed file is loaded where it was published on a
+   * later day, in UTC, than the data in use
    * @param {boolean} options.updateOnStart whether to download / update a
    * dataFile to the path specified in options.dataFile on start
    * @param {boolean} options.shareUsage whether to include the share
@@ -90,7 +91,8 @@ class IpIntelligencePipelineBuilder extends PipelineBuilder {
    * again, once 10 requests within 100 seconds have failed discovery with
    * no answer or a 5xx. Requests in that time fail at once. 60 by default,
    * and zero or less means there is no wait.
-   *
+   * @throws {Error} when a data file and a cache size are both given, as the
+   * on-premise engine has no cache
    */
   constructor (
     {

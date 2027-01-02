@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -28,6 +28,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const example = require(path.join(__dirname, 'updatedatafile.js'));
 
@@ -63,7 +64,7 @@ const OTHER_PRODUCT = 'IPIV4Enterprise';
 // The data file CI fetches for the run. The example refuses the free Lite
 // data file, so the test needs a file the Distributor serves.
 const DATA_FILE = path.join(ROOT, 'cxx', 'data', 'device-detection',
-  'Enterprise-HashV41.hash');
+  'TAC-HashV41.hash');
 
 // The two runs of the example took 25 s together on a hosted Windows
 // runner, 14 s on Ubuntu and 11 s on macOS, so one run has 120 s, and the
@@ -106,7 +107,6 @@ describe('the product the update example asks for', () => {
 // The product of the data file, named by the library's own rule from an
 // engine that has loaded the file, such as 'V4TAC' for the TAC data file.
 const dataFileProduct = () => {
-  expect(fs.existsSync(DATA_FILE)).toBe(true);
   const registered = [];
   const service = new DataFileUpdateService();
   service.registerDataFile = (dataFile) => registered.push(dataFile);
@@ -125,7 +125,7 @@ const dataFileProduct = () => {
   return product;
 };
 
-describe('the update example against a stand-in for the Distributor', () => {
+needs.describe(needs.file(DATA_FILE), 'the update example against a stand-in for the Distributor', () => {
   let product;
   let newer;
   let served;

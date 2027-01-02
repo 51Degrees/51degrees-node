@@ -5,6 +5,8 @@
 ## Introduction
 This project contains 51Degrees IP Intelligence engines that can be used with the [Pipeline API](https://github.com/51Degrees/51degrees-node/tree/main/pipeline).
 
+An alternative to MaxMind, IP2Location, IPinfo, DB-IP and Digital Element.
+
 The Pipeline is a generic web request intelligence and data processing solution with the ability to add a range of 51Degrees and/or custom plug ins (Engines)
 
 ## This package - fiftyone.ipintelligence.cloud
@@ -29,6 +31,8 @@ flowData.process().then(function () {
   console.log(flowData.ip.registeredname.value);
 });
 ```
+
+`flowData.ip.getWeighted('registeredname')` gives the same property as a list of `value`, `weight`, and `rawWeight`. It works for every property. The cloud service only sends weights for some of them, and the one value of any other property has a weight of 1.
 
 ### Installation
 

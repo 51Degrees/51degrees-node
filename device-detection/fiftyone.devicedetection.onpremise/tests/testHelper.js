@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -23,8 +23,10 @@
 const fs = require('fs');
 const path = require('path');
 
+// Each data file by its own name, so a test of the licensed file never
+// runs on the free one.
 const liteDataFileName = '51Degrees-LiteV4.1.hash';
-const enterpriseDataFileName = '51Degrees.hash';
+const enterpriseDataFileName = 'TAC-HashV41.hash';
 const evidenceFileName = '20000 Evidence Records.yml';
 
 // Data files to search for. Ordered based on priorities.

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,9 +21,9 @@
  * ********************************************************************* */
 
 // Live tests against the cloud. They run once for each resource key that
-// is set, with the license of the same account where there is one, and
-// fail rather than skip when no resource key is set, and when a key gets
-// an answer without the 51Did a test needs. The key names are in
+// is set, with the license of the same account where there is one. They are
+// skipped when no resource key is set, and fail when a key gets an answer
+// without the 51Did a test needs. The key names are in
 // liveCloudKeys.js. The endpoint follows _51DEGREES_CLOUD_ENDPOINT as the
 // client does.
 
@@ -32,20 +32,13 @@ const {
   Usage, IdType
 } = require('../index');
 const keys = require('./liveCloudKeys');
+const needs = require('../../fiftyone.pipeline.engines/tests/needs');
 
 const runs = keys.runs();
 
-const noKey = keys.noKeyMessage(
-  keys.KEY_PAIRS.map((pair) => pair.resourceKey), 'FODid',
-  'FODiD.IdProbGlobal and FODiD.IdProbLic for each usage, which for the ' +
-  'marketing usages also needs the CloudV5FODiD product', true);
-
-// A run with no key fails, and so does a license whose resource key is
-// missing, because its licensed redeem would be left out.
-test('a resource key is set, and each license has its resource key', () => {
-  if (runs.length === 0) {
-    throw new Error(noKey);
-  }
+// A license whose resource key is missing fails, because its licensed redeem
+// would be left out.
+test('each license has its resource key', () => {
   expect(keys.unpairedLicences()).toEqual([]);
 });
 
@@ -223,12 +216,15 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     console.log(`Usage is indirect read on ${proven} identifier(s).`);
   });
 
-  // The browser the page's call comes from.
+  // A browser as the service judges one, and a second whose browser and
+  // platform differ, so the verdict names every factor.
+  const CHROME = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) ' +
+    'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
   const SAFARI = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) ' +
     'AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 
-  // What the 51Degrees client script collects and sends with the page's
-  // call.
+  // What the 51Degrees client script collects and sends. The service
+  // creates no 51Did for a browser until all of these have reported.
   const SNIPPETS = {
     '51D_ScreenPixelsHeight': '1080',
     '51D_ScreenPixelsWidth': '1920',
@@ -261,15 +257,35 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
 
   test('redeem of a sealed result reads the verdict with a license key',
     async () => {
-      // Non-marketing, so every key with the FODid product is entitled to
-      // it and the pass without a license key runs too. The call names the
-      // 51Did alone. A browser gets its 51Did on a later call from the
-      // page, so this call is not made as a browser.
-      const created = await browserGet('json', {
+      // Created as a page creates it. Non-marketing, so every key with the
+      // FODid product is entitled to it and the pass without a license key
+      // runs too. The call names the 51Did alone.
+      const page = {
         resource: resourceKey,
         'id.usage': 'non-marketing',
         values: 'FODiD.IdProbGlobal'
-      }, 'fiftyone.pipeline.did tests');
+      };
+      // A browser's first call with a key that lists HumanConfidence is
+      // given the browser tests and no 51Did. The page's next call carries
+      // their answer, the sealed HumanConfidence, as 51D_BTDone.
+      const tested = await browserGet('json', page, CHROME);
+      expect({ status: tested.status, body: tested.body })
+        .toEqual({ status: 200, body: tested.body });
+      const held = JSON.parse(tested.body);
+      const sealedHc = held.derived && held.derived.humanconfidence;
+      if (typeof sealedHc !== 'string' || !/^[A-Za-z0-9_-]{40,}$/.test(sealedHc)) {
+        throw new Error(keys.missingMessage(
+          'a sealed derived.humanconfidence on the first call',
+          undefined, 'HumanConfidence'));
+      }
+      expect(held.fodid).toBeDefined();
+      expect(held.fodid.idprobglobal).toBeNull();
+      expect(held.fodid.idprobglobalnullreason).toMatch(new RegExp(
+        '^Can not form IdProbGlobal\\. The browser test answers have not ' +
+        'come back yet'));
+      const created = await browserGet('json', Object.assign({
+        '51D_BTDone': sealedHc
+      }, page), CHROME);
       expect({ status: created.status, body: created.body })
         .toEqual({ status: 200, body: created.body });
       const fodid = JSON.parse(created.body).fodid;
@@ -278,6 +294,7 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
           'a 51Did for id.usage=non-marketing',
           fodid && fodid.idprobglobalnullreason, 'FODid'));
       }
+      expect(fodid.idprobglobalnullreason).toBeUndefined();
 
       // The call a page makes, here from another browser.
       const sealed = await browserGet(
@@ -311,6 +328,12 @@ const cloudTests = ({ resourceKey, licenceKey }) => {
     });
 };
 
+// With no resource key the tests are skipped, once, naming what they need.
+if (runs.length === 0) {
+  needs.describe(
+    needs.resourceKey(keys.KEY_PAIRS[0].resourceKey, 'FODid', 'CloudV5FODiD'),
+    'DidClient against the cloud', () => cloudTests({}));
+}
 for (const run of runs) {
   describe(`DidClient against the cloud with ${run.name}`,
     () => cloudTests(run));

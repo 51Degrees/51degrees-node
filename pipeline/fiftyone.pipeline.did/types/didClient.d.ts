@@ -215,6 +215,9 @@ export class DidClient {
      * @param {DidClientOptions} options the resource key, where the cloud
      * takes one, and optionally the licence key, endpoint, transport and
      * clock
+     * @throws {TypeError} when there are no options, the Resource Key is not
+     * text, or is missing where the public cloud is used, or there is no
+     * fetch function
      */
     constructor(options: DidClientOptions);
     _endpoint: string;
@@ -482,7 +485,11 @@ export class RedeemResult {
     constructor(statusCode: number, raw: string, parsed: object);
     /** @type {number} the HTTP status the cloud answered with */
     statusCode: number;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     raw: string;
     /**
      * @type {string} the `context` string exactly as the cloud sent it,
@@ -610,6 +617,7 @@ export class HumanConfidenceClient {
      *
      * @param {HumanConfidenceClientOptions} [options] the License Key, and
      * optionally the endpoint and transport
+     * @throws {TypeError} when there is no fetch function
      */
     constructor(options?: HumanConfidenceClientOptions);
     /** @returns {string} the API base the request is built on */
@@ -649,15 +657,22 @@ export class HumanConfidenceRedeemResult {
     constructor(statusCode: number, raw: string);
     /** @type {number} the HTTP status the cloud answered with */
     statusCode: number;
-    /** @type {string} the response body exactly as received */
+    /**
+     * @type {string} the response body as received, with any License Key the
+     * client holds left out, and with the sealed result and the transaction
+     * left out of `humanConfidenceNullReason`
+     */
     raw: string;
     /** @type {string | undefined} the `status` exactly as the cloud sent it */
     statusRaw: string | undefined;
-    /** @type {string} one of {@link RedeemStatus} */
+    /**
+     * @type {string} one of {@link RedeemStatus}. Where it is not `success`,
+     * HumanConfidence is `Medium` and HumanConfidenceSource has no value.
+     */
     status: string;
-    /** @type {string} `High`, `Medium` or `Low`, being `Medium` wherever the outcome is not `success` */
+    /** @type {string} `High`, `Medium` or `Low` */
     humanConfidence: string;
-    /** @type {string | undefined} `Passive` or `Active` where the outcome is `success` */
+    /** @type {string | undefined} `Passive` or `Active` */
     humanConfidenceSource: string | undefined;
     /** @type {Date | undefined} when the cloud made the check */
     verifiedAt: Date | undefined;

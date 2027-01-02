@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -29,6 +29,8 @@ const path = require('path');
 const root = path.resolve(__dirname, '..', '..', '..');
 const load = (file) => require(path.join(root, file));
 
+const RequestClient = require('../requestClient');
+
 const licenseKey = 'LICENSEKEY1234567890';
 const requestedProperties = ['device.ismobile', 'location.country'];
 
@@ -47,16 +49,33 @@ const builders = [
 ];
 
 describe.each(builders)('the %s pipeline builder', (name, Builder) => {
+  let post;
+
+  beforeEach(() => {
+    // Building the Pipeline posts the license key to the cloud service to ask
+    // for its properties. The tests need only the Pipeline, so nothing is sent.
+    post = jest.spyOn(RequestClient.prototype, 'post')
+      .mockReturnValue(new Promise(() => {}));
+    jest.spyOn(RequestClient.prototype, 'get')
+      .mockReturnValue(new Promise(() => {}));
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   test('passes the license key and the requested properties', () => {
     const pipeline = new Builder({
       licenceKeys: licenseKey,
       requestedProperties,
-      shareUsage: false
+      shareUsage: false,
+      timeoutSeconds: 0
     }).build();
     const cloud = pipeline.flowElements.cloud;
 
     expect(cloud.resourceKey).toBe('');
     expect(cloud.licenseKey).toBe(licenseKey);
     expect(cloud.requestedProperties).toEqual(requestedProperties);
+    expect(post).toHaveBeenCalled();
   });
 });

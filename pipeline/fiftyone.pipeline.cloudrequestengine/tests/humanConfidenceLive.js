@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,19 +21,24 @@
  * ********************************************************************* */
 
 // What the live Human Confidence tests share. They call the staging cloud
-// service, because the production cloud does not serve
-// HumanConfidenceSource yet. They share the names they read, the staging
-// API base, a visitor's request, a response to write to, and an HTTP
-// client for the example's Cloud Request Engine that keeps the cloud's
-// answer to each JSON call, for a test that has to see the answer as the
-// cloud sent it. The example names the two properties itself, so the
-// answer carries both whatever the key's own list of properties holds.
+// service. They share the names they read, the staging API base, a
+// visitor's request, a response to write to, and an HTTP client for the
+// example's Cloud Request Engine that keeps the cloud's answer to each JSON
+// call, for a test that has to see the answer as the cloud sent it. The
+// example names the two properties itself, so the answer carries both
+// whatever the key's own list of properties holds.
 //
 // Only CI sets the staging names, in the Cloud Human Confidence workflow,
 // so the integration-test script leaves out these tests, whose files end
 // .staging.integration.test.js.
 
 const RequestClient = require('../requestClient');
+
+// These tests check what the service answers, not how fast, so each request
+// gets longer than the engine's 2 second default, which stays as it is for
+// customers. On 26 December 2026 the slowest of 60 answers from the staging
+// cloud took 0.64 seconds, on the runner the workflow uses.
+require('./liveCloud').raiseDefault(__dirname);
 
 // The CI-only name of the staging cloud's API base, ending /api/v4/.
 const ENDPOINT_NAME = 'CLOUD_STAGING_ENDPOINT';
@@ -60,8 +65,7 @@ const visitor = {
 function stagingApi () {
   const endpoint = (process.env[ENDPOINT_NAME] || '').trim();
   if (!endpoint) {
-    throw new Error('This test calls the staging cloud service, because ' +
-      'the production cloud does not serve HumanConfidenceSource yet, and ' +
+    throw new Error('This test calls the staging cloud service, and ' +
       `there is nothing to fall back on. ${ENDPOINT_NAME} is not set. Set ` +
       'it to the staging cloud\'s API base, ending /api/v4/.');
   }

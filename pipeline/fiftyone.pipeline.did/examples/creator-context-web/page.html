@@ -111,9 +111,13 @@
       <p id="local-only" style="display: none"><b>Another device?</b>
       This link names <span class="b-text--code">localhost</span>, which
       on another device means that device, so it will not reach this
-      demo. Another browser on this machine is fine. For a second
-      device, open this page by this machine's network address instead
-      and copy the link again.</p>
+      demo. Another browser on this machine is fine. The server only
+      answers on this machine. For a second device, on a network you
+      trust, change <span class="b-text--code">127.0.0.1</span> to
+      <span class="b-text--code">0.0.0.0</span> at the end of
+      <span class="b-text--code">server.js</span> and start it again. Then
+      open this page by this machine's network address and copy the link
+      again.</p>
     </div>
     <button id="copy" class="b-btn c-eg-message__cta">Copy link</button>
   </div>
@@ -200,6 +204,22 @@
       + urlSafe(owid);
   }
 
+  // Over plain HTTP a browser only gives a page a clipboard on
+  // localhost, so by a network address the text is copied from a box
+  // made for it.
+  function copyText(text) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      return;
+    }
+    var box = document.createElement("textarea");
+    box.value = text;
+    document.body.appendChild(box);
+    box.select();
+    document.execCommand("copy");
+    box.remove();
+  }
+
   function linkButton(owid) {
     var button = document.createElement("button");
     button.type = "button";
@@ -208,7 +228,7 @@
     button.className = "b-btn b-btn--secondary c-eg-table__action";
     button.textContent = "Copy link";
     button.onclick = function () {
-      navigator.clipboard.writeText(testLink(owid));
+      copyText(testLink(owid));
       button.textContent = "Copied";
     };
     return button;
@@ -511,17 +531,18 @@
               document.getElementById("link").value = link;
               // A link naming localhost only resolves on this machine,
               // so opening it on a second device reaches that device
-              // and not this demo. The server listens on every
-              // interface, so the fix is to reach the page by the
-              // machine's network address, and the visitor is told
-              // rather than left to work it out from a failed load.
+              // and not this demo. The server only listens on this
+              // machine, so a second device needs the listen address
+              // changed as well as the page opened by the machine's
+              // network address. The visitor is told, rather than left
+              // to work it out from a failed load.
               if (location.hostname === "localhost"
                   || location.hostname === "127.0.0.1") {
                 document.getElementById("local-only").style.display = "";
               }
               reveal("share");
               document.getElementById("copy").onclick = function () {
-                navigator.clipboard.writeText(link);
+                copyText(link);
                 this.textContent = "Copied";
               };
             }

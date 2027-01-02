@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -25,7 +25,8 @@ const ShareUsageEvidenceKeyFilter = require('./shareUsageEvidenceKeyFilter');
 /**
  * The evidence the ShareUsageTracker compares to decide whether a request
  * repeats one already shared. The session id and sequence number are left
- * out, because they make every request different.
+ * out, because they make every request different. The evidence that is never
+ * shared is left out too, so two requests that differ only in it are the same.
  */
 class ShareUsageTrackerEvidenceKeyFilter extends ShareUsageEvidenceKeyFilter {
   /**
