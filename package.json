@@ -69,7 +69,7 @@
     ]
   },
   "dependencies": {
-    "js-yaml": "^4.3.3",
+    "js-yaml": "^4.4.1",
     "n-readlines": "^1.0.3",
     "pug": "^3.0.4",
     "supertest": "^6.3.4"
