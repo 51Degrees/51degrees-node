@@ -1,8 +1,7 @@
 name: Cloud Human Confidence Tests
 
 # Runs the Human Confidence web example's live tests against the staging
-# cloud service, because the production cloud does not serve
-# HumanConfidenceSource yet. They are the files in
+# cloud service. They are the files in
 # pipeline/fiftyone.pipeline.cloudrequestengine/tests that end
 # .staging.integration.test.js, which the integration-test script leaves
 # out. humanConfidenceWeb checks that a call with a Bespoke key's Resource
