@@ -23,13 +23,20 @@
 const path = require('path');
 const {
   liteDataFileName, enterpriseDataFileName, evidenceFileName,
-  getDataFilePath
+  dataFileDirectories, getDataFilePath
 } = require(path.join(__dirname, '/../../../tests/testHelper'));
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const example = require(path.join(__dirname, '/offlineProcessing.js'));
 
+const needsFile = (...names) => needs.file(...dataFileDirectories.flatMap(
+  (folder) => names.map((name) => path.join(folder, name))));
+const needsFiles = needs.all(
+  needsFile(enterpriseDataFileName, liteDataFileName),
+  needsFile(evidenceFileName));
+
 describe('Examples', () => {
-  test('onpremise offline processing', async () => {
+  needs.test(needsFiles, 'onpremise offline processing', async () => {
     let dataFilePath;
     try {
       dataFilePath = getDataFilePath(enterpriseDataFileName);

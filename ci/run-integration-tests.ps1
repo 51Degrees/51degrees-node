@@ -31,6 +31,7 @@ foreach ($name in '_51DEGREES_RESOURCE_KEY_BESPOKE', '_51DEGREES_RESOURCE_KEY_51
     }
 }
 foreach ($file in 'cxx/data/device-detection/TAC-HashV41.hash',
+    'cxx/data/device-detection/20000 Evidence Records.yml',
     'cxx/data/ip-intelligence/51Degrees-EnterpriseIpiV41.ipi',
     'cxx/data/ip-intelligence/51Degrees-IPIV4AsnIpiV41.ipi',
     'device-detection/fiftyone.devicedetection.cloud/tests/51Degrees.csv') {
