@@ -52,19 +52,36 @@ const builderFor = (...elements) => {
   return builder;
 };
 
-test('waits for every Flow Element to start', async () => {
+test.each([
+  ['last', ['a', 'b']],
+  ['first', ['b', 'a']]
+])('waits for every Flow Element to start, with the quick one %s', async (
+  position, order) => {
   const started = [];
-  const element = (dataKey, wait) => new StartingElement({
-    dataKey,
-    start: () => new Promise((resolve) => setTimeout(() => {
-      started.push(dataKey);
-      resolve();
-    }, wait))
+  let bStarted;
+  const afterB = new Promise((resolve) => { bStarted = resolve; });
+  // This one finishes a turn after the other, however slow the computer is, so
+  // a build that doesn't wait for it returns before it.
+  const a = new StartingElement({
+    dataKey: 'a',
+    start: async () => {
+      await afterB;
+      await new Promise((resolve) => setImmediate(resolve));
+      started.push('a');
+    }
   });
-  const pipeline = await builderFor(element('a', 40), element('b', 5))
+  const b = new StartingElement({
+    dataKey: 'b',
+    start: async () => {
+      started.push('b');
+      bStarted();
+    }
+  });
+  const elements = { a, b };
+  const pipeline = await builderFor(...order.map((key) => elements[key]))
     .buildAsync();
   expect(started).toEqual(['b', 'a']);
-  expect(Object.keys(pipeline.flowElements)).toEqual(['a', 'b']);
+  expect(Object.keys(pipeline.flowElements)).toEqual(order);
 });
 
 test('fails with the error of a Flow Element that did not start', async () => {
