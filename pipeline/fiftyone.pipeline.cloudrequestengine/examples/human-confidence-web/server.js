@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -46,14 +46,20 @@
  *    humanconfidencepage, and never looks at HumanConfidenceSource to
  *    decide. The Pipeline's Cloud Request Engine redeems it with the
  *    License Key and the transaction it kept for the page, and the server
- *    reads the two Properties. A sealed result redeems once, within ten
- *    seconds, so sending it again gives Medium and no source, with the
- *    reason. The License Key stays on this server.
- * 4. Act on the server. This server writes what it read to its log, and
- *    answers the page with no body. The page never holds High, Medium, or
- *    Low, so no level in the browser can be changed for the server to act
- *    on. Make any decision, and send any value to analytics, from the
- *    server.
+ *    reads the two Properties. A sealed result that is empty, comes with no
+ *    page id or is not redeemed counts as Medium. The License Key stays on
+ *    this server.
+ * 4. Act on the server. The server decides what it would do for the level:
+ *    serve the page for High, send Medium to a challenge, and send Low to a
+ *    page about licensing the data. It writes what it read and the decision
+ *    to its log, and answers the page with no body. The page never holds
+ *    High, Medium, or Low, so no level in the browser can be changed for the
+ *    server to act on. Make any decision, and send any value to analytics,
+ *    from the server.
+ *
+ * Human Confidence uses only the HTTP/2 settings, JA4 and IP address the
+ * server measured itself. This server runs over plain HTTP/1.1, so it gives
+ * the IP address of the connection and has no HTTP/2 settings or JA4 to give.
  *
  * The page code a consumer writes, once the client script completes:
  *   var body = new URLSearchParams();
@@ -76,6 +82,7 @@
  * is responsible for any locking.
  */
 
+const { createHash } = require('crypto');
 const { createServer } = require('http');
 const { readFileSync } = require('fs');
 const { join, resolve } = require('path');
@@ -114,9 +121,35 @@ const FIND_OUT_MORE = [
 // credential, and no page may receive any part of the License Key.
 const READ_FAILED = 'The Properties could not be read. See the log on the server.';
 
-// The values this server supplies for its visitor, never taken from the
-// visitor's own request headers.
-const SERVER_SUPPLIED = ['ja4', 'h2', 'client-ip'];
+// The request headers the cloud lists that only the server may supply, as
+// it measures or sets them itself.
+const SERVER_ONLY_HEADERS = [
+  'header.ja4', 'header.h2', 'header.client-ip', 'header.protocol',
+  'header.signature', 'header.signature-input', 'header.signature-agent',
+  'header.id.usage', 'header.id.email', 'header.id.salt'
+];
+
+// What the server does for each level, decided before the page is answered.
+const ACTIONS = {
+  High: 'serve the page',
+  Medium: 'send to a challenge',
+  Low: 'send to a page about licensing the data'
+};
+
+// The level for any sealed result that is not redeemed.
+const NOT_REDEEMED = 'Medium';
+
+// Why there is no source where the page sent no sealed result or no page id.
+const NOTHING_TO_REDEEM = 'No value: the page sent no sealed result or no ' +
+  'page id, so nothing was redeemed.';
+
+// Why there is no source for a sealed result whose hash this server holds.
+const ALREADY_SENT = 'No value: this sealed result was not redeemed.';
+
+// How long the hash of a sealed result sent to the cloud is kept, and how
+// many are kept at most.
+const SENT_LIFETIME_MS = 10 * 60 * 1000;
+const SENT_LIMIT = 10000;
 
 // Starts the line this server writes to its log with what it read.
 const LOG_PREFIX = 'Read on the server: ';
@@ -244,6 +277,54 @@ function answerOf (source, level) {
 }
 
 /**
+ * Decides what the server does for the level it read, and adds that to what
+ * was read as action, for the log. No level gives no action, and an error
+ * with no level stays as it is.
+ *
+ * @param {object} read what the route read
+ * @returns {object} what the route read, with its action
+ */
+function act (read) {
+  if (!read.error || read.humanConfidence) {
+    read.action = ACTIONS[read.humanConfidence] || null;
+  }
+  return read;
+}
+
+/**
+ * The hashes of the sealed results this server has sent to the cloud, each
+ * kept for a limited time, and at most a limited number.
+ */
+class SentResults {
+  constructor () {
+    this.sent = new Map();
+  }
+
+  /**
+   * Adds the hash of a sealed result to the ones kept.
+   *
+   * @param {string} sealed the sealed result
+   * @returns {boolean} true where it was added, false where it was kept
+   * already
+   */
+  add (sealed) {
+    const now = Date.now();
+    for (const [hash, expires] of this.sent) {
+      if (expires > now && this.sent.size < SENT_LIMIT) {
+        break;
+      }
+      this.sent.delete(hash);
+    }
+    const hash = createHash('sha256').update(sealed).digest('base64');
+    if (this.sent.has(hash)) {
+      return false;
+    }
+    this.sent.set(hash, now + SENT_LIFETIME_MS);
+    return true;
+  }
+}
+
+/**
  * Builds the routes. The License Key is held by the Pipeline here and only
  * here, so the browser never sees it.
  *
@@ -295,8 +376,8 @@ function demoRoutes ({
     // below.
     for (const [name, value] of Object.entries(request.headers)) {
       const key = 'header.' + name.toLowerCase();
-      if (!SERVER_SUPPLIED.includes(name.toLowerCase()) &&
-        engine.evidenceKeyFilter.filterEvidenceKey(key)) {
+      if (engine.evidenceKeyFilter.filterEvidenceKey(key) &&
+        !SERVER_ONLY_HEADERS.includes(key)) {
         flowData.evidence.add(key, String(value));
       }
     }
@@ -324,6 +405,8 @@ function demoRoutes ({
     return answerOf(propertyOf(derived, 'humanconfidencesource', license),
       level);
   };
+
+  const sent = new SentResults();
 
   return {
     /**
@@ -370,11 +453,11 @@ function demoRoutes ({
     async passive (request, response) {
       if (!license) {
         const none = { value: null, reason: PASSIVE_NEEDS_LICENSE };
-        readOnServer(response, log, 'passive', answerOf(none, none));
+        readOnServer(response, log, 'passive', act(answerOf(none, none)));
         return;
       }
       try {
-        readOnServer(response, log, 'passive', await read(request, {}));
+        readOnServer(response, log, 'passive', act(await read(request, {})));
       } catch (error) {
         readOnServer(response, log, 'passive', failed(error, license));
       }
@@ -384,7 +467,9 @@ function demoRoutes ({
      * Read on the server: the page sends the sealed result and its page
      * id, whatever the source, the Pipeline processes them as the Evidence
      * query.humanconfidence and query.humanconfidencepage, and this server
-     * reads the two Properties.
+     * reads the two Properties. Any answer that is not a level counts as
+     * Medium. An empty sealed result, a missing page id and a sealed result
+     * whose hash this server holds are Medium with no call.
      *
      * @param {import('http').IncomingMessage} request the visitor's
      * request
@@ -394,15 +479,31 @@ function demoRoutes ({
      * write
      */
     async humanConfidence (request, sealed, page, response) {
-      try {
-        readOnServer(response, log, 'humanconfidence', await read(request, {
-          'query.humanconfidence': sealed,
-          'query.humanconfidencepage': page
-        }));
-      } catch (error) {
-        readOnServer(response, log, 'humanconfidence',
-          failed(error, license));
+      const notRedeemed = (reason) => answerOf({ value: null, reason },
+        { value: NOT_REDEEMED, reason: null });
+      let answer;
+      sealed = sealed.trim();
+      if (sealed === '' || page === '') {
+        answer = notRedeemed(NOTHING_TO_REDEEM);
+      } else if (!sent.add(sealed)) {
+        answer = notRedeemed(ALREADY_SENT);
+      } else {
+        try {
+          answer = await read(request, {
+            'query.humanconfidence': sealed,
+            'query.humanconfidencepage': page
+          });
+        } catch (error) {
+          answer = failed(error, license);
+        }
+        if (!LEVELS.includes(answer.humanConfidence)) {
+          answer.humanConfidence = NOT_REDEEMED;
+          if (answer.humanConfidenceNullReason) {
+            answer.humanConfidenceNullReason = null;
+          }
+        }
       }
+      readOnServer(response, log, 'humanconfidence', act(answer));
     }
   };
 }
@@ -417,11 +518,16 @@ function demoRoutes ({
 function readForm (request) {
   return new Promise((resolve) => {
     let body = '';
+    let tooLong = false;
     request.setEncoding('utf8');
     request.on('data', (chunk) => {
-      body += chunk;
-      if (body.length > MAX_FORM_LENGTH) {
+      // A form that is too long isn't kept.
+      tooLong = tooLong || body.length + chunk.length > MAX_FORM_LENGTH;
+      if (tooLong) {
+        body = '';
         resolve(null);
+      } else {
+        body += chunk;
       }
     });
     request.on('end', () => resolve(new URLSearchParams(body)));
@@ -461,9 +567,18 @@ function main () {
     .replace(/\/+$/, '') + '/';
   const routes = demoRoutes({ resource, license, api });
 
-  createServer(async (request, response) => {
-    const url = new URL(request.url, `http://${request.headers.host}`);
+  // Answers one request.
+  const answer = async (request, response) => {
+    let url;
+    try {
+      url = new URL(request.url, `http://${request.headers.host}`);
+    } catch (error) {
+      response.writeHead(400);
+      response.end();
+      return;
+    }
     if (url.pathname === '/') {
+      const html = readPage();
       // The page must never come from a cache, as each load runs the
       // tests.
       response.writeHead(200, {
@@ -472,14 +587,15 @@ function main () {
       });
       // Each load is a new page, with its own page id and transaction.
       const { page, script } = routes.page();
-      response.end(readPage()
+      response.end(html
         .replaceAll('__SCRIPT__', script)
         .replaceAll('__PAGE__', page));
       return;
     }
     if (url.pathname === '/examples-main.min.css') {
+      const css = readCss();
       response.writeHead(200, { 'Content-Type': 'text/css' });
-      response.end(readCss());
+      response.end(css);
       return;
     }
     if (url.pathname === '/check') {
@@ -503,6 +619,16 @@ function main () {
     }
     response.writeHead(404);
     response.end();
+  };
+
+  createServer((request, response) => {
+    answer(request, response).catch((error) => {
+      console.error(error);
+      if (!response.headersSent) {
+        response.statusCode = 500;
+      }
+      response.end();
+    });
   // Only the machine the example runs on, at 127.0.0.1 rather than
   // localhost, which can resolve to the IPv6 loopback alone.
   }).listen(port, '127.0.0.1', () =>
@@ -511,7 +637,13 @@ function main () {
 }
 
 module.exports = {
-  demoRoutes, READ_FAILED, PASSIVE_NEEDS_LICENSE, LOG_PREFIX
+  demoRoutes,
+  READ_FAILED,
+  PASSIVE_NEEDS_LICENSE,
+  NOTHING_TO_REDEEM,
+  ALREADY_SENT,
+  ACTIONS,
+  LOG_PREFIX
 };
 
 if (require.main === module) {

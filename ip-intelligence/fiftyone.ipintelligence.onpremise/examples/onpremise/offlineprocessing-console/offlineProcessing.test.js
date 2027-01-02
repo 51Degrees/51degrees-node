@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -29,18 +29,22 @@ const {
 
 const example = require(path.join(__dirname, '/offlineProcessing.js'));
 
-// Output to a temporary file rather than where the evidence is.
-const outputFile = path.join(os.tmpdir(), 'offline-processing-output.yml');
-
 describe('Examples', () => {
   test('onpremise offline processing', async () => {
-    fs.writeFileSync(outputFile, '');
-    await example.run(
-      getDataFilePath(liteDataFileName),
-      getDataFilePath(evidenceFileName),
-      outputFile,
-      (output, content) => { fs.appendFileSync(output, content); });
-    expect(fs.statSync(outputFile).size).toBeGreaterThan(0);
-    fs.unlinkSync(outputFile);
+    // Output to a temporary file rather than where the evidence is, in a
+    // folder of its own.
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'offline-processing-'));
+    const outputFile = path.join(folder, 'offline-processing-output.yml');
+    try {
+      fs.writeFileSync(outputFile, '');
+      await example.run(
+        getDataFilePath(liteDataFileName),
+        getDataFilePath(evidenceFileName),
+        outputFile,
+        (output, content) => { fs.appendFileSync(output, content); });
+      expect(fs.statSync(outputFile).size).toBeGreaterThan(0);
+    } finally {
+      fs.rmSync(folder, { recursive: true, force: true });
+    }
   });
 });

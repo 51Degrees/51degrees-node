@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -66,6 +66,7 @@ class ShareUsageBackOff {
    * be, in seconds
    * @param {number} options.recoveryMultiplier what the pause is multiplied
    * by each time the send tried when a pause ends fails
+   * @throws {RangeError} when a setting is out of range
    */
   constructor ({
     failuresToEnterRecovery = 10,

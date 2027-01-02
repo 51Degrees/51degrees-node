@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -71,6 +71,7 @@ class AspectData extends ElementData {
    *
    * @param {string} key the property key to lookup
    * @returns {FlowData} result
+   * @throws {Error} when the property is not there, with a message that says why
    */
   get (key) {
     // A lazy property is read as the core Element Data reads it, so a read

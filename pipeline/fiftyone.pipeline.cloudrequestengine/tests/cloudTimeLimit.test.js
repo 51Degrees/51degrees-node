@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -29,7 +29,8 @@
 // FailuresWindowSeconds (100), discovery waits for the recovery period,
 // RecoverySeconds (60), so requests fail at once rather than queue. The
 // servers here are local, one that accepts each connection and never
-// answers, and one that answers after a delay.
+// answers, and one that answers after a delay. The tests hold the clock and
+// the timers, and move them on, so no result depends on how fast the host is.
 
 const path = require('path');
 const http = require('http');
@@ -52,30 +53,11 @@ const RESOURCE_KEY = 'AAAAAAAAAAAA';
 // The engine's time limit when none is given.
 const DEFAULT_LIMIT_MILLISECONDS = 2000;
 
-// How long after its time limit a request may finish, to cover the timer,
-// closing the socket and the Pipeline recording the error. The slowest of
-// 50 requests finished under 140 ms after the limit on a Windows x64
-// desktop. Each test logs what it measured, so each CI runner's figures are
-// in its log.
-const MARGIN_MILLISECONDS = 1000;
-
-// How long a request held back by the recovery period may take, which
-// sends nothing, and half the default time limit, so a request that waited
-// for the limit fails the test. The slowest of 50 took under 30 ms on the
-// same desktop.
-const HELD_BACK_MILLISECONDS = DEFAULT_LIMIT_MILLISECONDS / 2;
-
 // How many requests are processed at once.
 const CONCURRENT_REQUESTS = 50;
 
-// How long a test waits for every request before it reports them as stuck.
-const STUCK_MILLISECONDS = 10000;
-
-// Each test's own limit, above any wait inside it.
+// How long a test may take before Jest reports it as stuck.
 const TEST_MILLISECONDS = 30000;
-
-// What within() gives when the promise has not settled in time.
-const STUCK = Symbol('stuck');
 
 // A cloud engine that only sets its data key, so processing is the base
 // class's, which waits for the Cloud Request Engine to be ready.
@@ -113,15 +95,50 @@ const routeOf = (url) => {
 };
 
 /**
+ * Holds performance.now() and setTimeout, which the engine takes its time
+ * limit and recovery period from, until the test moves the time on.
+ *
+ * @returns {object} advance(), which moves the time on by the milliseconds
+ * given, runs the timers that are then due, and gives how many it ran
+ */
+const holdClock = () => {
+  let now = 0;
+  const timers = new Set();
+  jest.spyOn(performance, 'now').mockImplementation(() => now);
+  jest.spyOn(global, 'setTimeout').mockImplementation((callback, delay) => {
+    const timer = { callback, due: now + delay };
+    timers.add(timer);
+    return timer;
+  });
+  jest.spyOn(global, 'clearTimeout')
+    .mockImplementation((timer) => timers.delete(timer));
+  return {
+    advance: (milliseconds) => {
+      now += milliseconds;
+      const due = [...timers].filter((each) => each.due <= now);
+      for (const timer of due) {
+        timers.delete(timer);
+        timer.callback();
+      }
+      return due.length;
+    }
+  };
+};
+
+/**
  * Starts a server on a free local port, counting the connections it has
- * accepted and has open, and closing every one when it is closed.
+ * accepted and has open and the requests it has read, and closing every
+ * connection when it is closed.
  *
  * @param {net.Server} server the server
- * @returns {Promise<object>} baseURL, accepted(), open() and close()
+ * @returns {Promise<object>} baseURL, accepted(), open(), received(),
+ * and close()
  */
 const start = (server) => new Promise((resolve) => {
   const sockets = new Set();
   let accepted = 0;
+  let received = 0;
+  server.on('request', () => received++);
   server.on('connection', (socket) => {
     accepted++;
     sockets.add(socket);
@@ -135,6 +152,7 @@ const start = (server) => new Promise((resolve) => {
       baseURL: `http://127.0.0.1:${server.address().port}/api/v4/`,
       accepted: () => accepted,
       open: () => sockets.size,
+      received: () => received,
       close: () => new Promise((resolve) => {
         for (const socket of sockets) {
           socket.destroy();
@@ -153,7 +171,8 @@ const start = (server) => new Promise((resolve) => {
 const silentServer = () => start(net.createServer());
 
 /**
- * A server that answers each route after the delay given for it.
+ * A server that answers each route after the delay given for it, at once
+ * where that is zero.
  *
  * @param {Function} delayFor gives the delay in milliseconds for a route
  * @returns {Promise<object>} the server, as start() gives it
@@ -161,13 +180,19 @@ const silentServer = () => start(net.createServer());
 const answeringServer = (delayFor) => start(http.createServer((req, res) => {
   const route = routeOf(req.url);
   req.resume();
-  setTimeout(() => {
+  const answer = () => {
     if (req.socket.destroyed) {
       return;
     }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(ANSWERS[route]));
-  }, delayFor(route));
+  };
+  const delay = delayFor(route);
+  if (delay === 0) {
+    answer();
+  } else {
+    setTimeout(answer, delay);
+  }
 }));
 
 /**
@@ -191,68 +216,88 @@ const pipelineFor = (options) => {
 };
 
 /**
- * Processes one request, timing it.
- *
- * @param {object} pipeline the Pipeline
- * @returns {Promise<object>} the flow data and the milliseconds it took
- */
-const processTimed = async (pipeline) => {
-  const flowData = pipeline.createFlowData();
-  flowData.evidence.add('header.user-agent', 'agent');
-  const started = performance.now();
-  await flowData.process();
-  return { flowData, milliseconds: performance.now() - started };
-};
-
-/**
- * Processes several requests at once.
+ * Starts several requests at once.
  *
  * @param {object} pipeline the Pipeline
  * @param {number} count how many
- * @returns {Promise<Array<object>|symbol>} each request's processTimed
- * result, or STUCK when they have not all finished in STUCK_MILLISECONDS
+ * @returns {object} finished(), how many have finished, and all, a promise
+ * of each request's flow data
  */
-const processMany = (pipeline, count) => within(
-  Promise.all(Array.from({ length: count }, () => processTimed(pipeline))),
-  STUCK_MILLISECONDS);
-
-/**
- * The promise's value, or STUCK when it has not settled in time.
- *
- * @param {Promise} promise the promise
- * @param {number} milliseconds how long to wait
- * @returns {Promise<*>} the value or STUCK
- */
-const within = (promise, milliseconds) => {
-  let timer;
-  const deadline = new Promise((resolve) => {
-    timer = setTimeout(() => resolve(STUCK), milliseconds);
-  });
-  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+const processMany = (pipeline, count) => {
+  let finished = 0;
+  const processOne = async () => {
+    const flowData = pipeline.createFlowData();
+    flowData.evidence.add('header.user-agent', 'agent');
+    await flowData.process();
+    finished++;
+    return { flowData };
+  };
+  return {
+    finished: () => finished,
+    all: Promise.all(Array.from({ length: count }, processOne))
+  };
 };
 
-const sleep = (milliseconds) =>
-  new Promise((resolve) => setTimeout(resolve, milliseconds));
+/**
+ * Lets everything that is ready to run do so, and what that makes ready.
+ */
+const settle = async () => {
+  for (let i = 0; i < 10; i++) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+};
+
+// How many tests have ended.
+let ended = 0;
 
 /**
- * Waits until the condition holds, or the time given has passed.
+ * Waits until the condition holds, with only the test's own limit over it.
+ * The wait stops with the test, so a test that has run out of time does
+ * nothing more.
  *
  * @param {Function} condition what to wait for
- * @param {number} milliseconds the longest to wait
- * @returns {Promise<boolean>} whether the condition held
  */
-const waitFor = async (condition, milliseconds) => {
-  const until = performance.now() + milliseconds;
-  while (condition() === false && performance.now() < until) {
-    await sleep(10);
+const until = async (condition) => {
+  const endedBefore = ended;
+  while (condition() === false) {
+    await new Promise((resolve) => setImmediate(resolve));
+    if (ended !== endedBefore) {
+      throw new Error('The test ended before what it waited for.');
+    }
   }
-  return condition();
 };
 
-const slowest = (runs) => Math.max(...runs.map((run) => run.milliseconds));
+/**
+ * Moves the clock to one millisecond before the time limit, checks that no
+ * request has finished, then moves it to the limit, where the engine's own
+ * timer must run.
+ *
+ * @param {object} clock the clock, as holdClock() gives it
+ * @param {number} limit the time limit in milliseconds
+ * @param {object} batch the requests, as processMany() gives them
+ * @returns {Promise<Array<object>>} each request's flow data
+ */
+const finishAtLimit = async (clock, limit, batch) => {
+  clock.advance(limit - 1);
+  await settle();
+  expect(batch.finished()).toBe(0);
+  expect(clock.advance(1)).toBeGreaterThan(0);
+  return batch.all;
+};
 
 const cloudError = (run) => String(run.flowData.errors.cloud &&
   run.flowData.errors.cloud[0] && run.flowData.errors.cloud[0].errorMessage);
+
+let clock;
+
+beforeEach(() => {
+  clock = holdClock();
+});
+
+afterEach(() => {
+  ended++;
+  jest.restoreAllMocks();
+});
 
 describe('a server that never answers', () => {
   let server;
@@ -266,28 +311,44 @@ describe('a server that never answers', () => {
   });
 
   /**
-   * Waits for the attempt made when the engine was built to have failed,
-   * with nothing waiting for it.
+   * Waits for the requests of the attempt made when the engine was built to
+   * reach the server, moves the clock to the time limit, and waits for them
+   * to be stopped, with nothing waiting for the attempt.
    *
    * @param {number} limit the engine's time limit in milliseconds
-   * @returns {Promise<boolean>} whether it failed in time
    */
-  const buildAttemptFailed = (limit) => waitFor(
-    () => server.accepted() === 2 && server.open() === 0,
-    limit + MARGIN_MILLISECONDS);
+  const failBuildAttempt = async (limit) => {
+    await until(() => server.accepted() === 2);
+    clock.advance(limit);
+    await until(() => server.open() === 0);
+  };
+
+  /**
+   * Processes requests that make one more attempt between them, which fails
+   * at the time limit and not before.
+   *
+   * @param {object} pipeline the Pipeline
+   * @param {number} count how many requests
+   * @param {number} limit the engine's time limit in milliseconds
+   * @returns {Promise<Array<object>>} each request's flow data
+   */
+  const failOneAttempt = async (pipeline, count, limit) => {
+    const accepted = server.accepted();
+    const batch = processMany(pipeline, count);
+    await until(() => server.accepted() === accepted + 2);
+    const runs = await finishAtLimit(clock, limit, batch);
+    // One attempt, shared by every request, so two more requests.
+    expect(server.accepted()).toBe(accepted + 2);
+    return runs;
+  };
 
   test("after the build's attempt has failed, requests waiting for " +
-    'discovery finish within the time limit, and the requests in flight ' +
+    'discovery finish at the time limit, and the requests in flight ' +
     'are stopped', async () => {
     const { pipeline } = pipelineFor({ baseURL: server.baseURL });
-    expect(await buildAttemptFailed(DEFAULT_LIMIT_MILLISECONDS)).toBe(true);
-    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(runs).not.toBe(STUCK);
-    console.log(`${CONCURRENT_REQUESTS} requests waiting for discovery: ` +
-      `slowest ${slowest(runs).toFixed(0)} ms, limit ` +
-      `${DEFAULT_LIMIT_MILLISECONDS} ms`);
-    expect(slowest(runs))
-      .toBeLessThan(DEFAULT_LIMIT_MILLISECONDS + MARGIN_MILLISECONDS);
+    await failBuildAttempt(DEFAULT_LIMIT_MILLISECONDS);
+    const runs = await failOneAttempt(
+      pipeline, CONCURRENT_REQUESTS, DEFAULT_LIMIT_MILLISECONDS);
     for (const run of runs) {
       expect(cloudError(run))
         .toContain('did not complete its answer within 2 seconds');
@@ -295,11 +356,8 @@ describe('a server that never answers', () => {
       expect(run.flowData.errors.device)
         .toBe(run.flowData.errors.cloud);
     }
-    // One attempt, shared by every request, so two more requests, and all
-    // are closed.
-    expect(server.accepted()).toBe(4);
-    expect(await waitFor(() => server.open() === 0, MARGIN_MILLISECONDS))
-      .toBe(true);
+    // Both of the attempt's requests are closed.
+    await until(() => server.open() === 0);
   }, TEST_MILLISECONDS);
 
   test("requests that arrive during the build's attempt wait for it and " +
@@ -308,11 +366,10 @@ describe('a server that never answers', () => {
       baseURL: server.baseURL,
       timeoutSeconds: 0.5
     });
-    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(runs).not.toBe(STUCK);
-    console.log(`${CONCURRENT_REQUESTS} requests during the build's ` +
-      `attempt: slowest ${slowest(runs).toFixed(0)} ms, limit 500 ms`);
-    expect(slowest(runs)).toBeLessThan(500 + MARGIN_MILLISECONDS);
+    await until(() => server.accepted() === 2);
+    clock.advance(200);
+    const batch = processMany(pipeline, CONCURRENT_REQUESTS);
+    await finishAtLimit(clock, 300, batch);
     expect(server.accepted()).toBe(2);
   }, TEST_MILLISECONDS);
 
@@ -323,36 +380,27 @@ describe('a server that never answers', () => {
       baseURL: server.baseURL,
       recoverySeconds: 1.5
     });
-    expect(await buildAttemptFailed(DEFAULT_LIMIT_MILLISECONDS)).toBe(true);
+    await failBuildAttempt(DEFAULT_LIMIT_MILLISECONDS);
     // 50 requests fail one attempt, more than the 10 that start the
     // recovery period.
-    const first = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(first).not.toBe(STUCK);
-    const failedAt = performance.now();
-    expect(server.accepted()).toBe(4);
+    await failOneAttempt(
+      pipeline, CONCURRENT_REQUESTS, DEFAULT_LIMIT_MILLISECONDS);
 
-    const heldBack = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(heldBack).not.toBe(STUCK);
-    console.log(`${CONCURRENT_REQUESTS} requests in the recovery period: ` +
-      `slowest ${slowest(heldBack).toFixed(0)} ms`);
-    expect(slowest(heldBack)).toBeLessThan(HELD_BACK_MILLISECONDS);
-    for (const run of heldBack) {
-      expect(cloudError(run)).toContain('tries them again in');
-      expect(cloudError(run))
-        .toContain('did not complete its answer within 2 seconds');
+    // These finish with the clock held, so they wait for nothing.
+    for (const [passed, left] of [[0, '1.5'], [1499, '0.0']]) {
+      clock.advance(passed);
+      const heldBack = await processMany(pipeline, CONCURRENT_REQUESTS).all;
+      for (const run of heldBack) {
+        expect(cloudError(run)).toContain(`tries them again in ${left} seconds`);
+        expect(cloudError(run))
+          .toContain('did not complete its answer within 2 seconds');
+      }
     }
     expect(server.accepted()).toBe(4);
 
-    await sleep(1500 - (performance.now() - failedAt) + 100);
-    const after = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(after).not.toBe(STUCK);
-    console.log(`${CONCURRENT_REQUESTS} requests after the recovery ` +
-      `period: slowest ${slowest(after).toFixed(0)} ms, limit ` +
-      `${DEFAULT_LIMIT_MILLISECONDS} ms`);
-    expect(slowest(after))
-      .toBeLessThan(DEFAULT_LIMIT_MILLISECONDS + MARGIN_MILLISECONDS);
-    // One more attempt, shared by every request, so two more requests.
-    expect(server.accepted()).toBe(6);
+    clock.advance(1);
+    await failOneAttempt(
+      pipeline, CONCURRENT_REQUESTS, DEFAULT_LIMIT_MILLISECONDS);
   }, TEST_MILLISECONDS);
 
   test('a quiet engine tries discovery again after a failure, until ' +
@@ -362,13 +410,10 @@ describe('a server that never answers', () => {
       timeoutSeconds: 0.3,
       failuresToEnterRecovery: 2
     });
-    expect(await buildAttemptFailed(300)).toBe(true);
-    expect(await processMany(pipeline, 1)).not.toBe(STUCK);
-    expect(server.accepted()).toBe(4);
-    expect(await processMany(pipeline, 1)).not.toBe(STUCK);
-    expect(server.accepted()).toBe(6);
-    const heldBack = await processMany(pipeline, 1);
-    expect(heldBack).not.toBe(STUCK);
+    await failBuildAttempt(300);
+    await failOneAttempt(pipeline, 1, 300);
+    await failOneAttempt(pipeline, 1, 300);
+    const heldBack = await processMany(pipeline, 1).all;
     expect(cloudError(heldBack[0])).toContain('tries them again in');
     expect(server.accepted()).toBe(6);
   }, TEST_MILLISECONDS);
@@ -381,9 +426,9 @@ describe('a server that never answers', () => {
         recoverySeconds: 0,
         failuresToEnterRecovery: 1
       });
-      expect(await buildAttemptFailed(300)).toBe(true);
+      await failBuildAttempt(300);
       for (let i = 0; i < 3; i++) {
-        expect(await processMany(pipeline, 1)).not.toBe(STUCK);
+        await failOneAttempt(pipeline, 1, 300);
       }
       expect(server.accepted()).toBe(8);
     }, TEST_MILLISECONDS);
@@ -396,9 +441,8 @@ describe('a server that never answers', () => {
       timeoutSeconds: 0.3,
       requestClient: { get: never, post: never }
     });
-    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(runs).not.toBe(STUCK);
-    expect(slowest(runs)).toBeLessThan(300 + MARGIN_MILLISECONDS);
+    const runs = await finishAtLimit(
+      clock, 300, processMany(pipeline, CONCURRENT_REQUESTS));
     for (const run of runs) {
       expect(cloudError(run))
         .toContain('did not complete its answer within 0.3 seconds');
@@ -415,12 +459,10 @@ describe('a server that never answers', () => {
       });
       // The build's attempt fails and is not counted, the first request's
       // retry is, and the next request is held back.
-      await sleep(50);
-      const first = await processMany(pipeline, 1);
-      expect(first).not.toBe(STUCK);
+      await settle();
+      const first = await processMany(pipeline, 1).all;
       expect(cloudError(first[0])).toContain('No data in response');
-      const second = await processMany(pipeline, 1);
-      expect(second).not.toBe(STUCK);
+      const second = await processMany(pipeline, 1).all;
       expect(cloudError(second[0])).toContain('tries them again in');
     }, TEST_MILLISECONDS);
 
@@ -431,8 +473,7 @@ describe('a server that never answers', () => {
         baseURL: server.baseURL,
         requestClient: { get: nothing, post: nothing }
       });
-      const runs = await processMany(pipeline, 1);
-      expect(runs).not.toBe(STUCK);
+      const runs = await processMany(pipeline, 1).all;
       expect(runs[0].flowData.errors.cloud).toBeDefined();
     }, TEST_MILLISECONDS);
 
@@ -442,13 +483,10 @@ describe('a server that never answers', () => {
       const controller = new AbortController();
       const request = client.get(server.baseURL + 'evidencekeys', null,
         { signal: controller.signal });
-      expect(await waitFor(() => server.open() === 1, MARGIN_MILLISECONDS))
-        .toBe(true);
+      await until(() => server.open() === 1);
       controller.abort();
-      await expect(within(request, MARGIN_MILLISECONDS)).rejects
-        .toBeInstanceOf(Error);
-      expect(await waitFor(() => server.open() === 0, MARGIN_MILLISECONDS))
-        .toBe(true);
+      await expect(request).rejects.toBeInstanceOf(Error);
+      await until(() => server.open() === 0);
     }, TEST_MILLISECONDS);
 });
 
@@ -460,11 +498,16 @@ describe('a server that answers after a delay', () => {
   });
 
   test('an answer within the time limit is used', async () => {
-    server = await answeringServer(() => 200);
+    const delay = DEFAULT_LIMIT_MILLISECONDS - 1;
+    server = await answeringServer(() => delay);
     const { pipeline } = pipelineFor({ baseURL: server.baseURL });
-    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(runs).not.toBe(STUCK);
-    for (const run of runs) {
+    const batch = processMany(pipeline, CONCURRENT_REQUESTS);
+    // The two discovery requests are answered, then each data request.
+    await until(() => server.received() === 2);
+    clock.advance(delay);
+    await until(() => server.received() === 2 + CONCURRENT_REQUESTS);
+    clock.advance(delay);
+    for (const run of await batch.all) {
       expect(run.flowData.errors).toEqual({});
       expect(run.flowData.device.ismobile.value).toBe(false);
     }
@@ -472,23 +515,20 @@ describe('a server that answers after a delay', () => {
 
   test('a data request answered after the time limit fails at the limit, ' +
     'and is stopped', async () => {
-    server = await answeringServer((route) => route === 'json' ? 3000 : 0);
+    server = await answeringServer((route) => route === 'json' ? 501 : 0);
     const { engine, pipeline } = pipelineFor({
       baseURL: server.baseURL,
       timeoutSeconds: 0.5
     });
     await engine.ready();
-    const runs = await processMany(pipeline, CONCURRENT_REQUESTS);
-    expect(runs).not.toBe(STUCK);
-    console.log(`${CONCURRENT_REQUESTS} data requests answered late: ` +
-      `slowest ${slowest(runs).toFixed(0)} ms, limit 500 ms`);
-    expect(slowest(runs)).toBeLessThan(500 + MARGIN_MILLISECONDS);
+    const batch = processMany(pipeline, CONCURRENT_REQUESTS);
+    await until(() => server.received() === 2 + CONCURRENT_REQUESTS);
+    const runs = await finishAtLimit(clock, 500, batch);
     for (const run of runs) {
       expect(cloudError(run))
         .toContain('did not complete its answer within 0.5 seconds');
     }
-    expect(await waitFor(() => server.open() === 0, MARGIN_MILLISECONDS))
-      .toBe(true);
+    await until(() => server.open() === 0);
   }, TEST_MILLISECONDS);
 
   test('a data request whose connection closes part way through the ' +
@@ -498,18 +538,17 @@ describe('a server that answers after a delay', () => {
       req.resume();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       if (route === 'json') {
-        res.write('{"device": ');
-        setTimeout(() => req.socket.destroy(), 50);
+        res.write('{"device": ', () => req.socket.end());
         return;
       }
       res.end(JSON.stringify(ANSWERS[route]));
     }));
     const { engine, pipeline } = pipelineFor({ baseURL: server.baseURL });
     await engine.ready();
-    const runs = await processMany(pipeline, 1);
-    expect(runs).not.toBe(STUCK);
-    expect(slowest(runs)).toBeLessThan(DEFAULT_LIMIT_MILLISECONDS);
+    // It finishes with the clock held, so it doesn't wait for the limit.
+    const runs = await processMany(pipeline, 1).all;
     expect(runs[0].flowData.errors.cloud).toBeDefined();
+    expect(cloudError(runs[0])).not.toContain('did not complete its answer');
   }, TEST_MILLISECONDS);
 });
 

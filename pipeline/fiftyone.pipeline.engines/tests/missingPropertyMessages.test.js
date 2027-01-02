@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -65,6 +65,12 @@ describe('the missing property message', () => {
         'reason for this is unknown. Please check that the aspect and ' +
         'property name are correct.');
   });
+
+  test.each(['constructor', '__proto__', 'toString'])(
+    'is unknown for %s, which every object has', (name) => {
+      expect(thrown(name, { dataKey: 'test', properties: { one: {} } }))
+        .toContain('The reason for this is unknown.');
+    });
 
   test('is excluded for a Property the metadata lists, in any case', () => {
     expect(thrown('One', { dataKey: 'test', properties: { one: {} } }))

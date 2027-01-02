@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -38,6 +38,8 @@ const REPOSITORY =
 // Every file that holds a section. A web example holds it in its page.
 const EXAMPLES = [
   'fiftyone.pipeline.cloudrequestengine/examples/cloudFlowElement.js',
+  'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-gate/server.js',
+  'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-ja4-gate/server.js',
   'fiftyone.pipeline.cloudrequestengine/examples/human-confidence-web/page.html',
   'fiftyone.pipeline.core/examples/customFlowElements/clientSideEvidenceFlowElement.js',
   'fiftyone.pipeline.core/examples/customFlowElements/simpleEvidenceFlowElement.js',

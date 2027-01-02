@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -200,4 +200,70 @@ test('a 4xx answer to discovery when the engine is built is logged as an ' +
   expect(logged.warn).toEqual([]);
   expect(logged.error).toHaveLength(1);
   expect(logged.error[0]).toContain('The resource key is not valid.');
+});
+
+describe('buildAsync', () => {
+  // A builder for the engine, whose Pipeline's log is written to the console
+  // where nothing listens to it.
+  const builderFor = (engine) => new PipelineBuilder({
+    addJavaScriptBuilder: false,
+    useSetHeaderProperties: false
+  }).add(engine);
+
+  let consoleError;
+
+  beforeEach(() => {
+    consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    consoleError.mockRestore();
+  });
+
+  test('gives a Pipeline whose engine is ready', async () => {
+    const engine = engineFor(new CountingClient());
+    const pipeline = await builderFor(engine).buildAsync();
+    expect(pipeline.flowElements.cloud).toBe(engine);
+    expect(engine.keysAndPropertiesFetched).toBe(true);
+  });
+
+  test('fails on a 4xx answer to discovery, which is not logged',
+    async () => {
+      const error = await builderFor(
+        engineFor(new CountingClient(2, REFUSED))).buildAsync()
+        .then(() => undefined, (e) => e);
+      await settle();
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toContain('The resource key is not valid.');
+      expect(error.errors[0].httpStatusCode).toBe(403);
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+  test('fails with the text of an error the request client throws itself',
+    async () => {
+      const client = new CountingClient();
+      client.get = () => { throw new Error('No client.'); };
+      const error = await builderFor(engineFor(client)).buildAsync()
+        .then(() => undefined, (e) => e);
+      expect(error.message).toContain('No client.');
+      error.errors.forEach((one) => expect(one).toBeInstanceOf(Error));
+    });
+
+  test('fails on a 4xx answer that arrived before the build', async () => {
+    const engine = engineFor(new CountingClient(2, REFUSED));
+    await settle();
+    await expect(builderFor(engine).buildAsync())
+      .rejects.toThrow('The resource key is not valid.');
+  });
+
+  test.each([
+    ['no answer', NO_ANSWER], ['a 503', UNAVAILABLE], ['a 429', RATE_LIMITED]
+  ])('does not fail on %s, and the first process tries again',
+    async (name, failure) => {
+      const engine = engineFor(new CountingClient(2, failure));
+      const pipeline = await builderFor(engine).buildAsync();
+      expect(engine.keysAndPropertiesFetched).toBe(false);
+      await processOne(pipeline);
+      expect(engine.keysAndPropertiesFetched).toBe(true);
+    });
 });

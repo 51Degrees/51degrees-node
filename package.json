@@ -11,6 +11,7 @@
     "pipeline/fiftyone.pipeline.did",
     "pipeline/fiftyone.pipeline.translation",
     "pipeline/fiftyone.pipeline.derivedproperty",
+    "pipeline/fiftyone.pipeline.agentsignature",
     "device-detection/fiftyone.devicedetection",
     "device-detection/fiftyone.devicedetection.cloud",
     "device-detection/fiftyone.devicedetection.onpremise",
@@ -68,7 +69,7 @@
     ]
   },
   "dependencies": {
-    "js-yaml": "^4.3.3",
+    "js-yaml": "^4.4.1",
     "n-readlines": "^1.0.3",
     "pug": "^3.0.4",
     "supertest": "^6.3.4"
@@ -88,6 +89,7 @@
     "jest-junit": "^16.0.0",
     "mustache": "^4.2.0",
     "node-mocks-http": "^1.18.1",
+    "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
     "uglify-js": "^3.19.3"
   }

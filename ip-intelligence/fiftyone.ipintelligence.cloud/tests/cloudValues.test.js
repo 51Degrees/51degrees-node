@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -172,4 +172,43 @@ describe('IP Intelligence cloud values', () => {
     expect(ip.town.hasValue).toBe(false);
     expect(ip.town.noValueMessage).toBe('No town for this address.');
   });
+
+  // Each Property is also exposed as a weighted value. See
+  // https://github.com/51Degrees/specifications/blob/main/ip-intelligence-specification/data-model.md#user-facing-structure
+  test('any property is given as weighted values', async () => {
+    const { ip } = await run({
+      ip: {
+        registeredcountry: 'US',
+        location: { value: 'POINT(2 4)' },
+        mcc: [
+          { rawweighting: 32768, value: '310' },
+          { rawweighting: 32767, value: '311' }
+        ]
+      }
+    });
+    const only = (value) =>
+      [{ value, weight: 1, rawWeight: 65535, rawweighting: 65535 }];
+    expect(ip.getWeighted('RegisteredCountry').value).toEqual(only('US'));
+    expect(ip.getWeighted('location').value).toEqual(only('POINT(2 4)'));
+    expect(ip.getWeighted('mcc').value).toEqual(ip.mcc.value);
+    expect(ip.mcc.value).toHaveLength(2);
+    expect(ip.registeredcountry.value).toBe('US');
+  });
+
+  test('a weighted read gives the reason, or the error, that get gives',
+    async () => {
+      const { ip } = await run({
+        ip: { town: null, townnullreason: 'No town for this address.' }
+      });
+      expect(ip.getWeighted('town').hasValue).toBe(false);
+      expect(ip.getWeighted('town').noValueMessage)
+        .toBe('No town for this address.');
+      let missing;
+      try {
+        ip.get('notaproperty');
+      } catch (error) {
+        missing = error;
+      }
+      expect(() => ip.getWeighted('notaproperty')).toThrow(missing.message);
+    });
 });

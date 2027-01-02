@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -23,31 +23,26 @@
 // Runs the examples as a fresh clone runs them, with no data file or
 // licence key settings, on the free data files. Each example must finish,
 // show what needs the Enterprise data file, and give the link to ask for a
-// copy. The examples default to the Lite data file, which CI links in
-// under that name and under its asset name. These tests use the asset name
-// first and name it to the examples. The performance and update examples
-// default to the ASN data file, which they find themselves.
+// copy. The examples are given no arguments, as a person runs them from a
+// fresh clone, so each finds its own data files.
 
 const childProcess = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const request = require('supertest');
 
 const {
   DATA_FILE_AGE_WARNING,
-  ExampleUtils,
   NEEDS_ENTERPRISE
 } = require(path.join(__dirname, 'exampleUtils'));
 
-const DATA_DIR =
-  path.join(__dirname, '..', '..', '..', '..', 'cxx', 'data', 'ip-intelligence');
-const LITE_ASSET = path.join(DATA_DIR, '51Degrees-LiteIpiV41.ipi');
-const LITE_V_4_1_IPI = '51Degrees-LiteV41.ipi';
-const LITE_V_4_1_HASH = '51Degrees-LiteV4.1.hash';
 const CONTACT_US = 'https://51degrees.com/contact-us?utm_source=code';
 const NEEDS_LICENCE_KEY = 'which needs a licence key';
 const TIMEOUT_MS = 300000;
+
+// Where the offline processing example writes, from its own folder.
+const OFFLINE_OUTPUT = path.resolve(__dirname, '..', '..', '..', '..', 'cxx',
+  'data', 'ip-intelligence', 'offline-processing-output.yml');
 
 // Every example ends with a Find out more section, which gives this API's
 // folder and links to 51degrees.com tagged with the example.
@@ -64,16 +59,11 @@ const SETTINGS = [
   '_51DEGREES_LICENSE_KEY'
 ];
 
-// The free Lite data file, downloaded if it is missing.
-const liteFile = () => fs.existsSync(LITE_ASSET)
-  ? LITE_ASSET
-  : ExampleUtils.findFile(LITE_V_4_1_IPI);
-
 // Runs an example in its own process, from its own folder, as a person
 // runs it. The examples skip their main block under jest, so the jest
 // variable is removed too. Names are matched without regard to case, as
 // Windows matches them.
-const runExample = (file, args = []) => {
+const runExample = (file) => {
   const remove = new Set(SETTINGS.concat(['JEST_WORKER_ID'])
     .map((name) => name.toUpperCase()));
   const env = Object.assign({}, process.env);
@@ -83,7 +73,7 @@ const runExample = (file, args = []) => {
     }
   }
   return childProcess.spawnSync(
-    process.execPath, [path.basename(file), ...args], {
+    process.execPath, [path.basename(file)], {
       cwd: path.join(__dirname, path.dirname(file)),
       env,
       encoding: 'utf8',
@@ -144,19 +134,43 @@ const expectPageEndsWithFindOutMore = (text) => {
   expect(text.slice(section)).toContain(FIND_OUT_MORE_LINK);
 };
 
-// Makes the settings of a web example use the free Lite data files and
-// the elements in its folder.
-const webOptions = (dir, dataFiles) => {
+// Builds the Pipeline of a web example from its own 51d.json, in its own
+// folder, as a person runs it, so the data files are the ones the file
+// names. Usage sharing is removed, so that the test sends nothing to
+// 51Degrees.
+const setPipeline = (example, dir) => {
   const options = JSON.parse(fs.readFileSync(path.join(dir, '51d.json')));
   options.PipelineOptions.Elements = options.PipelineOptions.Elements.filter(
     (element) => !element.elementName.includes('shareUsage'));
-  options.PipelineOptions.Elements.forEach((element, i) => {
-    if (element.elementName.startsWith('.')) {
-      element.elementName = path.join(dir, element.elementName);
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    example.setPipeline(options);
+  } finally {
+    process.chdir(cwd);
+  }
+};
+
+// Runs an example that writes a file, and gives its result and what it
+// wrote once the file is as it was, because the repository holds one of
+// them. The file is found from the example's own folder.
+const runExampleThatWrites = (file, output, run = runExample) => {
+  const written = path.resolve(__dirname, path.dirname(file), output);
+  const before = fs.existsSync(written) ? fs.readFileSync(written) : undefined;
+  try {
+    const result = run(file);
+    return {
+      ...result,
+      written,
+      content: fs.existsSync(written) ? fs.readFileSync(written, 'utf8') : ''
+    };
+  } finally {
+    if (before === undefined) {
+      fs.rmSync(written, { force: true });
+    } else {
+      fs.writeFileSync(written, before);
     }
-    element.elementParameters.dataFilePath = dataFiles[i];
-  });
-  return options;
+  }
 };
 
 // The web examples run in this process, so the settings are removed from
@@ -176,31 +190,50 @@ afterAll(() => {
   }
 });
 
+describe('A file an example writes', () => {
+  // Stands in for an example that stops part way through the file.
+  const stops = (file) => {
+    fs.writeFileSync(path.join(__dirname, file), 'part of the results');
+    throw new Error('stopped');
+  };
+  const output = `put-back-${process.pid}.txt`;
+  const written = path.join(__dirname, output);
+  const run = () => runExampleThatWrites(output, output, stops);
+  afterEach(() => fs.rmSync(written, { force: true }));
+
+  test('is removed where there was none', () => {
+    expect(run).toThrow('stopped');
+    expect(fs.existsSync(written)).toBe(false);
+  });
+
+  test('is as it was where there was one', () => {
+    fs.writeFileSync(written, 'before');
+    expect(run).toThrow('stopped');
+    expect(fs.readFileSync(written, 'utf8')).toBe('before');
+  });
+});
+
 describe('Examples without settings', () => {
   test('getting started marks the Enterprise properties', () => {
-    const result = runExample('gettingstarted-console/gettingStarted.js', [liteFile()]);
+    const result = runExample('gettingstarted-console/gettingStarted.js');
     expectOutput(result, `Country: ${NEEDS_ENTERPRISE}`, CONTACT_US);
     // The Lite data file has the registration properties.
     expect(result.stdout).not.toContain(`Registered Name: ${NEEDS_ENTERPRISE}`);
   }, TIMEOUT_MS);
 
   test('metadata says what the Enterprise data file adds', () => {
-    expectOutput(runExample('metadata-console/metaData.js', [liteFile()]),
+    expectOutput(runExample('metadata-console/metaData.js'),
       'The Enterprise data file adds', CONTACT_US);
   }, TIMEOUT_MS);
 
   test('offline processing marks the Enterprise properties', () => {
-    const output = path.join(os.tmpdir(), 'offline-processing-free-ipi.yml');
-    try {
-      expectOutput(runExample('offlineprocessing-console/offlineProcessing.js', [
-        liteFile(), path.join(DATA_DIR, 'evidence.yml'), output
-      ]), CONTACT_US);
-      const yaml = fs.readFileSync(output, 'utf8');
-      expect(yaml).toContain('# Some of these properties need the Enterprise data file.');
-      expect(yaml).toContain(`ip.country: ${NEEDS_ENTERPRISE}`);
-    } finally {
-      fs.rmSync(output, { force: true });
-    }
+    // The output is written beside the evidence file.
+    const result = runExampleThatWrites(
+      'offlineprocessing-console/offlineProcessing.js', OFFLINE_OUTPUT);
+    expectOutput(result, `See results in: '${result.written}'`, CONTACT_US);
+    expect(result.content)
+      .toContain('# Some of these properties need the Enterprise data file.');
+    expect(result.content).toContain(`ip.country: ${NEEDS_ENTERPRISE}`);
   }, TIMEOUT_MS);
 
   test('performance runs on the ASN data file', () => {
@@ -209,34 +242,25 @@ describe('Examples without settings', () => {
   }, TIMEOUT_MS);
 
   test('compare says what it needs and stops', () => {
-    const output = path.join(os.tmpdir(), 'compare-free.csv');
-    try {
-      expectOutput(runExample('compare-console/compare.js', [
-        liteFile(), path.join(DATA_DIR, 'geoip_comparison_evidence.csv'), output
-      ]), 'Comparing locations needs the Latitude, Longitude and Areas properties',
+    expectOutput(
+      runExampleThatWrites('compare-console/compare.js', 'compare-output.csv'),
+      'Comparing locations needs the Latitude, Longitude and Areas properties',
       CONTACT_US);
-    } finally {
-      fs.rmSync(output, { force: true });
-    }
   }, TIMEOUT_MS);
 
   test('country translation says what it needs and stops', () => {
-    expectOutput(runExample('country-translation-console/gettingStarted.js', [liteFile()]),
+    expectOutput(runExample('country-translation-console/gettingStarted.js'),
       'Ordering the countries needs the', CONTACT_US);
   }, TIMEOUT_MS);
 
   test('metrics says what it needs and stops', () => {
-    const output = path.join(os.tmpdir(), 'metrics-free.csv');
-    try {
-      expectOutput(runExample('metrics-console/metrics.js', [liteFile(), output]),
-        'Measuring the areas needs the Areas property', CONTACT_US);
-    } finally {
-      fs.rmSync(output, { force: true });
-    }
+    expectOutput(
+      runExampleThatWrites('metrics-console/metrics.js', 'metrics-output.csv'),
+      'Measuring the areas needs the Areas property', CONTACT_US);
   }, TIMEOUT_MS);
 
   test('suspicious says what it needs and stops', () => {
-    expectOutput(runExample('suspicious-console/suspicious.js', [liteFile()]),
+    expectOutput(runExample('suspicious-console/suspicious.js'),
       'Telling whether an IP address is suspicious needs the', CONTACT_US);
   }, TIMEOUT_MS);
 
@@ -254,9 +278,7 @@ describe('Examples without settings', () => {
   }, TIMEOUT_MS);
 
   test('mixed getting started marks the Enterprise properties', () => {
-    const result = runExample('mixed/gettingstarted-console/gettingStarted.js', [
-      ExampleUtils.findFile(LITE_V_4_1_HASH), liteFile()
-    ]);
+    const result = runExample('mixed/gettingstarted-console/gettingStarted.js');
     expectOutput(result, `Device Type: ${NEEDS_ENTERPRISE}`,
       `Country: ${NEEDS_ENTERPRISE}`, CONTACT_US);
     // The Lite data files have these properties.
@@ -267,7 +289,7 @@ describe('Examples without settings', () => {
   test('the web page marks the Enterprise properties', async () => {
     const dir = path.join(__dirname, 'gettingstarted-web');
     const example = require(path.join(dir, 'gettingStarted.js'));
-    example.setPipeline(webOptions(dir, [liteFile()]));
+    setPipeline(example, dir);
     const response = await request(example.server).get('/?client-ip=8.8.8.8');
     expect(response.statusCode).toBe(200);
     expect(response.text).toContain(NEEDS_ENTERPRISE);
@@ -278,9 +300,7 @@ describe('Examples without settings', () => {
   test('the mixed web page marks the Enterprise properties', async () => {
     const dir = path.join(__dirname, 'mixed', 'gettingstarted-web');
     const example = require(path.join(dir, 'gettingStarted.js'));
-    example.setPipeline(webOptions(dir, [
-      ExampleUtils.findFile(LITE_V_4_1_HASH), liteFile()
-    ]));
+    setPipeline(example, dir);
     const response = await request(example.server).get('/?client-ip=8.8.8.8');
     expect(response.statusCode).toBe(200);
     expect(response.text).toContain(NEEDS_ENTERPRISE);
@@ -298,9 +318,7 @@ describe('Examples without settings', () => {
         env[name] = value;
       }
     }
-    const child = childProcess.spawn(process.execPath, [
-      'gettingStarted.js', ExampleUtils.findFile(LITE_V_4_1_HASH), liteFile()
-    ], {
+    const child = childProcess.spawn(process.execPath, ['gettingStarted.js'], {
       cwd: path.join(__dirname, 'mixed', 'gettingstarted-api'),
       env,
       stdio: ['ignore', 'pipe', 'pipe']

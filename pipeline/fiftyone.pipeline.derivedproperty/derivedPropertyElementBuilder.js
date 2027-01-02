@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -66,6 +66,7 @@ class DerivedPropertyElementBuilder {
    *   script's own Name must equal.
    * @param {string} text the script.
    * @returns {DerivedPropertyElementBuilder} this builder.
+   * @throws {TypeError} when the name is blank or the text is not a string
    */
   addScript (name, text) {
     if (typeof name !== 'string' || name.trim() === '') {

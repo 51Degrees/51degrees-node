@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -43,8 +43,14 @@ module.exports = {
     'sealed Human Confidence result in the evidence query.humanconfidence. ' +
     'Add a CloudRequestEngine before the DerivedCloudEngine to get the ' +
     'value from the cloud service.',
+  // Why a cloud engine has no Element Data where the cloud request failed. It
+  // is the reason the missing property service gives for the same thing.
+  noDataRequestFailed: 'This is because an upstream cloud request failed, ' +
+    'so no data was available to populate the property.',
   // warning message to be shown for conflicted evidences
-  evidenceConflict: "WARNING: '%s:%s' evidence conflicts with %s",
+  evidenceConflict: "WARNING: '%s' evidence conflicts with %s",
+  // The error for an answer that is not JSON.
+  answerNotJson: 'The cloud service gave an answer that is not JSON.',
   // Refused when the engine is built, each saying why the cloud service
   // would refuse every request.
   noCredential: 'CloudRequestEngine needs a resourceKey or a licenseKey ' +
@@ -103,5 +109,7 @@ module.exports = {
   productHintLicenseKey: 'With a license key alone, the ' +
     'answer holds only the properties requestedProperties names that the ' +
     "license key includes, so check that requestedProperties names the '%s' " +
-    'properties wanted and that the license key includes them.'
+    'properties wanted and that the license key includes them.',
+  // what is logged for an error that can't be written as text
+  errorWithoutText: 'An error that has no text.'
 };

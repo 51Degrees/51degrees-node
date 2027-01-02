@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -134,7 +134,7 @@ describe('client-side caching headers', () => {
     for (const response of [script, json]) {
       expect(response.statusCode).toBe(200);
       expect(response.headers['cache-control']).toBe('private, max-age=1800');
-      expect(response.headers.vary).toBe('user-agent');
+      expect(response.headers.vary).toBe('host, protocol, user-agent');
       expect(response.headers.etag).toMatch(/^W\/"[0-9a-f]{32}"$/);
       expect(Number(response.headers['content-length']))
         .toBe(Buffer.byteLength(response.text));
@@ -171,7 +171,7 @@ describe('client-side caching headers', () => {
         expect(again.text).toBe('');
         expect(again.headers.etag).toBe(first.headers.etag);
         expect(again.headers['cache-control']).toBe('private, max-age=1800');
-        expect(again.headers.vary).toBe('user-agent');
+        expect(again.headers.vary).toBe('host, protocol, user-agent');
       }
 
       const changed = await getScript(server, { 'If-None-Match': 'W/"other"' });
@@ -287,7 +287,7 @@ describe('client-side caching headers', () => {
       expect(kept.statusCode).toBe(304);
       expect(kept.headers['cache-control']).toBe('private, max-age=1800');
       expect(kept.headers.etag).toBe(good.headers.etag);
-      expect(kept.headers.vary).toBe('user-agent');
+      expect(kept.headers.vary).toBe('host, protocol, user-agent');
 
       const keptAfterProcessing = await getScript(
         makeServer({ failing: true, processFirst: true }),

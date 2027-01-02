@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -21,6 +21,7 @@
  * ********************************************************************* */
 
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 
 const {
   liteDataFileName, enterpriseDataFileName,
@@ -48,18 +49,17 @@ describe('Examples', () => {
     // A person reads this in a terminal, so the link has to be one they can
     // follow.
     expect(output.text).toContain(
-      'https://51degrees.com/documentation/4.5/_device_detection__hash.html?');
+      'https://51degrees.com/documentation/_device_detection__hash.html?');
     expect(output.text).not.toMatch(/^\/documentation\//m);
   });
 });
 
+const needsFile = needs.file(...dataFileDirectories.map(
+  (folder) => path.join(folder, enterpriseDataFileName)));
+
 describe('Examples', () => {
-  test('onpremise match metrics Enterprise data file', async () => {
+  needs.test(needsFile, 'onpremise match metrics Enterprise data file', async () => {
     const filePath = getDataFilePath(enterpriseDataFileName);
-    if (filePath === undefined) {
-      throw new Error(`No TAC data file '${enterpriseDataFileName}' found at 
-        '${dataFileDirectories}'!`);
-    }
     await example.run(filePath, process.stdout, exampleConstants.defaultEvidenceValues.slice(2, 3));
     expect(true);
   });

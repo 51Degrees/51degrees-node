@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -37,7 +37,7 @@
  * for that option is sufficient:
  *
  * For details of what each setting does, see the
- * [Share Usage reference](/documentation/4.5/_pipeline_api__features__usage_sharing.html)
+ * [Share Usage reference](/documentation/_pipeline_api__features__usage_sharing.html)
  *
  * This example is available in full on [GitHub](https://github.com/51Degrees/51degrees-node/tree/main/pipeline/fiftyone.pipeline.engines.fiftyone/examples/usageSharing/usageSharing.js).
  *

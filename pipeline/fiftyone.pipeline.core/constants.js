@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -25,5 +25,14 @@ module.exports = {
   evidenceObjectName: 'query.fod-js-object-name',
   // The web request, which the web integration adds whether or not any
   // element accepts it.
-  evidenceHttpRequest: 'server.http-request'
+  evidenceHttpRequest: 'server.http-request',
+  // Keys that are never passed on, whichever Flow Element accepts them, in
+  // lower case and matched as whole keys. A service that trusts forwarded
+  // evidence reads these names as what a front server received. The Cloud
+  // Request Engine, usage sharing and the JavaScript Builder leave them out.
+  evidenceNeverPassedOn: Object.freeze([
+    'query.signature', 'query.signature-input', 'query.signature-agent',
+    'query.host', 'query.protocol', 'query.request-method',
+    'query.request-path', 'query.request-query'
+  ])
 };

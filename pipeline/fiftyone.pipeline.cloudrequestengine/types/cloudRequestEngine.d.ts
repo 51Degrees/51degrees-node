@@ -94,11 +94,21 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      *
      * @returns {{page: string, script: string}} the page, and the address of
      * the client script for it
+     * @throws {Error} when the engine has no Resource Key
      */
     newHumanConfidencePage(): {
         page: string;
         script: string;
     };
+    /**
+     * The one Property this engine populates, which is the raw response. It is
+     * listed only under the Data Key cloud. The JSON Builder leaves that key
+     * out of the page, and no other, so an engine under a Data Key of its own
+     * lists only what it was given.
+     *
+     * @returns {object} the metadata of each Property, by name
+     */
+    getProperties(): object;
     /**
      * Check if the keys and properties have been fetched.
      *
@@ -190,9 +200,51 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {*} text the text
      * @param {Array<string|undefined>} [withheld] other values to leave out,
      * such as a sealed Human Confidence result and its transaction
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {string} the text without them
      */
-    hideSecrets(text: any, withheld?: Array<string | undefined>): string;
+    hideSecrets(text: any, withheld?: Array<string | undefined>, keys?: string[]): string;
+    /**
+     * The text of a log entry about an error of any element. The License Key of
+     * every Cloud Request Engine in the Pipeline and the value of every License
+     * Key parameter are left out first, and then the sealed Human Confidence
+     * result and each transaction, one the request came with included.
+     *
+     * @param {string} text the text of the error
+     * @param {FlowData} flowData the FlowData the error is recorded on
+     * @param {*} error the error
+     * @param {FlowElement} [failed] the element the error is recorded for
+     * @returns {string} the text to log
+     */
+    errorLogText(text: string, flowData: FlowData, error: any, failed?: FlowElement): string;
+    /**
+     * A cloud response parsed from JSON.
+     *
+     * @param {string} text the response
+     * @returns {*} the response parsed
+     * @throws {SyntaxError} where the response is not JSON
+     */
+    parseAnswer(text: string): any;
+    /**
+     * A cloud response with the License Key left out of every string in it, at
+     * any depth. The value of any License Key parameter is left out of its null
+     * reasons, errors, and warnings. The response is changed in place.
+     *
+     * @param {*} answer the response, parsed
+     * @returns {*} the response without the key
+     */
+    hideInAnswer(answer: any): any;
+    /**
+     * The headers of a cloud response for an error to hold, with the License
+     * Key left out of each name and value.
+     *
+     * @param {*} headers the headers
+     * @param {string[]} [keys] what to hide for the License Keys, the engine's
+     * own by default
+     * @returns {*} the headers without the key
+     */
+    hideInHeaders(headers: any, keys?: string[]): any;
     /**
      * Logs each entry of the warnings array of a cloud response as a warning,
      * with the License Key left out, because the cloud's text can name the
@@ -203,16 +255,22 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * @param {Array<string|undefined>} [withheld] for a request that carries a
      * sealed Human Confidence result, the other values the warnings must not
      * hold
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      */
-    logWarnings(answer: any, pipelines: Array<object>, withheld?: Array<string | undefined>): void;
+    logWarnings(answer: any, pipelines: Array<object>, withheld?: Array<string | undefined>, keys?: string[]): void;
     /**
      * Used to handle errors from http requests
      *
      * @param {import('http').ServerResponse} response Responce to get errors from
      * @param {string} [url] the address the request went to
+     * @param {Array<string|undefined>} [withheld] for a request that carries a
+     * sealed Human Confidence result, the other values to leave out of errors
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {Array<CloudRequestError>} Array of CloudRequestError from response
      */
-    getErrorsFromResponse(response: import("http").ServerResponse, url?: string): Array<CloudRequestError>;
+    getErrorsFromResponse(response: import("http").ServerResponse, url?: string, withheld?: Array<string | undefined>, keys?: string[]): Array<CloudRequestError>;
     /**
      * The errors an answer with a success status carries, being one for each
      * entry of its errors array, with the license key left out, or one saying
@@ -220,9 +278,13 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      *
      * @param {string} body the answer
      * @param {string} url the address the request went to
+     * @param {Array<string|undefined>} [withheld] for a request that carries a
+     * sealed Human Confidence result, the other values to leave out of errors
+     * @param {string[]} [keys] what to hide for the License Keys, being the
+     * engine's own where this is not given
      * @returns {Array<CloudRequestError>} the errors, none for a good answer
      */
-    answerErrors(body: string, url: string): Array<CloudRequestError>;
+    answerErrors(body: string, url: string, withheld?: Array<string | undefined>, keys?: string[]): Array<CloudRequestError>;
     /**
      * Internal process to fetch all the properties available under a resourcekey
      *
@@ -284,9 +346,10 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      * If there are evidence keys other than 'query.' that conflict then
      * this is unexpected so a warning will be logged.
      *
-     * The engine sends every Evidence value in the Flow Data, including the
-     * values no element in the pipeline accepts, because what the cloud
-     * service uses changes over time and knowing about the other Evidence is
+     * The engine sends the Evidence that the usage sharing specification
+     * shares, or that a Flow Element in the Pipeline accepts, including
+     * values the cloud service does not list, because what the cloud service
+     * uses changes over time and knowing about the other Evidence is
      * important to continued optimization. The reserved names and the web
      * request view are left out.
      *
@@ -295,24 +358,36 @@ declare class CloudRequestEngine extends CloudRequestEngine_base {
      */
     getContent(flowData: FlowData): object;
     /**
-     * The evidence the engine sends, being every value in the Flow Data,
-     * whether an element accepted it or not, apart from the web request
-     * view. addQueryData then leaves out the reserved names. The accepted
-     * values come first, so where the two would give the same name the
-     * accepted one is sent.
+     * The evidence the engine sends, being each value in the Flow Data that
+     * isSent allows, whether an element accepted it or not. addQueryData
+     * then leaves out the reserved names. passedOnValue gives what goes of
+     * each value. The accepted values come first, so where the two would give
+     * the same name the accepted one is sent.
      *
      * @param {Evidence} evidence the Flow Data's evidence
+     * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+     * Elements accept
      * @returns {object} the evidence keys and values to send
      */
-    sendableEvidence(evidence: Evidence): object;
+    sendableEvidence(evidence: Evidence, accepted?: import("fiftyone.pipeline.core/types/evidenceKeyFilter")): object;
     /**
-     * Whether an evidence key is sent to the cloud service. The reserved
-     * names are left out later, by addQueryData.
+     * Whether an evidence key is sent to the cloud service, by the rules of
+     * the Processing section of cloud-request-engine.md, with keys compared
+     * in any letter case. A key goes where usage sharing shares it whatever
+     * its configuration, or where a Flow Element in the Pipeline accepts it:
+     * a cookie only when its name starts 51D_, a query value only when its
+     * name starts 51D_ or it is accepted, id.email and id.salt only when that
+     * exact key is accepted, howItArrivedKeys only when the engine itself
+     * accepts that key, and every other key apart from the web request view,
+     * neverSentKeys and the Evidence that usage sharing never shares. The
+     * reserved names are left out later, by addQueryData.
      *
      * @param {string} key the evidence key
-     * @returns {boolean} false for the web request view, in any letter case
+     * @param {EvidenceKeyFilter} [accepted] the Evidence the Pipeline's Flow
+     * Elements accept
+     * @returns {boolean} true where the key is sent
      */
-    isSent(key: string): boolean;
+    isSent(key: string, accepted?: import("fiftyone.pipeline.core/types/evidenceKeyFilter")): boolean;
     /**
      * Add query data to the evidence.
      *
@@ -351,4 +426,5 @@ import RequestClient = require("./requestClient");
 import CloudDiscoveryState = require("./cloudDiscoveryState");
 import CloudRequestError = require("./cloudRequestError");
 type FlowData = import("fiftyone.pipeline.core/types/flowData");
+type FlowElement = import("fiftyone.pipeline.core/types/flowElement");
 type Evidence = import("fiftyone.pipeline.core/types/evidence");

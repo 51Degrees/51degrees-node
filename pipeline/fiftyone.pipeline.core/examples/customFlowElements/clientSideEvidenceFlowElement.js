@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -84,6 +84,7 @@ const getStarSign = (month, day) => {
   } else if ((month === 11 && day >= 23) || (month === 12 && day <= 21)) {
     return 'sagittarius';
   }
+  return null;
 };
 
 //! [class]
@@ -222,6 +223,12 @@ const server = http.createServer((req, res) => {
       return false;
     }
     return flowData.process().then(() => true);
+  }, function (error) {
+    // The request's form body can't be read.
+    console.error(error);
+    res.statusCode = 400;
+    res.end();
+    return false;
   }).then(function (processed) {
     if (processed === false) {
       return;
@@ -310,6 +317,13 @@ const server = http.createServer((req, res) => {
     res.statusCode = 200;
     res.setHeader('Content-Type', 'text/html');
     res.end(output);
+  }).catch(function (error) {
+    // Processing failed, or the answer couldn't be built.
+    console.error(error);
+    if (!res.headersSent) {
+      res.statusCode = 500;
+    }
+    res.end();
   });
 });
 

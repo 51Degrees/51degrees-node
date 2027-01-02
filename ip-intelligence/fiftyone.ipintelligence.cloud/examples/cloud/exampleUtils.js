@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -24,6 +24,9 @@ const fs = require('fs');
 
 const path = require('path');
 
+const dataExtension =
+  require(path.join(__dirname, '../../../fiftyone.ipintelligence.shared')).dataExtension;
+
 // The environment variable used to get the resource key to use when
 // running examples.
 const RESOURCE_KEY_VARIABLE = '_51DEGREES_RESOURCE_KEY';
@@ -31,6 +34,19 @@ const RESOURCE_KEY_VARIABLE = '_51DEGREES_RESOURCE_KEY';
 // Get the resource key from the environment.
 const getResourceKeyFromEnv = function () {
   return process.env[RESOURCE_KEY_VARIABLE] || undefined;
+};
+
+// A value for a page's map, which shows no place where it is empty. The
+// reason there is no value is for a person to read, not for the map, so it
+// is left out. Reading a Property the Resource Key lacks throws.
+const getMapValue = function (elementData, propertyName) {
+  try {
+    return elementData[propertyName].hasValue
+      ? dataExtension.getValueHelper(elementData, propertyName)
+      : '';
+  } catch (e) {
+    return '';
+  }
 };
 
 // The Properties a free Resource Key includes. A missing one of these does
@@ -148,10 +164,18 @@ const serveStaticAsset = (req, res, publicDir) => {
     return false;
   }
 
+  let decodedPath;
+  try {
+    decodedPath = decodeURIComponent(requestPath);
+  } catch (error) {
+    // A path that can't be decoded isn't one of the files.
+    return false;
+  }
+
   // Resolve the path within 'public' and guard against directory
   // traversal by rejecting anything that escapes the public directory.
   const normalised = path
-    .normalize(decodeURIComponent(requestPath))
+    .normalize(decodedPath)
     .replace(/^(\.\.[/\\])+/, '');
   const filePath = path.join(publicDir, normalised);
   if (!filePath.startsWith(path.resolve(publicDir))) {
@@ -174,6 +198,7 @@ const serveStaticAsset = (req, res, publicDir) => {
 
 module.exports = {
   RESOURCE_KEY_VARIABLE,
+  getMapValue,
   getMissingPaidProperties,
   getPaidKeyNote,
   getPaidKeyNoteText,

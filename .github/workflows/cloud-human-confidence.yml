@@ -33,6 +33,7 @@ on:
     paths:
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/examples/human-confidence-web/**'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/humanConfidenceLive.js'
+      - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud.js'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloudKeys.js'
       - 'pipeline/fiftyone.pipeline.cloudrequestengine/tests/*.staging.integration.test.js'
       - 'pipeline/setup.js'

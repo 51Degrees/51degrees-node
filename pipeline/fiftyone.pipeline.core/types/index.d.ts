@@ -10,6 +10,7 @@ export let ErrorMessages: {
     flowDataFinished: string;
     flowDataProcessed: string;
     elementDataFinished: string;
+    elementDataDisposed: string;
     usageSharingMoved: string;
 };
 export let Constants: {
@@ -30,4 +31,5 @@ export let JavascriptBuilder: typeof import("./javascriptbuilder");
 export let SequenceElement: typeof import("./sequenceElement");
 export let SetHeadersElement: typeof import("./setHeadersElement");
 export let Helpers: typeof import("./helpers");
+export let passedOnValue: typeof import("./passedOnValue");
 export let listSetting: typeof import("./listSetting");

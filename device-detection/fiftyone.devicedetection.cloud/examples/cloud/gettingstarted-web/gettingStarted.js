@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -58,7 +58,7 @@
  * and reads any value it hands to other work into its own variables first.
  *
  * Results can also be accessed in client-side code by using the `fod` object. See the
- * [JavaScriptBuilderElement](/documentation/4.5/apis/pipeline-node/class_java_script_builder_element.html)
+ * [JavaScriptBuilderElement](/documentation/apis/pipeline-node/class_java_script_builder_element.html)
  * for details on available settings such as changing the `fod` name.
  * ```
  * window.onload = function () {
@@ -201,7 +201,7 @@ const setPipeline = (options) => {
   // 'suppressProcessExceptions' is set to true in 51d.json
   // (PipelineOptions.BuildParameters) so that if the underlying cloud service fails
   // during request processing the device-detection pipeline degrades gracefully
-  // instead of returning a 500. Use false while developing to surface mistakes loudly.
+  // and the page is still built. Use false while developing to surface mistakes loudly.
   pipeline = new core.PipelineBuilder({
     // Enable custom javascript builder
     addJavaScriptBuilder: true,
@@ -264,6 +264,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/json', JSON.stringify(flowData.jsonbundler.json));
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else if (req.url.split('?')[0] === coreJsPath) {
     // Serve the client-side script built by the JavaScriptBuilder as a separate
@@ -280,6 +287,13 @@ const server = http.createServer(async (req, res) => {
       // Sends the caching headers.
       core.Helpers.writeClientSideResponse(req, res, flowData,
         'application/x-javascript', flowData.javascriptbuilder.javascript);
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   } else {
     flowData.process().then(function () {
@@ -334,6 +348,13 @@ const server = http.createServer(async (req, res) => {
           deviceId: DataExtension.getValueHelper(device, 'deviceid')
         })
       );
+    }).catch(function (error) {
+      // Processing failed, or the answer couldn't be built.
+      console.error(error);
+      if (!res.headersSent) {
+        res.statusCode = 500;
+      }
+      res.end();
     });
   }
 });

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -40,6 +40,8 @@ const DeviceDetectionCloudPipelineBuilder =
 
 // Load the example module
 const example = require(path.join(__dirname, '/userAgentClientHintsWeb.js'));
+require('../../../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 8);
 
 // Each case runs the example with one key. A case whose key is not set is
 // skipped, and its name and a warning say which variable to set.
@@ -174,6 +176,6 @@ describe('Examples', () => {
             .toBe(true);
         }
       }
-    }, 10000);
+    });
   }
 });

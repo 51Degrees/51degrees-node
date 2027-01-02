@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -63,8 +63,8 @@ function makeStorage () {
 }
 
 /**
- * Runs script, then waits for its complete handler or for half a second.
- * Gives what the script did.
+ * Runs script, then waits for its complete handler. Gives what the script
+ * did.
  *
  * @param {string} script the rendered client script
  * @param {string} objectName the name of the object the script makes
@@ -137,20 +137,18 @@ function runClientScript (script, objectName = 'fod') {
   };
   const context = vm.createContext(sandbox);
   vm.runInContext('var window = this;', context);
+  // A script that never completes leaves the test to its own limit.
   return new Promise((resolve) => {
-    let error = null;
-    let completed = false;
-    const done = setTimeout(() =>
-      resolve({ error, completed, requests }), 500);
     try {
       vm.runInContext(script, context, { filename: 'rendered.js' });
       vm.runInContext(objectName, context).complete(() => {
-        completed = true;
-        clearTimeout(done);
-        setTimeout(() => resolve({ error, completed, requests }), 0);
+        setTimeout(
+          () => resolve({ error: null, completed: true, requests }), 0);
       });
     } catch (err) {
-      error = String(err && err.message);
+      resolve({
+        error: String(err && err.message), completed: false, requests
+      });
     }
   });
 }

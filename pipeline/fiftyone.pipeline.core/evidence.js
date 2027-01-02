@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,30 +22,71 @@
 
 const url = require('url');
 const Constants = require('./constants');
+const acceptsEvidence = require('./acceptsEvidence');
+const allFlowElements = require('./allFlowElements');
+
+// The evidence keys of the request line.
+const requestLineKeys = [
+  'server.request-method', 'server.request-path', 'server.request-query'
+];
 
 const formContentType = 'application/x-www-form-urlencoded';
 
 /**
- * The path and the query string of a request line's target, undecoded and
- * byte for byte as the request line carried them, being what comes before
- * and after the first question mark and, when the target is a full URL,
- * after its host. The query is empty where the target carries none.
+ * The host, the path, and the query string of a request line's target. The
+ * path and the query are undecoded and byte for byte as the request line
+ * carried them, being what comes before and after the first question mark
+ * and, when the target is a full URL, after its host. The query is empty where
+ * the target carries none.
+ *
+ * The host is that of a full URL, with its port and without any user name. It
+ * is empty for an http or https URL that names none, with or without slashes
+ * after its scheme, and null for any other target.
  *
  * @param {*} target the request target, such as /page?a=1
- * @returns {{path: string, query: string}} the two parts
+ * @returns {{host: string|null, path: string, query: string}} the three parts
  */
 const requestLineParts = function (target) {
   const text = typeof target === 'string' ? target : '';
-  const withoutScheme = text.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
-  const mark = withoutScheme.indexOf('?');
-  if (mark < 0) {
-    return { path: withoutScheme, query: '' };
+  const start =
+    /^(?:(https?):(?:\/\/([^/?#]*))?|[a-z][a-z0-9+.-]*:\/\/([^/?#]*))/i.exec(text);
+  let host = null;
+  if (start !== null) {
+    host = withoutUser(start[2] || start[3] || '');
+    if (host === '' && start[1] === undefined) {
+      host = null;
+    }
   }
+  const rest = start === null ? text : text.substring(start[0].length);
+  const mark = rest.indexOf('?');
   return {
-    path: withoutScheme.substring(0, mark),
-    query: withoutScheme.substring(mark + 1)
+    host,
+    path: mark < 0 ? rest : rest.substring(0, mark),
+    query: mark < 0 ? '' : rest.substring(mark + 1)
   };
 };
+
+/**
+ * An authority without its user name, being its host and any port.
+ *
+ * @param {string} authority the authority
+ * @returns {string} what comes after the last at sign
+ */
+const withoutUser = (authority) =>
+  authority.substring(authority.lastIndexOf('@') + 1);
+
+/**
+ * The target of the request line as it was sent. Express takes the path a
+ * router is mounted at off request.url, and keeps the whole target in
+ * request.originalUrl. A plain Node request has only request.url.
+ *
+ * @param {object} request an HTTP request object
+ * @returns {*} the request target
+ */
+const requestTarget = (request) =>
+  typeof request.originalUrl === 'string' && request.originalUrl !== ''
+    ? request.originalUrl
+    : request.url;
 
 /**
  * Whether the request is a POST whose body is a form.
@@ -75,9 +116,17 @@ const isFormPost = function (request) {
  */
 const formEntries = function (body) {
   if (typeof body === 'string' || Buffer.isBuffer(body)) {
-    const params = new URLSearchParams(body.toString());
-    return [...new Set(params.keys())]
-      .map(name => [name, params.getAll(name).join(',')]);
+    // The values of each name, with the names in the order they first appear.
+    const fields = new Map();
+    for (const [name, value] of new URLSearchParams(body.toString())) {
+      const values = fields.get(name);
+      if (values === undefined) {
+        fields.set(name, [value]);
+      } else {
+        values.push(value);
+      }
+    }
+    return Array.from(fields, ([name, values]) => [name, values.join(',')]);
   }
   if (typeof body === 'object') {
     return Object.entries(body)
@@ -120,6 +169,28 @@ const formText = function (value) {
 };
 
 /**
+ * A buffer with room for the given number of bytes, which starts with the
+ * bytes held so far. It is the buffer given where that is long enough.
+ * Otherwise it is a new one of twice the size, or of the length needed where
+ * that is more.
+ *
+ * @param {Buffer} held the buffer the body is copied into
+ * @param {number} needed how many bytes it must have room for
+ * @param {number} limit the largest body read
+ * @returns {Buffer} the buffer to go on with
+ */
+const withRoomFor = function (held, needed, limit) {
+  if (needed <= held.length) {
+    return held;
+  }
+  const doubled = Math.max(needed, held.length * 2);
+  const larger = Buffer.allocUnsafe(
+    needed <= limit && doubled > limit ? Number(limit) : doubled);
+  larger.set(held);
+  return larger;
+};
+
+/**
  * Read a form body from a request into request.body, unless the request is
  * not a form POST, something has read the body already, or the body is
  * larger than the limit.
@@ -137,24 +208,39 @@ const readFormBody = function (request, maxBytes) {
       resolve();
       return;
     }
-    const chunks = [];
+    let held = Buffer.alloc(0);
+    let used = 0;
     let length = 0;
-    let tooLarge = false;
+    let reading = true;
+    const stop = () => {
+      reading = false;
+      held = undefined;
+    };
     request.on('data', chunk => {
+      if (reading === false) {
+        return;
+      }
       length += chunk.length;
       if (length > maxBytes) {
-        tooLarge = true;
-      } else if (tooLarge === false) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        stop();
+        return;
       }
+      const piece = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      held = withRoomFor(held, used + piece.length, maxBytes);
+      held.set(piece, used);
+      used += piece.length;
     });
     request.on('end', () => {
-      if (tooLarge === false) {
-        request.body = Buffer.concat(chunks).toString('utf8');
+      if (reading === true) {
+        request.body = held.toString('utf8', 0, used);
+        stop();
       }
       resolve();
     });
-    request.on('error', reject);
+    request.on('error', error => {
+      stop();
+      reject(error);
+    });
   });
 };
 
@@ -224,10 +310,9 @@ class Evidence {
 
     let keep;
 
-    for (let flowElement in this.flowData.pipeline.flowElements) {
-      flowElement = this.flowData.pipeline.flowElements[flowElement];
-
-      if (flowElement.evidenceKeyFilter.filterEvidenceKey(key) ||
+    for (const flowElement of allFlowElements(this.flowData.pipeline)) {
+      if ((flowElement.evidenceKeyFilter &&
+          flowElement.evidenceKeyFilter.filterEvidenceKey(key)) ||
         (flowElement.keptEvidenceKeyFilter &&
           flowElement.keptEvidenceKeyFilter.filterEvidenceKey(key))) {
         keep = true;
@@ -270,8 +355,14 @@ class Evidence {
   /**
    * Add evidence to flowData from an HTTP request
    * This helper automatically adds evidence:
-   * headers, cookies, session values, protocol, IP, query params and, for a
-   * POST with a form body, the form values.
+   * headers, cookies, session values, protocol, the scheme of the connection,
+   * IP, query params and, for a POST with a form body, the form values. The
+   * pseudo-headers of an HTTP/2 request, such as :path, are not headers, so
+   * they are not added.
+   *
+   * The host is the :authority of an HTTP/2 request, or the one in the request
+   * line's target where that is a full URL, and otherwise the Host header. An
+   * http or https URL that names no host gives none.
    *
    * Form values are added as query evidence after the query string, so a
    * form value replaces a query string value of the same name. They are
@@ -287,12 +378,14 @@ class Evidence {
    * The web request is also added as server.http-request, whether or not an
    * element accepts it, as a frozen object holding every value read from
    * the request under the key it has as evidence, with the request line as
-   * server.request-method, server.request-path and server.request-query.
-   * It is there
-   * for elements that read the request without accepting evidence, such as
-   * the usage sharing element, and so that what the request carried can be
-   * used once processing is done, when the request's socket may have
-   * closed.
+   * server.request-method, server.request-path and server.request-query, and
+   * the scheme of the connection as server.request-scheme. Each of these four
+   * is evidence as well where an element accepts it. The path and query are
+   * those of request.originalUrl where a framework gives it, as Express does,
+   * so they have the path a router is mounted at. The object is there for
+   * elements that read the request without accepting evidence, such as the
+   * usage sharing element, and so that what the request carried can be used
+   * once processing is done, when the request's socket may have closed.
    *
    * @param {object} request an HTTP request object
    * @returns {Evidence} return updated evidence
@@ -305,9 +398,25 @@ class Evidence {
       add: (key, value) => values.push([key, value])
     };
 
+    // The host the request itself names, which is used in place of the Host
+    // header (RFC 9112 section 3.2.2 and RFC 9113 section 8.3.1).
+    const requestLine = requestLineParts(requestTarget(request));
+    const authority = request.headers[':authority'];
+    const host = typeof authority === 'string' && authority !== ''
+      ? withoutUser(authority)
+      : requestLine.host;
+
     // Process headers
 
     Object.keys(request.headers).forEach(key => {
+      if (host !== null && key.toLowerCase() === 'host') {
+        return;
+      }
+      // A name that starts with a colon is an HTTP/2 pseudo-header, such as
+      // :path, which RFC 9113 section 8.3 says isn't a header.
+      if (key.startsWith(':')) {
+        return;
+      }
       const value = request.headers[key];
       let requestHeaderKey;
       let requestHeaderValue;
@@ -340,6 +449,10 @@ class Evidence {
         });
       }
     });
+
+    if (host) {
+      evidence.add('header.host', host);
+    }
 
     // Add protocol
 
@@ -394,6 +507,8 @@ class Evidence {
 
     // Get querystring data. The visitor's browser sends the request URL, so
     // one that cannot be read leaves out the query string, not the request.
+    // This reads request.url, as a site's own middleware can change the query
+    // there.
 
     let URL;
     try {
@@ -437,11 +552,23 @@ class Evidence {
     // request line has it. All three values are always on the view, with
     // the query empty where there was none, so an absent key says the
     // request line was not supplied rather than that it had no query.
-    const requestLine = requestLineParts(request.url);
     httpRequest['server.request-method'] =
       typeof request.method === 'string' ? request.method : '';
     httpRequest['server.request-path'] = requestLine.path;
     httpRequest['server.request-query'] = requestLine.query;
+
+    // The scheme of the connection this server took the request on, and
+    // never what a header or the request target says.
+    httpRequest['server.request-scheme'] =
+      request.connection.encrypted ? 'https' : 'http';
+
+    // A Flow Element that accepts one of the four gets it as evidence too.
+    // One that no element accepts isn't set aside, so it isn't passed on.
+    for (const key of [...requestLineKeys, 'server.request-scheme']) {
+      if (acceptsEvidence(this.flowData.pipeline, key)) {
+        this.add(key, httpRequest[key]);
+      }
+    }
     this.add(Constants.evidenceHttpRequest, Object.freeze(httpRequest));
 
     return this;

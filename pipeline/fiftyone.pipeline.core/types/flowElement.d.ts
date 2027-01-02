@@ -9,7 +9,8 @@ export = FlowElement;
  * A FlowElement is placed inside a pipeline
  * It receives Evidence via a FlowData object
  * It uses this to optionally create ElementData on the Flowdata
- * It has a unique dataKey which is used to extract data from the FlowData
+ * It has a dataKey which is used to extract data from the FlowData. Where two
+ * elements of a pipeline share one, the data added last is what it finds
  * Any errors in processing are caught in the FlowData's errors object
  **/
 declare class FlowElement {
@@ -120,6 +121,26 @@ declare class FlowElement {
      * @returns {object} dictionary of properties
      */
     getProperties(): object;
+    /**
+     * The text of a log entry about an error of any element of the Pipeline. An
+     * element can change the text here.
+     *
+     * @param {string} text the text of the error
+     * @param {FlowData} flowData the FlowData the error is recorded on
+     * @param {*} error the error
+     * @param {FlowElement} [failed] the element the error is recorded for
+     * @returns {string} the text to log
+     */
+    errorLogText(text: string, flowData: FlowData, error: any, failed?: FlowElement): string;
+    /**
+     * Why this element has no Element Data in a Flow Data, for the error a
+     * read of it gives. An element that knows the reason says it here.
+     *
+     * @param {FlowData} flowData the FlowData that was read
+     * @returns {string | undefined} a sentence with the reason, or undefined
+     * where the element has none to give
+     */
+    missingDataReason(flowData: FlowData): string | undefined;
     /**
      * Internal log
      *

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -20,10 +20,21 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const crypto = require('crypto');
+const { performance } = require('perf_hooks');
 const engines = require('fiftyone.pipeline.engines');
 
 const Tracker = engines.Tracker;
 const LRU = engines.Lru;
+
+/**
+ * The key an entry is held under, being a digest of the evidence.
+ *
+ * @param {object} cacheKey key value store of evidence
+ * @returns {string} the digest
+ */
+const digestOf = (cacheKey) => crypto.createHash('sha256')
+  .update(JSON.stringify(cacheKey)).digest('base64');
 
 /**
  * The ShareUsageTracker is used by the ShareUsageElement to determine
@@ -54,7 +65,9 @@ class ShareUsageTracker extends Tracker {
    * @returns {boolean} whether put in cache
    **/
   match (key, value) {
-    const difference = Date.now() - value;
+    // Elapsed time, so setting the system time doesn't change when a repeat
+    // is shared.
+    const difference = performance.now() - value;
 
     if (difference >= this.interval) {
       this.put(key, value);
@@ -72,7 +85,7 @@ class ShareUsageTracker extends Tracker {
    * @returns {*} value stored in cache
    **/
   get (cacheKey) {
-    return this.cache.read(cacheKey);
+    return this.cache.read(digestOf(cacheKey));
   }
 
   /**
@@ -82,7 +95,7 @@ class ShareUsageTracker extends Tracker {
    * to place in cache
    **/
   put (cacheKey) {
-    this.cache.write(cacheKey, Date.now());
+    this.cache.write(digestOf(cacheKey), performance.now());
   }
 }
 

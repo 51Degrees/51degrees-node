@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -95,6 +95,21 @@ const isWeightedItem = function (item) {
     Object.prototype.hasOwnProperty.call(item, 'value') &&
     (typeof item.rawWeight === 'number' ||
       typeof item.rawweighting === 'number');
+};
+
+// The types of a Property whose value is WKT text, in lower case.
+const wktTypes = ['wkb', 'wkbr', 'wkt', 'wktstring'];
+
+/**
+ * The type a Property's metadata gives, in lower case.
+ *
+ * @param {object} metadata the Property's metadata
+ * @returns {string} the type, or empty text where there is none
+ */
+const typeOf = function (metadata) {
+  const key = Object.keys(metadata).find(
+    (name) => name.toLowerCase() === 'type');
+  return key === undefined ? '' : String(metadata[key]).toLowerCase();
 };
 
 /**
@@ -371,17 +386,21 @@ class JSONBundlerElement extends FlowElement {
           output[flowElement.toLowerCase()][property.toLowerCase() + 'nullreason'] = nullReason;
         }
 
+        // WKT is an object with the one member, value, under the Property's
+        // name and wkt. The text under the name alone is deprecated.
+        const wktName = property.toLowerCase() + 'wkt';
+        if (value !== null && value !== undefined &&
+          wktTypes.includes(typeOf(properties[property])) &&
+          Object.keys(properties).every(
+            (name) => name.toLowerCase() !== wktName)) {
+          output[flowElement.toLowerCase()][wktName] =
+            typeof value === 'string' ? { value } : value;
+        }
+
         const propertyObject = properties[property];
 
         if (sequence < MaxJavaScriptSequence) {
-          const type =
-            propertyObject[
-              Object.keys(propertyObject).find(
-                (key) => key.toLowerCase() === 'type'
-              )
-            ];
-
-          if (type && type.toLowerCase() === 'javascript') {
+          if (typeOf(propertyObject) === 'javascript') {
             if (value) {
               output.javascriptProperties.push(flowElement.toLowerCase() + '.' + property.toLowerCase());
             }

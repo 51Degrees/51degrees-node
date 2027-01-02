@@ -706,8 +706,11 @@ SWIG_TypeQueryModule(swig_module_info *start,
  * the packed data object and SWIGV8_AppendOutput are left out, as the
  * wrappers never call them. V8ErrorHandler::error leaves its unused code
  * parameter unnamed, and getCPtr converts the pointer to a double
- * explicitly.
+ * explicitly. Each thread also has its own class templates.
  * ----------------------------------------------------------------------------- */
+
+#include <map>
+#include <mutex>
 
 /* ---------------------------------------------------------------------------
  * These typedefs and defines are used to deal with v8 API changes
@@ -898,14 +901,42 @@ public:
   v8::Persistent<v8::Object> handle;
 };
 
+/* The template of a class, one for each thread that loads the module. A
+ * template belongs to the isolate it was made in, and a worker thread has an
+ * isolate of its own. With one template for the process, a worker's load would
+ * replace the main thread's. Nothing is reset as a thread ends, because its
+ * isolate has gone by then. */
+class SWIGV8_ClassTemplate {
+public:
+  void Reset(v8::Isolate *isolate, v8::Local<v8::FunctionTemplate> value) {
+    ofThisThread()[this].Reset(isolate, value);
+  }
+
+  bool IsEmpty() const {
+    return ofThisThread()[this].IsEmpty();
+  }
+
+  operator const v8::Persistent<v8::FunctionTemplate> &() const {
+    return ofThisThread()[this];
+  }
+
+private:
+  typedef std::map<const SWIGV8_ClassTemplate *, v8::Persistent<v8::FunctionTemplate> > Templates;
+
+  static Templates &ofThisThread() {
+    static thread_local Templates templates;
+    return templates;
+  }
+};
+
 class SWIGV8_ClientData {
 public:
-  v8::Persistent<v8::FunctionTemplate> class_templ;
+  SWIGV8_ClassTemplate class_templ;
 
   void (*dtor) (const v8::WeakCallbackInfo<SWIGV8_Proxy> &data);
 };
 
-SWIGRUNTIME v8::Persistent<v8::FunctionTemplate> SWIGV8_SWIGTYPE_Proxy_class_templ;
+SWIGRUNTIME SWIGV8_ClassTemplate SWIGV8_SWIGTYPE_Proxy_class_templ;
 
 SWIGRUNTIME int SWIG_V8_ConvertInstancePtr(SWIGV8_OBJECT objRef, void **ptr, swig_type_info *info, int flags) {
   SWIGV8_HANDLESCOPE();
@@ -1170,6 +1201,9 @@ SWIGRUNTIME void JS_veto_set_variable(v8::Local<v8::Name> property, v8::Local<v8
     }
 fail: ;
 }
+
+
+#include <uv.h>
 
 
 /* -------- TYPES TABLE (BEGIN) -------- */
@@ -1893,6 +1927,127 @@ SWIGINTERN std::string const &EvidenceBase_get(EvidenceBase *self,std::string co
 SWIGINTERN size_t EvidenceBase_size(EvidenceBase *self){
         return self->size();
     }
+
+/*
+ * One refresh. It is created and deleted on the JavaScript thread. The pool's
+ * thread uses only the engine and the error.
+ */
+struct RefreshDataWork {
+  uv_work_t request;
+  EngineBase *engine;
+  bool failed;
+  std::string error;
+  v8::Isolate *isolate;
+  v8::Global<v8::Context> context;
+  /* Keeps the engine from being collected while it refreshes. */
+  v8::Global<v8::Object> engineObject;
+  v8::Global<v8::Promise::Resolver> resolver;
+  /* Set if the environment, such as a worker thread, is ending. */
+  void (*whenEnded)(void *);
+  void *whenEndedArgument;
+  node::AsyncCleanupHookHandle cleanupHook;
+};
+
+/* Waits for the refresh where the environment ends before it does. */
+static void RefreshDataEnvironmentEnding(
+    void *argument, void (*whenEnded)(void *), void *whenEndedArgument) {
+  RefreshDataWork *work = static_cast<RefreshDataWork *>(argument);
+  work->whenEnded = whenEnded;
+  work->whenEndedArgument = whenEndedArgument;
+}
+
+/* Runs on a thread of the pool, where nothing of V8 can be used. */
+static void RefreshDataExecute(uv_work_t *request) {
+  RefreshDataWork *work = static_cast<RefreshDataWork *>(request->data);
+  try {
+    work->engine->refreshData();
+  } catch (const std::exception &e) {
+    work->failed = true;
+    work->error = e.what();
+  } catch (...) {
+    work->failed = true;
+    work->error = "Unknown exception";
+  }
+}
+
+/* Runs on the JavaScript thread once the refresh has ended. */
+static void RefreshDataComplete(uv_work_t *request, int status) {
+  std::unique_ptr<RefreshDataWork> work(
+    static_cast<RefreshDataWork *>(request->data));
+  if (work->whenEnded != nullptr) {
+    /* No JavaScript can run, so nothing is told how the refresh ended. */
+    void (*whenEnded)(void *) = work->whenEnded;
+    void *whenEndedArgument = work->whenEndedArgument;
+    work.reset();
+    whenEnded(whenEndedArgument);
+    return;
+  }
+
+  /* Deleting the handle doesn't remove the hook. */
+  node::RemoveEnvironmentCleanupHook(std::move(work->cleanupHook));
+
+  v8::Isolate *isolate = work->isolate;
+  v8::HandleScope handleScope(isolate);
+  v8::Local<v8::Context> context = work->context.Get(isolate);
+  v8::Context::Scope contextScope(context);
+  /* The promise's callbacks run as this scope ends. */
+  node::CallbackScope callbackScope(
+    isolate, work->engineObject.Get(isolate), node::async_context{0, 0});
+  v8::Local<v8::Promise::Resolver> resolver = work->resolver.Get(isolate);
+  if (status != 0 && work->failed == false) {
+    work->failed = true;
+    work->error = uv_strerror(status);
+  }
+  if (work->failed) {
+    v8::Local<v8::String> message;
+    if (v8::String::NewFromUtf8(isolate, work->error.c_str(),
+      v8::NewStringType::kNormal).ToLocal(&message) == false) {
+      message = v8::String::Empty(isolate);
+    }
+    resolver->Reject(context, v8::Exception::Error(message)).FromMaybe(false);
+  } else {
+    resolver->Resolve(context, v8::Undefined(isolate)).FromMaybe(false);
+  }
+}
+
+
+static SwigV8ReturnValue RefreshDataAsync(const SwigV8Arguments &args) {
+  SWIGV8_HANDLESCOPE();
+
+  v8::Isolate *isolate = args.GetIsolate();
+  v8::Local<v8::Context> context = isolate->GetCurrentContext();
+  v8::Local<v8::Promise::Resolver> resolver;
+  std::unique_ptr<RefreshDataWork> work;
+  void *engine = nullptr;
+
+  if (args.Length() != 1) SWIG_exception_fail(SWIG_ERROR, "Illegal number of arguments for refreshDataAsync.");
+  if (!SWIG_IsOK(SWIG_ConvertPtr(args[0], &engine, SWIGTYPE_p_EngineBase, 0)) || engine == nullptr) {
+    SWIG_exception_fail(SWIG_TypeError, "in method 'refreshDataAsync', argument 1 of type 'EngineBase *'");
+  }
+  if (v8::Promise::Resolver::New(context).ToLocal(&resolver) == false) goto fail;
+
+  work.reset(new RefreshDataWork());
+  work->request.data = work.get();
+  work->engine = static_cast<EngineBase *>(engine);
+  work->isolate = isolate;
+  work->context.Reset(isolate, context);
+  work->engineObject.Reset(isolate, args[0].As<v8::Object>());
+  work->resolver.Reset(isolate, resolver);
+  if (uv_queue_work(node::GetCurrentEventLoop(isolate), &work->request,
+    RefreshDataExecute, RefreshDataComplete) != 0) {
+    SWIG_exception_fail(SWIG_RuntimeError, "The refresh could not be started.");
+  }
+  work->cleanupHook = node::AddEnvironmentCleanupHook(
+    isolate, RefreshDataEnvironmentEnding, work.get());
+  /* RefreshDataComplete deletes it. */
+  work.release();
+  SWIGV8_RETURN(resolver->GetPromise());
+
+  goto fail;
+fail:
+  SWIGV8_RETURN(SWIGV8_UNDEFINED());
+}
+
 
 #define SWIGV8_INIT IpIntelligenceEngineModule_initialize
 
@@ -2779,6 +2934,9 @@ static SwigV8ReturnValue _wrap_new_RequiredPropertiesConfigSwig__SWIG_0(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -2838,6 +2996,9 @@ static SwigV8ReturnValue _wrap_new_RequiredPropertiesConfigSwig__SWIG_1(const Sw
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -2900,6 +3061,9 @@ static SwigV8ReturnValue _wrap_new_RequiredPropertiesConfigSwig__SWIG_2(const Sw
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -3019,6 +3183,9 @@ static SwigV8ReturnValue _wrap_RequiredPropertiesConfigSwig_getProperties(const 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
   
@@ -3068,6 +3235,9 @@ static SwigV8ReturnValue _wrap_new_StringValueSwig(const SwigV8Arguments &args) 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -3128,6 +3298,9 @@ static SwigV8ReturnValue _wrap_StringValueSwig_hasValue(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -3186,6 +3359,9 @@ static SwigV8ReturnValue _wrap_StringValueSwig_getNoValueMessage(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -3243,6 +3419,9 @@ static SwigV8ReturnValue _wrap_StringValueSwig_getValue(const SwigV8Arguments &a
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -3305,6 +3484,9 @@ static SwigV8ReturnValue _wrap_new_BoolValueSwig(const SwigV8Arguments &args) {
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -3364,6 +3546,9 @@ static SwigV8ReturnValue _wrap_BoolValueSwig_hasValue(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -3422,6 +3607,9 @@ static SwigV8ReturnValue _wrap_BoolValueSwig_getNoValueMessage(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -3479,6 +3667,9 @@ static SwigV8ReturnValue _wrap_BoolValueSwig_getValue(const SwigV8Arguments &arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -3541,6 +3732,9 @@ static SwigV8ReturnValue _wrap_new_IntegerValueSwig(const SwigV8Arguments &args)
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -3600,6 +3794,9 @@ static SwigV8ReturnValue _wrap_IntegerValueSwig_hasValue(const SwigV8Arguments &
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -3658,6 +3855,9 @@ static SwigV8ReturnValue _wrap_IntegerValueSwig_getNoValueMessage(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -3715,6 +3915,9 @@ static SwigV8ReturnValue _wrap_IntegerValueSwig_getValue(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
@@ -3777,6 +3980,9 @@ static SwigV8ReturnValue _wrap_new_VectorStringValuesSwig(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -3836,6 +4042,9 @@ static SwigV8ReturnValue _wrap_VectorStringValuesSwig_hasValue(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -3894,6 +4103,9 @@ static SwigV8ReturnValue _wrap_VectorStringValuesSwig_getNoValueMessage(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -3951,6 +4163,9 @@ static SwigV8ReturnValue _wrap_VectorStringValuesSwig_getValue(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
@@ -4013,6 +4228,9 @@ static SwigV8ReturnValue _wrap_new_DoubleValueSwig(const SwigV8Arguments &args) 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -4072,6 +4290,9 @@ static SwigV8ReturnValue _wrap_DoubleValueSwig_hasValue(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -4130,6 +4351,9 @@ static SwigV8ReturnValue _wrap_DoubleValueSwig_getNoValueMessage(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -4187,6 +4411,9 @@ static SwigV8ReturnValue _wrap_DoubleValueSwig_getValue(const SwigV8Arguments &a
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_double(static_cast< double >(result));
@@ -4268,6 +4495,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getAvailableProperties(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -4341,6 +4571,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_containsProperty(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -4399,6 +4632,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getProperties(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
@@ -4464,6 +4700,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getPropertyName(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -4539,6 +4778,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValues__SWIG_0(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< std::string > >(result)), SWIGTYPE_p_ValueT_std__vectorT_std__string_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -4605,6 +4847,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValues__SWIG_1(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< std::string > >(result)), SWIGTYPE_p_ValueT_std__vectorT_std__string_t_t, SWIG_POINTER_OWN |  0 );
@@ -4713,6 +4958,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsString__SWIG_0(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::string >(result)), SWIGTYPE_p_ValueT_std__string_t, SWIG_POINTER_OWN |  0 );
   
@@ -4779,6 +5027,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsString__SWIG_1(const Sw
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::string >(result)), SWIGTYPE_p_ValueT_std__string_t, SWIG_POINTER_OWN |  0 );
@@ -4887,6 +5138,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsBool__SWIG_0(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< bool >(result)), SWIGTYPE_p_ValueT_bool_t, SWIG_POINTER_OWN |  0 );
   
@@ -4953,6 +5207,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsBool__SWIG_1(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< bool >(result)), SWIGTYPE_p_ValueT_bool_t, SWIG_POINTER_OWN |  0 );
@@ -5061,6 +5318,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsInteger__SWIG_0(const S
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< int >(result)), SWIGTYPE_p_ValueT_int_t, SWIG_POINTER_OWN |  0 );
   
@@ -5127,6 +5387,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsInteger__SWIG_1(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< int >(result)), SWIGTYPE_p_ValueT_int_t, SWIG_POINTER_OWN |  0 );
@@ -5235,6 +5498,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsDouble__SWIG_0(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< double >(result)), SWIGTYPE_p_ValueT_double_t, SWIG_POINTER_OWN |  0 );
   
@@ -5301,6 +5567,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsDouble__SWIG_1(const Sw
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< double >(result)), SWIGTYPE_p_ValueT_double_t, SWIG_POINTER_OWN |  0 );
@@ -5409,6 +5678,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictBool__SWIG_0(cons
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< bool >(result)), SWIGTYPE_p_ValueT_bool_t, SWIG_POINTER_OWN |  0 );
   
@@ -5475,6 +5747,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictBool__SWIG_1(cons
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< bool >(result)), SWIGTYPE_p_ValueT_bool_t, SWIG_POINTER_OWN |  0 );
@@ -5583,6 +5858,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictInteger__SWIG_0(c
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< int >(result)), SWIGTYPE_p_ValueT_int_t, SWIG_POINTER_OWN |  0 );
   
@@ -5649,6 +5927,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictInteger__SWIG_1(c
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< int >(result)), SWIGTYPE_p_ValueT_int_t, SWIG_POINTER_OWN |  0 );
@@ -5757,6 +6038,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictDouble__SWIG_0(co
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< double >(result)), SWIGTYPE_p_ValueT_double_t, SWIG_POINTER_OWN |  0 );
   
@@ -5823,6 +6107,9 @@ static SwigV8ReturnValue _wrap_ResultsBaseSwig_getValueAsStrictDouble__SWIG_1(co
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< double >(result)), SWIGTYPE_p_ValueT_double_t, SWIG_POINTER_OWN |  0 );
@@ -5925,6 +6212,9 @@ static SwigV8ReturnValue _wrap_Date_getYear(const SwigV8Arguments &args) {
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -5983,6 +6273,9 @@ static SwigV8ReturnValue _wrap_Date_getMonth(const SwigV8Arguments &args) {
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -6040,6 +6333,9 @@ static SwigV8ReturnValue _wrap_Date_getDay(const SwigV8Arguments &args) {
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
@@ -6119,6 +6415,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getName(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -6176,6 +6475,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getDataFilesWherePresent(con
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
@@ -6235,6 +6537,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getType(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -6292,6 +6597,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getCategory(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -6351,6 +6659,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getUrl(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -6408,6 +6719,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getAvailable(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -6467,6 +6781,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getDisplayOrder(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -6524,6 +6841,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getIsMandatory(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -6583,6 +6903,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getIsList(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -6640,6 +6963,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getIsObsolete(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -6699,6 +7025,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getShow(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -6757,6 +7086,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getShowValues(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -6814,6 +7146,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataSwig_getDescription(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -6893,6 +7228,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataSwig_getComponentIdAsInt(const S
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -6951,6 +7289,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataSwig_getComponentId(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new byte(result)), SWIGTYPE_p_byte, SWIG_POINTER_OWN |  0 );
   
@@ -7008,6 +7349,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataSwig_getName(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -7087,6 +7431,9 @@ static SwigV8ReturnValue _wrap_ProfileMetaDataSwig_getProfileId(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
   
@@ -7158,6 +7505,9 @@ static SwigV8ReturnValue _wrap_new_UTF8StringSwig__SWIG_0(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -7217,6 +7567,9 @@ static SwigV8ReturnValue _wrap_new_UTF8StringSwig__SWIG_1(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -7281,6 +7634,9 @@ static SwigV8ReturnValue _wrap_new_UTF8StringSwig__SWIG_2(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -7389,6 +7745,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_size(const SwigV8Arguments &args) 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -7446,6 +7805,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_capacity(const SwigV8Arguments &ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -7511,6 +7873,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_reserve(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -7570,6 +7935,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_isEmpty(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -7626,6 +7994,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_clear(const SwigV8Arguments &args)
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -7692,6 +8063,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_add(const SwigV8Arguments &args) {
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -7762,6 +8136,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_get(const SwigV8Arguments &args) {
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_char(static_cast< unsigned char >(*result));
@@ -7841,6 +8218,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_set(const SwigV8Arguments &args) {
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -7914,6 +8294,9 @@ static SwigV8ReturnValue _wrap_UTF8StringSwig_copyToArray(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
@@ -8003,6 +8386,9 @@ static SwigV8ReturnValue _wrap_new_ValueMetaDataKeySwig__SWIG_0(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -8083,6 +8469,9 @@ static SwigV8ReturnValue _wrap_new_ValueMetaDataKeySwig__SWIG_1(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -8183,6 +8572,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataKeySwig_getPropertyName(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -8240,6 +8632,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataKeySwig_getValueName(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -8310,6 +8705,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataSwig_getName(const SwigV8Arguments &
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -8367,6 +8765,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataSwig_getDescription(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -8426,6 +8827,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataSwig_getUrl(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -8483,6 +8887,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataSwig_getUtf8ValueName(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< uint8_t >(result)), SWIGTYPE_p_std__vectorT_uint8_t_t, SWIG_POINTER_OWN |  0 );
@@ -8589,6 +8996,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataCollectionSwig_getByKey(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ComponentMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -8654,6 +9064,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataCollectionSwig_getByIndex(const 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ComponentMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -8712,6 +9125,9 @@ static SwigV8ReturnValue _wrap_ComponentMetaDataCollectionSwig_getSize(const Swi
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
@@ -8803,6 +9219,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataCollectionSwig_getByKey(const Swi
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_PropertyMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -8869,6 +9288,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataCollectionSwig_getByIndex(const S
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_PropertyMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -8927,6 +9349,9 @@ static SwigV8ReturnValue _wrap_PropertyMetaDataCollectionSwig_getSize(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
@@ -9013,6 +9438,9 @@ static SwigV8ReturnValue _wrap_ProfileMetaDataCollectionSwig_getByKey(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ProfileMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -9079,6 +9507,9 @@ static SwigV8ReturnValue _wrap_ProfileMetaDataCollectionSwig_getByIndex(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ProfileMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -9137,6 +9568,9 @@ static SwigV8ReturnValue _wrap_ProfileMetaDataCollectionSwig_getSize(const SwigV
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
@@ -9232,6 +9666,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataCollectionSwig_getByKey(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ValueMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -9297,6 +9734,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataCollectionSwig_getByIndex(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ValueMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -9355,6 +9795,9 @@ static SwigV8ReturnValue _wrap_ValueMetaDataCollectionSwig_getSize(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
@@ -9434,6 +9877,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getComponents(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_byte_ComponentMetaData_t, SWIG_POINTER_OWN |  0 );
   
@@ -9491,6 +9937,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getProperties(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_std__string_PropertyMetaData_t, SWIG_POINTER_OWN |  0 );
@@ -9550,6 +9999,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getProfiles(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_uint32_t_ProfileMetaData_t, SWIG_POINTER_OWN |  0 );
   
@@ -9607,6 +10059,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getValues(const SwigV8Arguments &arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_ValueMetaDataKey_ValueMetaData_t, SWIG_POINTER_OWN |  0 );
@@ -9672,6 +10127,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getValuesForProperty(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_ValueMetaDataKey_ValueMetaData_t, SWIG_POINTER_OWN |  0 );
@@ -9739,6 +10197,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getValuesForProfile(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_ValueMetaDataKey_ValueMetaData_t, SWIG_POINTER_OWN |  0 );
   
@@ -9804,6 +10265,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getComponentForProfile(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ComponentMetaData, SWIG_POINTER_OWN |  0 );
@@ -9871,6 +10335,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getComponentForProperty(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ComponentMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -9936,6 +10403,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getDefaultProfileForComponent(const 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ProfileMetaData, SWIG_POINTER_OWN |  0 );
@@ -10003,6 +10473,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getDefaultValueForProperty(const Swi
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ValueMetaData, SWIG_POINTER_OWN |  0 );
   
@@ -10069,6 +10542,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getPropertiesForComponent(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionT_std__string_PropertyMetaData_t, SWIG_POINTER_OWN |  0 );
   
@@ -10134,6 +10610,9 @@ static SwigV8ReturnValue _wrap_MetaDataSwig_getPropertyForValue(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_PropertyMetaData, SWIG_POINTER_OWN |  0 );
@@ -10228,6 +10707,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_setLicenseKey(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -10301,6 +10783,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_setDataUpdateUrl(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -10360,6 +10845,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getMetaData(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_MetaData, 0 |  0 );
   
@@ -10417,6 +10905,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getAutomaticUpdatesEnabled(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -10483,6 +10974,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_processBase(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ResultsBase, SWIG_POINTER_OWN |  0 );
   
@@ -10540,6 +11034,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_refreshData__SWIG_0(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -10606,6 +11103,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_refreshData__SWIG_1(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -10679,6 +11179,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_refreshData__SWIG_2(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -10782,6 +11285,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getDataUpdateUrl(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -10839,6 +11345,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getPublishedTime(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Date(result)), SWIGTYPE_p_Date, SWIG_POINTER_OWN |  0 );
@@ -10898,6 +11407,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getUpdateAvailableTime(const SwigV
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Date(result)), SWIGTYPE_p_Date, SWIG_POINTER_OWN |  0 );
   
@@ -10955,6 +11467,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getDataFilePath(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -11014,6 +11529,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getDataFileTempPath(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -11071,6 +11589,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getProduct(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -11130,6 +11651,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getType(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -11187,6 +11711,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getKeys(const SwigV8Arguments &arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_std__vectorT_std__string_t, 0 |  0 );
@@ -11246,6 +11773,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getRequiredProperties(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
   
@@ -11303,6 +11833,9 @@ static SwigV8ReturnValue _wrap_EngineBaseSwig_getIsThreadSafe(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -11370,6 +11903,9 @@ static SwigV8ReturnValue _wrap_WeightedValueStringSwig_getValue(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -11440,6 +11976,9 @@ static SwigV8ReturnValue _wrap_WeightedValueStringSwig_setValue(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -11499,6 +12038,9 @@ static SwigV8ReturnValue _wrap_WeightedValueStringSwig_getWeight(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_float(static_cast< float >(result));
   
@@ -11556,6 +12098,9 @@ static SwigV8ReturnValue _wrap_WeightedValueStringSwig_getShortRawWeight(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -11620,6 +12165,9 @@ static SwigV8ReturnValue _wrap_WeightedValueStringSwig_setShortRawWeight(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -11700,6 +12248,9 @@ static SwigV8ReturnValue _wrap_WeightedValueUTF8StringSwig_getValue(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< uint8_t >(result)), SWIGTYPE_p_std__vectorT_uint8_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -11773,6 +12324,9 @@ static SwigV8ReturnValue _wrap_WeightedValueUTF8StringSwig_setValue(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -11831,6 +12385,9 @@ static SwigV8ReturnValue _wrap_WeightedValueUTF8StringSwig_getWeight(const SwigV
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_float(static_cast< float >(result));
   
@@ -11888,6 +12445,9 @@ static SwigV8ReturnValue _wrap_WeightedValueUTF8StringSwig_getShortRawWeight(con
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -11952,6 +12512,9 @@ static SwigV8ReturnValue _wrap_WeightedValueUTF8StringSwig_setShortRawWeight(con
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -12032,6 +12595,9 @@ static SwigV8ReturnValue _wrap_WeightedValueBoolSwig_getValue(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -12096,6 +12662,9 @@ static SwigV8ReturnValue _wrap_WeightedValueBoolSwig_setValue(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -12155,6 +12724,9 @@ static SwigV8ReturnValue _wrap_WeightedValueBoolSwig_getWeight(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_float(static_cast< float >(result));
   
@@ -12212,6 +12784,9 @@ static SwigV8ReturnValue _wrap_WeightedValueBoolSwig_getShortRawWeight(const Swi
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -12276,6 +12851,9 @@ static SwigV8ReturnValue _wrap_WeightedValueBoolSwig_setShortRawWeight(const Swi
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -12356,6 +12934,9 @@ static SwigV8ReturnValue _wrap_WeightedValueIntSwig_getValue(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
   
@@ -12420,6 +13001,9 @@ static SwigV8ReturnValue _wrap_WeightedValueIntSwig_setValue(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -12479,6 +13063,9 @@ static SwigV8ReturnValue _wrap_WeightedValueIntSwig_getWeight(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_float(static_cast< float >(result));
   
@@ -12536,6 +13123,9 @@ static SwigV8ReturnValue _wrap_WeightedValueIntSwig_getShortRawWeight(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -12600,6 +13190,9 @@ static SwigV8ReturnValue _wrap_WeightedValueIntSwig_setShortRawWeight(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -12680,6 +13273,9 @@ static SwigV8ReturnValue _wrap_WeightedValueDoubleSwig_getValue(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_double(static_cast< double >(result));
   
@@ -12744,6 +13340,9 @@ static SwigV8ReturnValue _wrap_WeightedValueDoubleSwig_setValue(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -12803,6 +13402,9 @@ static SwigV8ReturnValue _wrap_WeightedValueDoubleSwig_getWeight(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_float(static_cast< float >(result));
   
@@ -12860,6 +13462,9 @@ static SwigV8ReturnValue _wrap_WeightedValueDoubleSwig_getShortRawWeight(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -12924,6 +13529,9 @@ static SwigV8ReturnValue _wrap_WeightedValueDoubleSwig_setShortRawWeight(const S
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -13059,6 +13667,9 @@ static SwigV8ReturnValue _wrap_new_IpAddressSwig__SWIG_0(const SwigV8Arguments &
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -13121,6 +13732,9 @@ static SwigV8ReturnValue _wrap_new_IpAddressSwig__SWIG_1(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -13232,6 +13846,9 @@ static SwigV8ReturnValue _wrap_IpAddressSwig_getCopyOfIpAddress(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -13291,6 +13908,9 @@ static SwigV8ReturnValue _wrap_IpAddressSwig_getType(const SwigV8Arguments &args
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
@@ -13354,6 +13974,9 @@ static SwigV8ReturnValue _wrap_new_WeightedStringListSwig__SWIG_0(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -13413,6 +14036,9 @@ static SwigV8ReturnValue _wrap_new_WeightedStringListSwig__SWIG_1(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -13477,6 +14103,9 @@ static SwigV8ReturnValue _wrap_new_WeightedStringListSwig__SWIG_2(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -13585,6 +14214,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_size(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -13642,6 +14274,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_capacity(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -13707,6 +14342,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_reserve(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -13766,6 +14404,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_isEmpty(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -13822,6 +14463,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_clear(const SwigV8Argument
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -13889,6 +14533,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_add(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -13959,6 +14606,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_get(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_WeightedValueT_std__string_t, 0 |  0 );
@@ -14039,6 +14689,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListSwig_set(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -14103,6 +14756,9 @@ static SwigV8ReturnValue _wrap_new_WeightedUTF8StringListSwig__SWIG_0(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -14162,6 +14818,9 @@ static SwigV8ReturnValue _wrap_new_WeightedUTF8StringListSwig__SWIG_1(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -14226,6 +14885,9 @@ static SwigV8ReturnValue _wrap_new_WeightedUTF8StringListSwig__SWIG_2(const Swig
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -14334,6 +14996,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_size(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -14391,6 +15056,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_capacity(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -14456,6 +15124,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_reserve(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -14515,6 +15186,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_isEmpty(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -14571,6 +15245,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_clear(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -14638,6 +15315,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_add(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -14708,6 +15388,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_get(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_WeightedValueT_std__vectorT_uint8_t_t_t, 0 |  0 );
@@ -14788,6 +15471,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListSwig_set(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -14852,6 +15538,9 @@ static SwigV8ReturnValue _wrap_new_WeightedBoolListSwig__SWIG_0(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -14911,6 +15600,9 @@ static SwigV8ReturnValue _wrap_new_WeightedBoolListSwig__SWIG_1(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -14975,6 +15667,9 @@ static SwigV8ReturnValue _wrap_new_WeightedBoolListSwig__SWIG_2(const SwigV8Argu
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -15083,6 +15778,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_size(const SwigV8Arguments &
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -15140,6 +15838,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_capacity(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -15205,6 +15906,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_reserve(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -15264,6 +15968,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_isEmpty(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -15320,6 +16027,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_clear(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -15387,6 +16097,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_add(const SwigV8Arguments &a
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -15457,6 +16170,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_get(const SwigV8Arguments &a
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_WeightedValueT_bool_t, 0 |  0 );
@@ -15537,6 +16253,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListSwig_set(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -15601,6 +16320,9 @@ static SwigV8ReturnValue _wrap_new_WeightedIntListSwig__SWIG_0(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -15660,6 +16382,9 @@ static SwigV8ReturnValue _wrap_new_WeightedIntListSwig__SWIG_1(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -15724,6 +16449,9 @@ static SwigV8ReturnValue _wrap_new_WeightedIntListSwig__SWIG_2(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -15832,6 +16560,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_size(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -15889,6 +16620,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_capacity(const SwigV8Argument
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -15954,6 +16688,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_reserve(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -16013,6 +16750,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_isEmpty(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -16069,6 +16809,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_clear(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -16136,6 +16879,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_add(const SwigV8Arguments &ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -16206,6 +16952,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_get(const SwigV8Arguments &ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_WeightedValueT_int_t, 0 |  0 );
@@ -16286,6 +17035,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListSwig_set(const SwigV8Arguments &ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -16350,6 +17102,9 @@ static SwigV8ReturnValue _wrap_new_WeightedDoubleListSwig__SWIG_0(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -16409,6 +17164,9 @@ static SwigV8ReturnValue _wrap_new_WeightedDoubleListSwig__SWIG_1(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -16473,6 +17231,9 @@ static SwigV8ReturnValue _wrap_new_WeightedDoubleListSwig__SWIG_2(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -16581,6 +17342,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_size(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -16638,6 +17402,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_capacity(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
@@ -16703,6 +17470,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_reserve(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -16762,6 +17532,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_isEmpty(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -16818,6 +17591,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_clear(const SwigV8Argument
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -16885,6 +17661,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_add(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -16955,6 +17734,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_get(const SwigV8Arguments 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_WeightedValueT_double_t, 0 |  0 );
@@ -17035,6 +17817,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListSwig_set(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -17098,6 +17883,9 @@ static SwigV8ReturnValue _wrap_new_WeightedStringListValueSwig(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -17157,6 +17945,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListValueSwig_hasValue(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -17215,6 +18006,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListValueSwig_getNoValueMessage(con
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -17272,6 +18066,9 @@ static SwigV8ReturnValue _wrap_WeightedStringListValueSwig_getValue(const SwigV8
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< WeightedValue< std::string > >(result)), SWIGTYPE_p_std__vectorT_WeightedValueT_std__string_t_t, SWIG_POINTER_OWN |  0 );
@@ -17334,6 +18131,9 @@ static SwigV8ReturnValue _wrap_new_WeightedUTF8StringListValueSwig(const SwigV8A
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -17393,6 +18193,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListValueSwig_hasValue(const Sw
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -17451,6 +18254,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListValueSwig_getNoValueMessage
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -17508,6 +18314,9 @@ static SwigV8ReturnValue _wrap_WeightedUTF8StringListValueSwig_getValue(const Sw
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< WeightedValue< std::vector< uint8_t > > >(result)), SWIGTYPE_p_std__vectorT_WeightedValueT_std__vectorT_uint8_t_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -17570,6 +18379,9 @@ static SwigV8ReturnValue _wrap_new_WeightedBoolListValueSwig(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -17629,6 +18441,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListValueSwig_hasValue(const SwigV8Ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -17687,6 +18502,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListValueSwig_getNoValueMessage(const
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -17744,6 +18562,9 @@ static SwigV8ReturnValue _wrap_WeightedBoolListValueSwig_getValue(const SwigV8Ar
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< WeightedValue< bool > >(result)), SWIGTYPE_p_std__vectorT_WeightedValueT_bool_t_t, SWIG_POINTER_OWN |  0 );
@@ -17806,6 +18627,9 @@ static SwigV8ReturnValue _wrap_new_WeightedIntListValueSwig(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -17865,6 +18689,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListValueSwig_hasValue(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -17923,6 +18750,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListValueSwig_getNoValueMessage(const 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -17980,6 +18810,9 @@ static SwigV8ReturnValue _wrap_WeightedIntListValueSwig_getValue(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< WeightedValue< int > >(result)), SWIGTYPE_p_std__vectorT_WeightedValueT_int_t_t, SWIG_POINTER_OWN |  0 );
@@ -18042,6 +18875,9 @@ static SwigV8ReturnValue _wrap_new_WeightedDoubleListValueSwig(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -18101,6 +18937,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListValueSwig_hasValue(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -18159,6 +18998,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListValueSwig_getNoValueMessage(con
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -18216,6 +19058,9 @@ static SwigV8ReturnValue _wrap_WeightedDoubleListValueSwig_getValue(const SwigV8
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< WeightedValue< double > >(result)), SWIGTYPE_p_std__vectorT_WeightedValueT_double_t_t, SWIG_POINTER_OWN |  0 );
@@ -18278,6 +19123,9 @@ static SwigV8ReturnValue _wrap_new_IpAddressValueSwig(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -18337,6 +19185,9 @@ static SwigV8ReturnValue _wrap_IpAddressValueSwig_hasValue(const SwigV8Arguments
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -18395,6 +19246,9 @@ static SwigV8ReturnValue _wrap_IpAddressValueSwig_getNoValueMessage(const SwigV8
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -18452,6 +19306,9 @@ static SwigV8ReturnValue _wrap_IpAddressValueSwig_getValue(const SwigV8Arguments
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new IpAddress(result)), SWIGTYPE_p_IpAddress, SWIG_POINTER_OWN |  0 );
@@ -18514,6 +19371,9 @@ static SwigV8ReturnValue _wrap_new_UTF8StringValueSwig(const SwigV8Arguments &ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -18573,6 +19433,9 @@ static SwigV8ReturnValue _wrap_UTF8StringValueSwig_hasValue(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -18631,6 +19494,9 @@ static SwigV8ReturnValue _wrap_UTF8StringValueSwig_getNoValueMessage(const SwigV
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_FromCharPtr((const char *)result);
   
@@ -18688,6 +19554,9 @@ static SwigV8ReturnValue _wrap_UTF8StringValueSwig_getValue(const SwigV8Argument
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< uint8_t >(result)), SWIGTYPE_p_std__vectorT_uint8_t_t, SWIG_POINTER_OWN |  0 );
@@ -18784,6 +19653,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedStringList__SWI
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::string > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__string_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -18850,6 +19722,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedStringList__SWI
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::string > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__string_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -18958,6 +19833,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedUTF8StringList_
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::vector< uint8_t > > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__vectorT_uint8_t_t_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19024,6 +19902,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedUTF8StringList_
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::vector< uint8_t > > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__vectorT_uint8_t_t_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -19132,6 +20013,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValueAsUTF8String__SWIG_0(const
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< uint8_t > >(result)), SWIGTYPE_p_ValueT_std__vectorT_uint8_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19198,6 +20082,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValueAsUTF8String__SWIG_1(const
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< uint8_t > >(result)), SWIGTYPE_p_ValueT_std__vectorT_uint8_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -19313,6 +20200,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedWKTStringList__
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::string > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__string_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19387,6 +20277,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedWKTStringList__
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< std::string > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_std__string_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -19496,6 +20389,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedBoolList__SWIG_
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< bool > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_bool_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19562,6 +20458,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedBoolList__SWIG_
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< bool > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_bool_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -19670,6 +20569,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedIntegerList__SW
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< int > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_int_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19736,6 +20638,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedIntegerList__SW
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< int > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_int_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -19844,6 +20749,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedDoubleList__SWI
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< double > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_double_t_t_t, SWIG_POINTER_OWN |  0 );
   
@@ -19910,6 +20818,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValuesAsWeightedDoubleList__SWI
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< std::vector< WeightedValue< double > > >(result)), SWIGTYPE_p_ValueT_std__vectorT_WeightedValueT_double_t_t_t, SWIG_POINTER_OWN |  0 );
@@ -20018,6 +20929,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValueAsIpAddress__SWIG_0(const 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< IpAddress >(result)), SWIGTYPE_p_ValueT_IpAddress_t, SWIG_POINTER_OWN |  0 );
   
@@ -20084,6 +20998,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getValueAsIpAddress__SWIG_1(const 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Value< IpAddress >(result)), SWIGTYPE_p_ValueT_IpAddress_t, SWIG_POINTER_OWN |  0 );
@@ -20177,6 +21094,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_getTargetIpAddress(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Value< IpAddress >(result)), SWIGTYPE_p_ValueT_IpAddress_t, SWIG_POINTER_OWN |  0 );
   
@@ -20255,6 +21175,9 @@ static SwigV8ReturnValue _wrap_ResultsIpiSwig_copyValueAsUTF8String(const SwigV8
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_int(static_cast< int >(result));
@@ -20343,6 +21266,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_setUseUpperPrefixHeaders(const Swi
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -20408,6 +21334,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_setUseTempFile(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -20472,6 +21401,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_setReuseTempFile(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -20547,6 +21479,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_setTempDirectories(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -20604,6 +21539,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_getUseUpperPrefixHeaders(const Swi
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -20663,6 +21601,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_getUseTempFile(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
   
@@ -20720,6 +21661,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_getReuseTempFile(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_bool(static_cast< bool >(result));
@@ -20779,6 +21723,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_getTempDirectories(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new std::vector< std::string >(result)), SWIGTYPE_p_std__vectorT_std__string_t, SWIG_POINTER_OWN |  0 );
   
@@ -20836,6 +21783,9 @@ static SwigV8ReturnValue _wrap_ConfigBaseSwig_getConcurrency(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -20895,6 +21845,9 @@ static SwigV8ReturnValue _wrap_new_CollectionConfigSwig(const SwigV8Arguments &a
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -20961,6 +21914,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_setCapacity(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21025,6 +21981,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_setConcurrency(const SwigV8A
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -21091,6 +22050,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_setLoaded(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21150,6 +22112,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_getCapacity(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
   
@@ -21208,6 +22173,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_getConcurrency(const SwigV8A
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
   
@@ -21265,6 +22233,9 @@ static SwigV8ReturnValue _wrap_CollectionConfigSwig_getLoaded(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_int(static_cast< unsigned int >(result));
@@ -21327,6 +22298,9 @@ static SwigV8ReturnValue _wrap_new_ConfigIpiSwig(const SwigV8Arguments &args) {
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   
@@ -21385,6 +22359,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setHighPerformance(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21441,6 +22418,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setBalanced(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -21499,6 +22479,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setBalancedTemp(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21556,6 +22539,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setLowMemory(const SwigV8Arguments 
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21612,6 +22598,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setMaxPerformance(const SwigV8Argum
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -21677,6 +22666,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_setConcurrency(const SwigV8Argument
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -21736,6 +22728,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getStrings(const SwigV8Arguments &a
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -21793,6 +22788,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getComponents(const SwigV8Arguments
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
@@ -21852,6 +22850,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getMaps(const SwigV8Arguments &args
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -21909,6 +22910,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getProperties(const SwigV8Arguments
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
@@ -21968,6 +22972,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getValues(const SwigV8Arguments &ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -22025,6 +23032,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getProfiles(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
@@ -22084,6 +23094,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getGraphs(const SwigV8Arguments &ar
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -22141,6 +23154,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getProfileGroups(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
@@ -22200,6 +23216,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getProfileOffsets(const SwigV8Argum
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -22257,6 +23276,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getPropertyTypes(const SwigV8Argume
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
@@ -22316,6 +23338,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getGraph(const SwigV8Arguments &arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_CollectionConfig, 0 |  0 );
   
@@ -22373,6 +23398,9 @@ static SwigV8ReturnValue _wrap_ConfigIpiSwig_getConcurrency(const SwigV8Argument
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_unsigned_SS_short(static_cast< unsigned short >(result));
@@ -22434,6 +23462,9 @@ static SwigV8ReturnValue _wrap_new_EvidenceBaseSwig(const SwigV8Arguments &args)
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -22534,6 +23565,9 @@ static SwigV8ReturnValue _wrap_EvidenceBaseSwig_set(const SwigV8Arguments &args)
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIGV8_UNDEFINED();
   
@@ -22609,6 +23643,9 @@ static SwigV8ReturnValue _wrap_EvidenceBaseSwig_get(const SwigV8Arguments &args)
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(*result));
   
@@ -22668,6 +23705,9 @@ static SwigV8ReturnValue _wrap_EvidenceBaseSwig_size(const SwigV8Arguments &args
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_size_t(static_cast< size_t >(result));
   
@@ -22717,6 +23757,9 @@ static SwigV8ReturnValue _wrap_new_EvidenceIpiSwig(const SwigV8Arguments &args) 
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -22810,6 +23853,9 @@ static SwigV8ReturnValue _wrap_new_EngineIpiSwig__SWIG_0(const SwigV8Arguments &
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   
   if (SWIG_IsNewObj(res1)) delete arg1;
@@ -22893,6 +23939,9 @@ static SwigV8ReturnValue _wrap_new_EngineIpiSwig__SWIG_1(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   
@@ -22994,6 +24043,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getPublishedTime(const SwigV8Argume
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Date(result)), SWIGTYPE_p_Date, SWIG_POINTER_OWN |  0 );
   
@@ -23051,6 +24103,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getUpdateAvailableTime(const SwigV8
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj((new Date(result)), SWIGTYPE_p_Date, SWIG_POINTER_OWN |  0 );
@@ -23118,6 +24173,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getPublishedTimeFromFile(const Swig
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj((new Date(result)), SWIGTYPE_p_Date, SWIG_POINTER_OWN |  0 );
   if (SWIG_IsNewObj(res1)) delete arg1;
@@ -23184,6 +24242,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getProductFromFile(const SwigV8Argu
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   if (SWIG_IsNewObj(res1)) delete arg1;
@@ -23241,6 +24302,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getDataFilePath(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
@@ -23300,6 +24364,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_getDataFileTempPath(const SwigV8Arg
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_From_std_string(static_cast< std::string >(result));
   
@@ -23356,6 +24423,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_refreshData__SWIG_0(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -23422,6 +24492,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_refreshData__SWIG_1(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -23495,6 +24568,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_refreshData__SWIG_2(const SwigV8Arg
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIGV8_UNDEFINED();
@@ -23605,6 +24681,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_process__SWIG_0(const SwigV8Argumen
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
     }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
+    }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ResultsIpi, SWIG_POINTER_OWN |  0 );
   
@@ -23672,6 +24751,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_process__SWIG_1(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ResultsIpi, SWIG_POINTER_OWN |  0 );
@@ -23753,6 +24835,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_process__SWIG_2(const SwigV8Argumen
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ResultsIpi, SWIG_POINTER_OWN |  0 );
@@ -23863,6 +24948,9 @@ static SwigV8ReturnValue _wrap_EngineIpiSwig_processBase(const SwigV8Arguments &
     }
     catch(invalid_argument& e) {
       SWIG_exception(SWIG_ValueError, e.what());
+    }
+    catch(std::exception& e) {
+      SWIG_exception(SWIG_RuntimeError, e.what());
     }
   }
   jsresult = SWIG_NewPointerObj(SWIG_as_voidptr(result), SWIGTYPE_p_ResultsBase, SWIG_POINTER_OWN |  0 );
@@ -24174,46 +25262,13 @@ static swig_cast_info *swig_cast_initial[] = {
 
 
 
-SWIGRUNTIME void
-SWIG_V8_SetModule(v8::Local<v8::Context> context, swig_module_info *module_info) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::External> mod = SWIGV8_EXTERNAL_NEW(module_info);
-  assert(!mod.IsEmpty());
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  global_obj->SetPrivate(context, privateKey, mod);
-}
-
-SWIGRUNTIME swig_module_info *
-SWIG_V8_GetModule(v8::Local<v8::Context> context) {
-  v8::Local<v8::Object> global_obj = context->Global();
-  v8::Local<v8::Private> privateKey = v8::Private::ForApi(v8::Isolate::GetCurrent(), SWIGV8_STRING_NEW("swig_module_info_data"));
-  v8::Local<v8::Value> moduleinfo;
-  if (!global_obj->GetPrivate(context, privateKey).ToLocal(&moduleinfo))
-    return 0;
-
-  if (moduleinfo.IsEmpty() || moduleinfo->IsNull() || moduleinfo->IsUndefined())
-  {
-    // It's not yet loaded
-    return 0;
-  }
-
-  v8::Local<v8::External> moduleinfo_extern = v8::Local<v8::External>::Cast(moduleinfo);
-
-  if (moduleinfo_extern.IsEmpty() || moduleinfo_extern->IsNull() || moduleinfo_extern->IsUndefined())
-  {
-    // Something's not right
-    return 0;
-  }
-
-  void *ptr = SWIGV8_EXTERNAL_VALUE(moduleinfo_extern);
-  assert(ptr);
-  swig_module_info *retptr = static_cast<swig_module_info *>(ptr);
-  assert(retptr);
-  return retptr;
-}
-
-#define SWIG_GetModule(clientdata)                SWIG_V8_GetModule(clientdata)
-#define SWIG_SetModule(clientdata, pointer)       SWIG_V8_SetModule(clientdata, pointer)
+/* Each module keeps its types to itself. SWIG would otherwise share them with
+ * any other SWIG module in the process, such as another engine's or another
+ * version of this one, and use that module's base class code on this module's
+ * objects. The two can be built from different versions of the C++ library,
+ * whose classes differ in size and layout. */
+#define SWIG_GetModule(clientdata)                (static_cast<void>(clientdata), static_cast<swig_module_info *>(0))
+#define SWIG_SetModule(clientdata, pointer)       (static_cast<void>(clientdata), static_cast<void>(pointer))
 #define SWIG_INIT_CLIENT_DATA_TYPE                v8::Local<v8::Context>
 
 
@@ -24610,6 +25665,10 @@ void SWIGV8_INIT (SWIGV8_OBJECT exports_obj, SWIGV8_VALUE /*module*/, v8::Local<
 #if !defined(NODE_MODULE_VERSION) || NODE_MODULE_VERSION < 64
   v8::Local<v8::Context> context = SWIGV8_CURRENT_CONTEXT();
 #endif
+
+  /* The table of types is the process's, and the first load fills it in. */
+  static std::mutex loading;
+  std::lock_guard<std::mutex> lock(loading);
 
   SWIG_InitializeModule(context);
 
@@ -25541,6 +26600,7 @@ v8::Local<v8::Object> _exports_EngineIpiSwig_obj = _exports_EngineIpiSwig_class_
   /* add static class functions and variables */
   SWIGV8_AddStaticFunction(_exports_EngineIpiSwig_obj, "getPublishedTimeFromFile", _wrap_EngineIpiSwig_getPublishedTimeFromFile, context);
 SWIGV8_AddStaticFunction(_exports_EngineIpiSwig_obj, "getProductFromFile", _wrap_EngineIpiSwig_getProductFromFile, context);
+SWIGV8_AddStaticFunction(exports_obj, "refreshDataAsync", RefreshDataAsync, context);
 
 
   /* register classes */
@@ -25601,6 +26661,14 @@ SWIGV8_MAYBE_CHECK(exports_obj->Set(context, SWIGV8_SYMBOL_NEW("EngineIpiSwig"),
 #if (NODE_MODULE_VERSION < 64)
 NODE_MODULE(IpIntelligenceEngineModule, IpIntelligenceEngineModule_initialize)
 #else
-NODE_MODULE_CONTEXT_AWARE(IpIntelligenceEngineModule, IpIntelligenceEngineModule_initialize)
+/* Node finds this function by its name, so a thread can load the module after
+ * every thread that used it has ended. NODE_MODULE_INIT would register it as
+ * well, with a cast to another function type that newer Clang warns about. */
+extern "C" NODE_MODULE_EXPORT void NODE_MODULE_INITIALIZER(
+    v8::Local<v8::Object> exports,
+    v8::Local<v8::Value> module,
+    v8::Local<v8::Context> context) {
+  IpIntelligenceEngineModule_initialize(exports, module, context, 0);
+}
 #endif
 #endif

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 const path = require('path');
+const needs = require(path.join(__dirname, '../../../pipeline/fiftyone.pipeline.engines/tests/needs'));
 const require51 = (requestedPackage) => {
   try {
     return require(path.join(__dirname, '/../node_modules/', requestedPackage));
@@ -42,6 +43,8 @@ const errorMessages = require(path.join(__dirname, '../../fiftyone.devicedetecti
 
 const fs = require('fs');
 const each = require('jest-each').default;
+require('../../../pipeline/fiftyone.pipeline.cloudrequestengine/tests/liveCloud')
+  .limitLiveRequests(__dirname, 2);
 
 const CSVDataFile = path.join(__dirname, '51Degrees.csv');
 const MobileUserAgent =
@@ -54,11 +57,9 @@ const MobileUserAgent =
 const myResourceKey = process.env._51DEGREES_RESOURCE_KEY_BESPOKE ||
   '!!YOUR_RESOURCE_KEY!!';
 
-describe('deviceDetectionCloud', () => {
-  beforeAll(() => {
-    expect(fs.existsSync(CSVDataFile)).toBe(true);
-  });
+const needsKey = needs.resourceKey('_51DEGREES_RESOURCE_KEY_BESPOKE', 'device');
 
+describe('deviceDetectionCloud', () => {
   // Check that if no evidence is provided for device
   // detection engine, accessing a valid property will
   // return HasValue=false and a correct error message
@@ -92,7 +93,7 @@ describe('deviceDetectionCloud', () => {
   // lists must be in the results, with a value or the reason it has none. A
   // Property the key does not include is not listed, so it is not expected,
   // as in Java's ValueTests.availableProperties.
-  test('Available Properties', async () => {
+  needs.test(needsKey, 'Available Properties', async () => {
     const requestEngine = new RequestEngineBuilder({
       resourceKey: myResourceKey
     });
@@ -134,7 +135,8 @@ describe('deviceDetectionCloud', () => {
     });
   });
 
-  test('Value Types', async () => {
+  const needsKeyAndCsv = needs.all(needsKey, needs.file(CSVDataFile));
+  needs.test(needsKeyAndCsv, 'Value Types', async () => {
     const line = await readFirstLine(CSVDataFile).catch(e => {});
 
     const properties = line
@@ -157,20 +159,40 @@ describe('deviceDetectionCloud', () => {
 
     await flowData.process();
 
+    // The engine's properties are the ones the resource key grants. A CSV
+    // name that is not among them is skipped, and the skipped names are
+    // written out after the loop.
+    const skipped = [];
+    let checked = 0;
     properties.forEach(key => {
     // TODO: Remove this check once 'setheader' properties are supported in Cloud.
-      if (!key.toLowerCase().startsWith('setheader') && !key.length < 0) {
+      if (!key.toLowerCase().startsWith('setheader') && key.length > 0) {
         const property = engine.properties[key.toLowerCase()];
         if (property === undefined) {
-          throw new Error(`No property metadata defined for ${key.toLowerCase()}`);
+          skipped.push(key);
+          return;
         }
         const expectedType = property.type;
         const apv = flowData.device[key.toLowerCase()];
         expect(apv).not.toBe(null);
         expect(apv).toBeDefined();
-        expect(apv.value).toBe51DType(key, expectedType);
+        // A property with no value for this evidence holds the reason
+        // instead, so only a value's type is checked.
+        if (apv.hasValue === true) {
+          expect(apv.value).toBe51DType(key, expectedType);
+          checked++;
+        } else {
+          expect(typeof apv.noValueMessage).toBe('string');
+        }
       }
     });
+    if (skipped.length > 0) {
+      console.warn(`Skipped ${skipped.length} properties that are not in ` +
+        `this resource key's accessible properties: ${skipped.join(', ')}`);
+    }
+    // Fails when no CSV property both is granted and has a value, as the
+    // loop would then check no type.
+    expect(checked).toBeGreaterThan(0);
   });
 });
 

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -25,6 +25,7 @@
  */
 
 const CloudEngine = require('fiftyone.pipeline.cloudrequestengine').CloudEngine;
+const IpIntelligenceCloudData = require('./ipIntelligenceCloudData');
 
 // The raw weighting that stands for a weight of 1.
 const RAW_WEIGHTING_MAX = 65535;
@@ -95,7 +96,8 @@ const fromService = function (value) {
  * the on-premise engine returns them, each keeping 'rawweighting', which is
  * deprecated in favour of 'rawWeight'. A WKT value, which the service sends
  * as an object whose one member 'value' is the WKT text, is read into that
- * text, which is what the on-premise engine gives.
+ * text, which is what the on-premise engine gives. The Element Data's
+ * getWeighted gives any property as weighted values.
  **/
 class IpIntelligenceCloud extends CloudEngine {
   /**
@@ -105,6 +107,18 @@ class IpIntelligenceCloud extends CloudEngine {
     super(...arguments);
 
     this.dataKey = 'ip';
+  }
+
+  /**
+   * Makes the Element Data, whose getWeighted gives any property as weighted
+   * values.
+   *
+   * @private
+   * @param {object} contents the values, by property key
+   * @returns {IpIntelligenceCloudData} the Element Data
+   */
+  _newElementData (contents) {
+    return new IpIntelligenceCloudData({ flowElement: this, contents });
   }
 
   /**

@@ -4,10 +4,10 @@ declare const ShareUsageEvidenceKeyFilter_base: typeof import("fiftyone.pipeline
  * The ShareUsageEvidenceKeyFilter decides which evidence the 51Degrees
  * ShareUsage service is sent. Headers are shared unless they are blocked,
  * cookies only when their names start with 51D_, whatever the settings,
- * session values only when their names start with 51D_, and every query
- * string and form parameter unless sharing them all is turned off, when only
- * those whose names start with 51D_ or are on the list to share are. Any
- * other evidence is shared.
+ * session values only when their names start with 51D_, and query string and
+ * form parameters only when their names start with 51D_ or are on the list of
+ * those to keep. Any other evidence is shared. The evidence that is never
+ * shared is left out of all of these.
  */
 declare class ShareUsageEvidenceKeyFilter extends ShareUsageEvidenceKeyFilter_base {
     /**

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -24,21 +24,29 @@
 // JSON call, as human-confidence.md sets out. Each test drives a stand-in
 // for the cloud service, so no network is touched.
 
+const { spawnSync } = require('child_process');
+const path = require('path');
 const util = require('util');
-const { PipelineBuilder, FlowElement } = require('fiftyone.pipeline.core');
+const {
+  PipelineBuilder,
+  FlowElement,
+  BasicListEvidenceKeyFilter
+} = require('fiftyone.pipeline.core');
 const { LruCache } = require('fiftyone.pipeline.engines');
 const CloudRequestEngine = require('../cloudRequestEngine');
 const DerivedCloudEngine = require('../derivedCloudEngine');
 const errorMessages = require('../errorMessages');
+const hiding = require('../hiding');
 const humanConfidence = require('../humanConfidence');
 
 const RESOURCE = 'AQTestResourceKey';
 const LICENSE = 'TESTLICENSEKEYNOTREAL1234';
 const SEALED = 'sealedResultNotReal_0123456789-abcdef';
 
-// The keys the stand-in accepts. The sealed result is not one of them, so
-// the cache key of a request is the same with it as without it.
-const KEYS = ['header.user-agent'];
+// The keys the stand-in accepts. It lists query.humanconfidence, as the
+// cloud service does, so the engine's own filter accepts the sealed result
+// and the request can carry it.
+const KEYS = ['header.user-agent', 'query.humanconfidence'];
 
 const PROPERTIES = {
   Products: {
@@ -111,9 +119,16 @@ class Cloud {
    * call, or a function of the call's content that gives it
    * @param {*} [options.postFailure] what a JSON call rejects with
    * @param {*} [options.getFailure] what a discovery request rejects with
+   * @param {Array<string>} [options.keys] the evidencekeys answer
    */
-  constructor ({ answer = REDEEMED, postFailure, getFailure } = {}) {
+  constructor ({
+    answer = REDEEMED,
+    postFailure,
+    getFailure,
+    keys = KEYS
+  } = {}) {
     this.answer = answer;
+    this.keys = keys;
     this.postFailure = postFailure;
     this.getFailure = getFailure;
     this.posts = [];
@@ -141,7 +156,7 @@ class Cloud {
       return Promise.reject(this.getFailure);
     }
     return Promise.resolve(JSON.stringify(
-      url.includes('evidencekeys') ? KEYS : PROPERTIES));
+      url.includes('evidencekeys') ? this.keys : PROPERTIES));
   }
 }
 
@@ -499,11 +514,14 @@ describe('a sealed result under another key', () => {
     expect(read(flowData)).toEqual(
       { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
 
-    // The answer cached for the same Evidence is the one with no Value.
-    const { flowData: after } = await run(pipeline, plain);
-    expect(cloud.posts).toHaveLength(1);
-    expect(read(after)).toEqual(
-      { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
+    // The value sends a request around the cache, and others still use it.
+    for (const [evidence, posts] of [[more, 2], [{}, 3], [{}, 3], [more, 4]]) {
+      const { flowData: after } = await run(pipeline,
+        Object.assign({}, plain, evidence));
+      expect(cloud.posts).toHaveLength(posts);
+      expect(read(after)).toEqual(
+        { HumanConfidence: 'Low', HumanConfidenceSource: 'Passive' });
+    }
   });
 });
 
@@ -556,6 +574,21 @@ describe('a blank query.humanconfidence', () => {
       { humanconfidence: SEALED, transaction });
     expect(read(sealed)).toEqual(
       { HumanConfidence: 'High', HumanConfidenceSource: 'Active' });
+  });
+
+  test.each([
+    ['query.humanconfidence', ''],
+    ['query.humanconfidence', ' '],
+    ['header.humanconfidence', '\t '],
+    ['query.transaction', ''],
+    ['cookie.challenge', ' ']
+  ])('in %s, being %j, leaves a request to use the cache', async (key, value) => {
+    const cloud = passiveOrRedeemed();
+    const { pipeline } = build({ cloud, cache: new LruCache({ size: 10 }) });
+    for (let i = 0; i < 2; i++) {
+      await run(pipeline, Object.assign({ [key]: value }, plain));
+    }
+    expect(cloud.posts).toHaveLength(1);
   });
 
   test('is not a real-looking sealed value, which is sent and redeemed',
@@ -990,6 +1023,26 @@ describe('the sealed result, the transaction and the License Key', () => {
     expectNone(shown(rejection), transaction);
   });
 
+  test('are in no log entry of a failed call, and the License Key is left ' +
+    'out of the headers of its error', async () => {
+    const failure = { statusCode: 500, headers: {}, content: 'Refused' };
+    const { engine, pipeline, logs } = build({
+      cloud: new Cloud({ postFailure: failure })
+    });
+    const { evidence, transaction } = sealedRequest(engine);
+    failure.headers = {
+      'x-echo': `${LICENSE} ${SEALED} ${transaction}`,
+      ['x-' + SEALED]: [transaction]
+    };
+    const { flowData } = await run(pipeline, evidence);
+
+    expect(flowData.errors.cloud[0].responseHeaders).toEqual({
+      'x-echo': `[hidden] ${SEALED} ${transaction}`,
+      ['x-' + SEALED]: [transaction]
+    });
+    expectNone(shown(logs), transaction);
+  });
+
   test('are in no log entry when the cloud echoes them in its answer\'s ' +
     'errors or warnings', async () => {
     const echo = { text: '' };
@@ -1005,6 +1058,1074 @@ describe('the sealed result, the transaction and the License Key', () => {
     expectNone(shown(logs), transaction);
     expectNone(shown(flowData.errors), transaction);
     expectNone(shown(rejection), transaction);
+  });
+
+  test.each([
+    ['an error', (text) => new TypeError(text), true],
+    ['a string', (text) => text, true],
+    ['a frozen error', (text) => Object.freeze(new TypeError(text)), false],
+    ['a DOMException', (text) => new DOMException(text, 'AbortError'), false]
+  ])('are in no log entry about %s the request client throws, nor in an ' +
+    'error with a message that can be set',
+  async (_, make, changes) => {
+    const cloud = new Cloud();
+    const { engine, pipeline, logs } = build({ cloud });
+    const { evidence, transaction } = sealedRequest(engine);
+    await engine.ready();
+    let thrown;
+    cloud.post = (url, content) => {
+      thrown = make(`Refused ${content.license} license=${LICENSE} ` +
+        `${SEALED} ${transaction}`);
+      throw thrown;
+    };
+    const { flowData } = await run(pipeline, evidence);
+
+    const entries = logs.filter((log) => String(log).includes('Refused'));
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toContain('Refused [hidden] ');
+    expectNone(shown(logs), transaction);
+    const recorded = flowData.errors.cloud;
+    if (changes) {
+      expectNone(shown(recorded), transaction);
+      expect(String(recorded)).toMatch(
+        /Refused \[hidden\] license=\[hidden\] \[hidden\] \[hidden\]$/);
+    } else {
+      expect(String(thrown)).toContain(SEALED);
+    }
+  });
+
+  test('are left out of the message and the stack of what the request ' +
+    'client throws, and nothing else in it changes', async () => {
+    const cloud = new Cloud();
+    const { engine, pipeline } = build({ cloud });
+    const { evidence, transaction } = sealedRequest(engine);
+    await engine.ready();
+    const cause = new Error(SEALED);
+    const config = { data: SEALED };
+    const thrown = Object.assign(
+      new TypeError(`Refused ${transaction}, ${SEALED}`),
+      { cause, config, status: 502 });
+    cloud.post = () => { throw thrown; };
+    const { flowData } = await run(pipeline, evidence);
+
+    expect(flowData.errors.cloud).toBe(thrown);
+    expect(thrown).toBeInstanceOf(TypeError);
+    expect(thrown.message).toBe('Refused [hidden], [hidden]');
+    expect(thrown.stack).toContain('TypeError: Refused [hidden], [hidden]\n');
+    expect(thrown.cause).toBe(cause);
+    expect(cause.message).toBe(SEALED);
+    expect(thrown.config).toBe(config);
+    expect(config).toEqual({ data: SEALED });
+    expect(thrown.status).toBe(502);
+  });
+
+  /**
+   * Processes a request that carries a sealed result, with an element after
+   * the engine that throws, and gives what is logged about that.
+   *
+   * @param {object} options options
+   * @param {string} [options.licenseKey] the License Key
+   * @param {string} options.sealed the sealed result
+   * @param {Function} options.failure gives what the element throws, from the
+   * flow data and what the request client threw
+   * @returns {Promise<object>} the entry and the transaction
+   */
+  async function entryOfAnother ({ licenseKey, sealed, failure }) {
+    const cloud = new Cloud();
+    const engine = new CloudRequestEngine({
+      resourceKey: RESOURCE, licenseKey, requestClient: cloud
+    });
+    let thrown;
+    const { evidence, transaction } = sealedRequest(engine,
+      { 'query.humanconfidence': sealed });
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(engine).add(new FlowElement({
+      dataKey: 'another',
+      processInternal: async (flowData) => {
+        await flowData.get('cloud').getAsync('cloud').catch(() => {});
+        throw failure(flowData, thrown);
+      }
+    })).build();
+    await engine.ready();
+    cloud.post = () => {
+      thrown = Object.freeze(new TypeError(
+        `Refused license=${LICENSE} ${sealed} ${transaction}`));
+      throw thrown;
+    };
+    const logs = [];
+    pipeline.on('error', (entry) => logs.push(entry));
+    await run(pipeline, evidence);
+    const entries = logs.filter((log) => / of another\./.test(log));
+    expect(entries).toHaveLength(1);
+    return { entry: entries[0], transaction };
+  }
+
+  test.each([
+    ['before it is recorded', (flowData, thrown) => thrown],
+    ['from where it is recorded', (flowData) => {
+      flowData.get('cloud').recordLazyFailures(flowData);
+      return flowData.errors.cloud;
+    }]
+  ])('are in no log entry of an element that throws the engine\'s error, %s',
+    async (_, failure) => {
+      const { entry, transaction } = await entryOfAnother(
+        { licenseKey: LICENSE, sealed: SEALED, failure });
+      expect(entry).toContain('Refused');
+      expectNone(entry, transaction);
+    });
+
+  test.each([
+    [LICENSE, '[hidden]'], [undefined, LICENSE]
+  ])('are in no log entry about another element\'s own error (%#)',
+    async (licenseKey, shownKey) => {
+      const { entry } = await entryOfAnother({
+        licenseKey,
+        sealed: SEALED,
+        failure: () => new TypeError(`no route ${LICENSE} ${SEALED}`)
+      });
+      expect(entry).toBe('Error occurred during processing of another. ' +
+        `'TypeError: no route ${shownKey} [hidden]'`);
+    });
+
+  test('are left out around the License Key, which is found first, in the ' +
+    'log entry about another element\'s own error', async () => {
+    const { entry } = await entryOfAnother({
+      licenseKey: LICENSE,
+      sealed: LICENSE.slice(-4) + ' then',
+      failure: () => new TypeError(`no route ${LICENSE} then`)
+    });
+    expect(entry).toBe('Error occurred during processing of another. ' +
+      '\'TypeError: no route [hidden] then\'');
+  });
+
+  test('are in no log entry about an element that fails before the engine',
+    async () => {
+      const cloud = new Cloud();
+      const engine = new CloudRequestEngine({
+        resourceKey: RESOURCE, licenseKey: LICENSE, requestClient: cloud
+      });
+      const { evidence, transaction } = sealedRequest(engine);
+      const pipeline = new PipelineBuilder({
+        addJavaScriptBuilder: false, useSetHeaderProperties: false
+      }).add(new FlowElement({
+        dataKey: 'another',
+        processInternal: () => {
+          throw new TypeError(`no ${LICENSE} ${SEALED} ${transaction}`);
+        }
+      })).add(engine).build();
+      await engine.ready();
+      const logs = [];
+      pipeline.on('error', (entry) => logs.push(entry));
+      await run(pipeline, evidence);
+
+      expect(logs.filter((log) => / of another\./.test(log))).toEqual([
+        'Error occurred during processing of another. ' +
+        '\'TypeError: no [hidden] [hidden] [hidden]\'']);
+      // The transaction is still there for the engine's own call.
+      expect(cloud.posts[0].content.transaction).toBe(transaction);
+    });
+
+  test('are in no copy recorded of an error that can\'t be changed, whether ' +
+    'an element before or after the engine or the request client throws it',
+  () => {
+    const { status, stdout } = spawnSync(process.execPath,
+      [path.join(__dirname, 'unchangeableErrors.js'), LICENSE, SEALED],
+      { encoding: 'utf8' });
+    expect(status).toBe(0);
+    const results = JSON.parse(stdout);
+    expect(results).toHaveLength(12);
+    for (const {
+      kind, where, parameter, transaction, logs, ...rest
+    } of results) {
+      const text = `Refused [hidden] ${parameter}[hidden] [hidden] [hidden]`;
+      expect([kind, where, parameter, rest]).toEqual([kind, where, parameter, {
+        message: text,
+        stack: expect.stringContaining(`: ${text}\n`),
+        printed: expect.stringContaining(text),
+        ...(kind === 'a frozen error'
+          ? { status: 502, name: 'TypeError', text: `TypeError: ${text}` }
+          : { name: 'AbortError', code: 20, text: `AbortError: ${text}` }),
+        isCopy: true,
+        isRejected: true,
+        sameType: true,
+        keptMessage: true
+      }]);
+      expectNone(rest.stack, transaction);
+      expectNone(rest.printed, transaction);
+      expect(logs).toHaveLength(1);
+      expect(logs[0]).toContain(text);
+      expectNone(logs[0], transaction);
+    }
+  });
+
+  /**
+   * Processes a request with an element that throws an error whose text has
+   * the values given, and gives the text of its log entry.
+   *
+   * @param {object} options options
+   * @param {CloudRequestEngine[]} options.engines the engines
+   * @param {boolean} [options.before] whether the element is before them
+   * @param {object} options.evidence the evidence
+   * @param {string} options.text the text of the error
+   * @param {boolean} [options.accepts] whether an element accepts the sealed
+   * result
+   * @param {number} [options.times] how many requests are made first
+   * @returns {Promise<string>} the text in the entry
+   */
+  async function entryWith ({
+    engines, before = false, evidence, text, accepts = true, times = 0
+  }) {
+    let fails = false;
+    const another = new FlowElement({
+      dataKey: 'another',
+      processInternal: () => {
+        if (fails) {
+          throw new TypeError(text);
+        }
+      }
+    });
+    const builder = new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    });
+    (before ? [another, ...engines] : [...engines, another])
+      .forEach((element) => builder.add(element));
+    if (accepts) {
+      builder.add(new DerivedCloudEngine());
+    }
+    const pipeline = builder.build();
+    const logs = [];
+    pipeline.on('error', (entry) => logs.push(String(entry)));
+    // Once the keys are known, Evidence no element accepts is set aside.
+    for (const engine of engines) {
+      await engine.ready().catch(() => {});
+    }
+    for (let i = 0; i < times; i++) {
+      await run(pipeline, { 'header.user-agent': 'Mozilla/5.0 (test)' });
+    }
+    fails = true;
+    await run(pipeline, evidence);
+    const entries = logs.map((log) => / of another\. 'TypeError: (.*)'$/
+      .exec(log)).filter((match) => match !== null);
+    expect(entries).toHaveLength(1);
+    return entries[0][1];
+  }
+
+  const engineWith = (options) => new CloudRequestEngine(Object.assign({
+    resourceKey: RESOURCE, licenseKey: LICENSE, requestClient: new Cloud()
+  }, options));
+
+  test.each([true, false])('are in no log entry where the request came with ' +
+    'the transaction, under any name and prefix (before the engine: %p)',
+  async (before) => {
+    for (const key of ['query.transaction', 'query.Challenge',
+      'HEADER.TRANSACTION', 'cookie.challenge', 'other.transaction',
+      'challenge']) {
+      for (const sealed of [{}, { 'query.humanconfidence': SEALED }]) {
+        const shownText = await entryWith({
+          engines: [engineWith()],
+          before,
+          evidence: { [key]: 'theirOwnTransaction', ...sealed },
+          text: 'no theirOwnTransaction there'
+        });
+        expect([key, shownText]).toEqual([key, 'no [hidden] there']);
+      }
+    }
+  });
+
+  test.each([
+    ['no License Key is set', { licenseKey: '' }, {}],
+    ['nothing accepts the sealed result', {
+      requestClient: new Cloud({ keys: ['header.user-agent'] })
+    }, { accepts: false }],
+    ['discovery fails', {
+      requestClient: new Cloud({ getFailure: new Error('unreachable') })
+    }, {}],
+    ['the engine is in a recovery period', {
+      requestClient: new Cloud({ getFailure: new Error('unreachable') }),
+      recoverySeconds: 30,
+      failuresToEnterRecovery: 1
+    }, { times: 2 }]
+  ])('are in no log entry where %s, before and after the engine',
+    async (_, options, more) => {
+      for (const before of [true, false]) {
+        const engine = engineWith(options);
+        const { evidence, transaction } = sealedRequest(engine);
+        expect(await entryWith({
+          engines: [engine],
+          before,
+          evidence,
+          text: `no ${SEALED} ${transaction} there`,
+          ...more
+        })).toBe('no [hidden] [hidden] there');
+      }
+    });
+
+  test('are in no log entry where two engines are in the Pipeline',
+    async () => {
+      const first = engineWith();
+      const second = engineWith();
+      second.dataKey = 'second';
+      const { evidence, transaction } = sealedRequest(first);
+      expect(await entryWith({
+        engines: [first, second],
+        evidence,
+        text: `no ${SEALED} ${transaction} there`
+      })).toBe('no [hidden] [hidden] there');
+    });
+
+  test('are left out of the log entry and the copy recorded where the ' +
+    'Pipeline has no Cloud Request Engine, as is a license= value',
+  async () => {
+    for (const before of [true, false]) {
+      const text = `no license=${LICENSE} ${SEALED} aTransaction1 ` +
+        'aChallenge1 cookieSealed1 there';
+      const another = new FlowElement({
+        dataKey: 'another',
+        processInternal: () => { throw new TypeError(text); }
+      });
+      const derived = new DerivedCloudEngine();
+      const builder = new PipelineBuilder({
+        addJavaScriptBuilder: false, useSetHeaderProperties: false
+      });
+      (before ? [another, derived] : [derived, another])
+        .forEach((element) => builder.add(element));
+      const pipeline = builder.build();
+      const logs = [];
+      pipeline.on('error', (entry) => logs.push(entry));
+      const { flowData } = await run(pipeline, {
+        'query.humanconfidence': SEALED,
+        'query.Transaction': 'aTransaction1',
+        'header.challenge': 'aChallenge1',
+        'cookie.HumanConfidence': 'cookieSealed1'
+      });
+
+      const clean = 'no license=[hidden] [hidden] [hidden] [hidden] [hidden] ' +
+        'there';
+      expect(logs).toEqual(['Error occurred during processing of another. ' +
+        `'TypeError: ${clean}'`]);
+      expect(flowData.errors.another.message).toBe(clean);
+      expect(flowData.errors.another.stack).not.toContain(SEALED);
+      expect(read(flowData).HumanConfidenceSource)
+        .toEqual({ none: REASONS.nothingRedeems });
+    }
+  });
+
+  // The transaction is one character of the second engine's License Key. Every
+  // key is looked for first.
+  test.each([
+    ['the engine with the key last', (first, second) => [first, second]],
+    ['the engine with the key first', (first, second) => [second, first]],
+    ['the engines in a parallel group', (first, second) => [[first, second]]]
+  ])('are left out after the License Key of every engine, with %s',
+    async (_, order) => {
+      const key = 'SECQNDKEY9QZ5678';
+      for (const before of [true, false]) {
+        for (const parameter of ['license=', '']) {
+          const second = engineWith({ licenseKey: key });
+          second.dataKey = 'second';
+          const failure = Object.freeze(new TypeError(
+            `no ${parameter}${key} ${LICENSE} Q there`));
+          const another = new FlowElement({
+            dataKey: 'another', processInternal: () => { throw failure; }
+          });
+          const engines = order(engineWith(), second);
+          const builder = new PipelineBuilder({
+            addJavaScriptBuilder: false, useSetHeaderProperties: false
+          });
+          (before ? [another, ...engines] : [...engines, another])
+            .forEach((slot) => Array.isArray(slot)
+              ? builder.addParallel(slot)
+              : builder.add(slot));
+          const pipeline = builder.build();
+          const logs = [];
+          pipeline.on('error', (entry) => logs.push(entry));
+          const { flowData } = await run(pipeline, {
+            'header.user-agent': 'Mozilla/5.0 (test)', 'query.transaction': 'Q'
+          });
+
+          const clean = `no ${parameter}[hidden] [hidden] [hidden] there`;
+          expect(logs).toEqual(['Error occurred during processing of ' +
+            `another. 'TypeError: ${clean}'`]);
+          const recorded = flowData.errors.another;
+          expect(recorded).not.toBe(failure);
+          expect(recorded.message).toBe(clean);
+          expect(recorded.stack).toContain(`TypeError: ${clean}\n`);
+        }
+      }
+    });
+
+  // The parameter's value is no engine's License Key, and the transaction is
+  // part of the parameter or of its value.
+  describe.each(['e', 'license', '=', 'V', 'license=V'])(
+    'and the value of a License Key parameter, with a transaction of "%s",',
+    (transaction) => {
+      const value = 'VISITORKEYNOTREAL9876';
+      const parts = Array.from({ length: value.length - 2 },
+        (unused, i) => value.slice(i, i + 3));
+      const evidence = {
+        'header.user-agent': 'Mozilla/5.0 (test)',
+        'query.transaction': transaction
+      };
+      const expectNoPart = (text) => {
+        expect(text).toContain('[hidden]');
+        expect(parts.filter((part) => text.includes(part))).toEqual([]);
+      };
+
+      test.each([
+        ['the derived engine alone', false, 'license='],
+        ['the derived engine alone', false, 'LicenceKeys='],
+        ['a Cloud Request Engine', true, 'license='],
+        ['a Cloud Request Engine', true, 'LicenceKeys=']
+      ])('are in no log entry or copy recorded with %s (%p, %s)',
+        async (_, withEngine, parameter) => {
+          const text = `no ${parameter}${value}, there`;
+          for (const make of [(error) => error, Object.freeze]) {
+            for (const before of [true, false]) {
+              const failure = make(new TypeError(text));
+              const another = new FlowElement({
+                dataKey: 'another', processInternal: () => { throw failure; }
+              });
+              const engines = [
+                ...(withEngine ? [engineWith()] : []), new DerivedCloudEngine()
+              ];
+              const builder = new PipelineBuilder({
+                addJavaScriptBuilder: false, useSetHeaderProperties: false
+              });
+              (before ? [another, ...engines] : [...engines, another])
+                .forEach((element) => builder.add(element));
+              const pipeline = builder.build();
+              const logs = [];
+              pipeline.on('error', (entry) => logs.push(entry));
+              const { flowData } = await run(pipeline, evidence);
+
+              expect(logs).toHaveLength(1);
+              expectNoPart(logs[0]);
+              const recorded = flowData.errors.another;
+              expect(recorded).not.toBe(failure);
+              expectNoPart(recorded.message);
+              expectNoPart(recorded.stack);
+              expectNoPart(flowData.textToLog(text, failure, another));
+              expect(failure.message).toBe(text);
+            }
+          }
+        });
+
+      test('are in no error the request client throws', async () => {
+        const { engine, pipeline, cloud, logs } = build();
+        await engine.ready();
+        const thrown = new TypeError(`no license=${value}, there`);
+        cloud.post = () => { throw thrown; };
+        const { flowData } = await run(pipeline, evidence);
+        expect(flowData.errors.cloud).toBe(thrown);
+        expectNoPart(thrown.message);
+        expectNoPart(thrown.stack);
+        expect(parts.filter((part) => shown(logs).includes(part))).toEqual([]);
+      });
+    });
+
+  test('are left out for every engine, and each engine\'s ' +
+    'License Key is left out of a client\'s error', async () => {
+    const key = 'SECQNDKEY9QZ5678';
+    const windows = (text) => Array.from({ length: text.length - 3 },
+      (unused, i) => text.slice(i, i + 4));
+    const clouds = [new Cloud(), new Cloud()];
+    const first = engineWith({ requestClient: clouds[0] });
+    const second = engineWith({ requestClient: clouds[1], licenseKey: key });
+    second.dataKey = 'second';
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(first).add(second).add(new DerivedCloudEngine()).build();
+    await Promise.all([first.ready(), second.ready()]);
+    const logs = [];
+    pipeline.on('error', (entry) => logs.push(entry));
+    const { evidence, transaction } = sealedRequest(second, {
+      'query.challenge': 'Q'
+    });
+    // One character of the transaction the second engine keeps.
+    evidence['query.transaction'] = transaction[10];
+    const thrown = new TypeError(`no ${key} there`);
+    clouds[0].post = () => { throw thrown; };
+    clouds[1].post = () => {
+      throw Object.freeze(new TypeError(`<< ${transaction} >>`));
+    };
+    const { flowData } = await run(pipeline, evidence);
+
+    expect(flowData.errors.cloud).toBe(thrown);
+    const texts = [thrown.message, thrown.stack,
+      flowData.errors.second.message, flowData.errors.second.stack, ...logs];
+    expect(logs.length).toBeGreaterThan(1);
+    for (const part of windows(key)) {
+      expect(texts.filter((text) => String(text).includes(part))).toEqual([]);
+    }
+    const { message, stack } = flowData.errors.second;
+    expect(message).toBe('<< [hidden] >>');
+    expect(stack).toContain('<< [hidden] >>');
+    expect(shown(texts)).not.toContain(transaction);
+  });
+
+  // Two engines, each with transactions of its own. No character around the
+  // transaction in the text can be part of one.
+  describe.each([[false], [true]])('with two engines, the second added ' +
+    'first: %p,', (swapped) => {
+    const twoEngines = async (failing, at) => {
+      const clouds = [new Cloud(), new Cloud()];
+      const engines = clouds.map((requestClient, i) => engineWith({
+        requestClient, licenseKey: ['FIRSTKEY9QZ1234', 'OTHERKEY7XW5678'][i]
+      }));
+      engines[1].dataKey = 'second';
+      const elements = swapped ? [engines[1], engines[0]] : engines.slice();
+      elements.push(new DerivedCloudEngine());
+      if (failing !== undefined) {
+        elements.splice(at, 0, failing);
+      }
+      const builder = new PipelineBuilder({
+        addJavaScriptBuilder: false, useSetHeaderProperties: false
+      });
+      elements.forEach((element) => builder.add(element));
+      const pipeline = builder.build();
+      await Promise.all(engines.map((engine) => engine.ready()));
+      const logs = [];
+      for (const level of ['error', 'warn']) {
+        pipeline.on(level, (entry) => logs.push(entry));
+      }
+      return { pipeline, engines, clouds, logs };
+    };
+    // Two characters of the transaction, and two parts of two characters.
+    const pieces = [
+      (text) => [text[5], text[12]],
+      (text) => [text.slice(3, 5), text.slice(10, 12)]
+    ];
+
+    test.each([
+      [0, 0, true], [0, 1, true], [0, 2, true],
+      [1, 0, true], [1, 1, true], [1, 2, true],
+      [0, 0, false], [0, 1, false], [0, 2, false],
+      [1, 0, false], [1, 1, false], [1, 2, false]
+    ])('the page of engine %p\'s transaction is left out of an entry and a ' +
+      'copy, for an element at %p, with a sealed result: %p',
+    async (from, at, sealed) => {
+      for (const piecesOf of pieces) {
+        let text;
+        const another = new FlowElement({
+          dataKey: 'another',
+          processInternal: () => {
+            if (text !== undefined) {
+              throw Object.freeze(new TypeError(text));
+            }
+          }
+        });
+        const { pipeline, engines, clouds, logs } =
+          await twoEngines(another, at);
+        const { evidence, transaction } = sealedRequest(engines[from]);
+        const [one, two] = piecesOf(transaction);
+        const request = {
+          ...evidence, 'query.transaction': one, 'cookie.challenge': two
+        };
+        if (sealed === false) {
+          delete request['query.humanconfidence'];
+        }
+        text = `<< ${transaction} >>`;
+        const { flowData } = await run(pipeline, request);
+        const entries = logs.filter((entry) => String(entry).includes('<<'));
+        expect(entries).toHaveLength(1);
+        expect(entries[0]).toContain('<< [hidden] >>');
+        expect(flowData.errors.another.message).toBe('<< [hidden] >>');
+        expect(flowData.errors.another.stack).toContain('<< [hidden] >>');
+
+        // Only a call that carries the sealed result takes the transaction.
+        const sentOnes = () => clouds[from].posts
+          .map(({ content }) => content.transaction)
+          .filter((value) => value === transaction);
+        expect(sentOnes()).toHaveLength(sealed ? 1 : 0);
+        text = undefined;
+        await run(pipeline, evidence);
+        expect(sentOnes()).toHaveLength(1);
+      }
+    });
+
+    test.each([[0], [1]])('the key and the page\'s transaction of engine %p ' +
+      'are left out of what the other engine writes about its call',
+    async (from) => {
+      const other = 1 - from;
+      const { pipeline, engines, clouds, logs } = await twoEngines();
+      const { evidence, transaction } = sealedRequest(engines[from]);
+      const text = `<< ${transaction} >> << ${engines[from].licenseKey} >>`;
+      const clean = '<< [hidden] >> << [hidden] >>';
+      const [one, two] = pieces[0](transaction);
+      clouds[other].post = async () => JSON.stringify(
+        { errors: [text], warnings: [text] });
+      const { flowData } = await run(pipeline, {
+        ...evidence, 'query.transaction': one, 'cookie.challenge': two
+      });
+      const recorded = flowData.errors[engines[other].dataKey];
+      expect([].concat(recorded).map(({ message }) => message))
+        .toEqual([clean]);
+      const entries = logs.filter((entry) => String(entry).includes('<<'));
+      expect(entries.length).toBeGreaterThan(1);
+      for (const entry of entries) {
+        expect(String(entry)).toContain(clean);
+      }
+
+      const next = sealedRequest(engines[from]);
+      const failed = `<< ${next.transaction} >> << ` +
+        `${engines[from].licenseKey} >>`;
+      clouds[other].post = () => Promise.reject(Object.assign(
+        new Error('failed'), { statusCode: 500, headers: {}, content: failed }));
+      const second = await run(pipeline, {
+        ...next.evidence, 'query.transaction': next.transaction[5]
+      });
+      expect([].concat(second.flowData.errors[engines[other].dataKey])[0]
+        .message).toContain(clean);
+    });
+  });
+
+  test('are in no error for an answer that is not JSON, with no License Key',
+    async () => {
+      const { pipeline, logs } = build({
+        licenseKey: '', cloud: new Cloud({ answer: 'aTransaction1 is not known' })
+      });
+      const { flowData } = await run(pipeline, {
+        'header.user-agent': 'Mozilla/5.0 (test)',
+        'header.transaction': 'aTransaction1'
+      });
+      expect(flowData.errors.derived.message)
+        .toBe('The cloud service gave an answer that is not JSON.');
+      expect(shown(logs) + shown(flowData.errors)).not.toContain('aTrans');
+    });
+
+  test('a null reason has no value of a License Key parameter, and a ' +
+    'Property is as the cloud gave it', async () => {
+    const address = 'https://e.example/?license=abc&y=1';
+    const script = 'a.license=b;';
+    const { engine, pipeline } = build({
+      cloud: new Cloud({
+        answer: {
+          derived: {
+            humanconfidence: address,
+            humanconfidencesource: null,
+            humanconfidencesourcenullreason: `No ${address} there`,
+            errors: [script],
+            other: `${script} ${LICENSE}`
+          },
+          warnings: [address]
+        }
+      })
+    });
+    await engine.ready();
+    const { flowData } = await run(pipeline,
+      { 'header.user-agent': 'Mozilla/5.0 (test)' });
+    const answer = engine.hideInAnswer(
+      engine.parseAnswer(flowData.get('cloud').get('cloud')));
+    expect(answer).toEqual({
+      derived: {
+        humanconfidence: address,
+        humanconfidencesource: null,
+        humanconfidencesourcenullreason:
+          'No https://e.example/?license=[hidden]&y=1 there',
+        errors: [script],
+        other: `${script} [hidden]`
+      },
+      warnings: ['https://e.example/?license=[hidden]&y=1']
+    });
+    expect(flowData.derived.get('humanconfidence').value).toBe(address);
+  });
+
+  test.each([
+    ['matches that touch', 'a', new Array(9).fill('a'), '%'],
+    ['an escape to decode', 'a', new Array(9).fill('a'), '%21'],
+    ['matches that overlap', 'abcdefghij', Array.from({ length: 9 },
+      (unused, i) => 'abcdefghij'.slice(i, 2 * i + 1) || 'j'), '%']
+  ])('are hidden as one part where nothing is between them, ' +
+    'with %s', (_, unit, values, percent) => {
+    const letters = unit.repeat(2000 / unit.length);
+    const flowData = withoutRequestEngine().createFlowData();
+    ['query', 'header', 'cookie'].forEach((source, i) => {
+      ['humanconfidence', 'transaction', 'challenge'].forEach((name, k) => {
+        flowData.evidence.add(`${source}.${name}`, values[3 * i + k]);
+      });
+    });
+    const text = `${letters}\\${letters}${percent}${letters}+${letters}`;
+    expect(flowData.textToLog(text))
+      .toBe(`[hidden]\\[hidden]${percent}[hidden]+[hidden]`);
+  });
+
+  test('are found before and after a License Key, and the key is hidden as ' +
+    'a part of its own', () => {
+    const run = '('.repeat(1000);
+    const values = Array.from({ length: 8 }, (unused, i) =>
+      '('.repeat(i + 1));
+    const text = `${run}${LICENSE}${run}hidden)`;
+    expect(hiding.hideInText(text, [LICENSE], values, '[hidden]'))
+      .toBe('[hidden][hidden][hidden]hidden)');
+  });
+
+  test('are found where the text has an escape, whichever characters are ' +
+    'around it', () => {
+    const filler = 'x'.repeat(200);
+    const value = 'ab c\u00e9';
+    const written = ['ab c\u00e9', 'a%62 c\u00e9', 'ab+c%c3%a9', 'ab c\\u00e9',
+      'a\\\\u0062 c\u00e9', 'ab\\\\u0025\\\\u0032\\\\u0030c\u00e9'];
+    for (const around of [
+      filler, `${filler}\u20ac`, `${filler}\ud83d\ude00`
+    ]) {
+      expect(hiding.hideInText(
+        around + written.join(around) + around, [], [value], '[hidden]'))
+        .toBe(around + written.map(() => '[hidden]').join(around) + around);
+    }
+  });
+
+  test('are left out of a text worked out after another request of the page ' +
+    'took the transaction', async () => {
+    const { engine, pipeline } = build();
+    await engine.ready();
+    const { evidence, transaction } = sealedRequest(engine);
+    const waiting = pipeline.createFlowData();
+    for (const [key, value] of Object.entries(evidence)) {
+      waiting.evidence.add(key, value);
+    }
+    const text = `<< ${transaction} >>`;
+    expect(waiting.textToLog(text)).toBe('<< [hidden] >>');
+    await run(pipeline, evidence);
+    expect(waiting.textToLog(text)).toBe('<< [hidden] >>');
+  });
+
+  test('are left out after the License Key of every engine in an evidence ' +
+    'conflict warning', async () => {
+    const key = 'SECQNDKEY9QZ5678';
+    const second = engineWith({ licenseKey: key });
+    second.dataKey = 'second';
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false, useSetHeaderProperties: false
+    }).add(engineWith()).add(second).build();
+    const logs = [];
+    pipeline.on('warn', (entry) => logs.push(entry));
+    await run(pipeline, {
+      [`header.k-${key}`]: 'first',
+      [`server.k-${key}`]: 'second',
+      'query.transaction': 'Q'
+    });
+    const warnings = logs.filter((log) => /conflicts with/.test(String(log)));
+    expect(warnings).toHaveLength(2);
+    for (const warning of warnings) {
+      expect(warning).toBe(
+        "WARNING: 'header.k-[hidden]' evidence conflicts with " +
+        'server.k-[hidden]');
+    }
+  });
+
+  test('are left to the Cloud Request Engine by the derived engine where the ' +
+    'Pipeline has one', async () => {
+    const text = `no ${LICENSE} Q there`;
+    const evidence = { 'query.transaction': 'Q' };
+    const engine = engineWith();
+    engine.dataKey = 'second';
+    for (const [elements, expected] of [
+      [[engine], text], [[], `no ${LICENSE} [hidden] there`]
+    ]) {
+      const derived = new DerivedCloudEngine();
+      const builder = new PipelineBuilder({
+        addJavaScriptBuilder: false, useSetHeaderProperties: false
+      });
+      elements.forEach((element) => builder.add(element));
+      const { flowData } = await run(builder.add(derived).build(), evidence);
+      expect(derived.errorLogText(text, flowData)).toBe(expected);
+    }
+  });
+
+  test('are in no log entry of any level that writes Evidence, whichever ' +
+    'names and prefixes hold them', async () => {
+    const values = {
+      transaction: 'aTransaction1',
+      Challenge: 'aChallenge1',
+      humanconfidence: 'aSealedResult1'
+    };
+    const evidence = { 'header.user-agent': 'Mozilla/5.0 (test)' };
+    for (const [name, value] of Object.entries(values)) {
+      for (const prefix of ['query', 'header', 'cookie', 'server', 'other']) {
+        evidence[`${prefix}.${name}`] = value;
+        evidence[`${prefix}.copy-of-${name}`] = value;
+      }
+    }
+    // With a sealed result, and without one, where a transaction is sent.
+    for (const names of [['transaction', 'Challenge', 'humanconfidence'],
+      ['transaction', 'Challenge']]) {
+      const { pipeline, logs } = build();
+      const { flowData } = await run(pipeline, Object.fromEntries(
+        Object.entries(evidence).filter(([key]) => names.length === 3 ||
+          !key.endsWith('humanconfidence'))));
+      expect(flowData.errors).toEqual({});
+      expect(logs.filter((log) => /conflicts with/.test(String(log))).length)
+        .toBeGreaterThan(1);
+      expect(shown(logs)).toContain('query.transaction added to evidence');
+      for (const value of Object.values(values)) {
+        expect(shown(logs)).not.toContain(value);
+      }
+    }
+  });
+
+  test('are in no null reason, in the Property or in the log', async () => {
+    const reason = { text: '' };
+    const { engine, pipeline, logs } = build({
+      cloud: new Cloud({
+        answer: () => ({
+          derived: {
+            humanconfidence: 'Medium',
+            humanconfidencesource: null,
+            humanconfidencesourcenullreason: reason.text
+          },
+          device: null,
+          deviceNullReason: reason.text
+        })
+      })
+    });
+    const { evidence, transaction } = sealedRequest(engine);
+    reason.text = `Not ${LICENSE} ${SEALED} ${transaction}.`;
+    const { flowData } = await run(pipeline, evidence);
+
+    expect(read(flowData).HumanConfidenceSource)
+      .toEqual({ none: 'Not [hidden] [hidden] [hidden].' });
+    const body = flowData.get('cloud').get('cloud');
+    expect(JSON.parse(body).deviceNullReason)
+      .toBe('Not [hidden] [hidden] [hidden].');
+    expectNone(body, transaction);
+    expectNone(shown(logs), transaction);
+  });
+
+  // An answer in the cloud's own layout, with a number longer than a
+  // JavaScript number holds.
+  const REASON = 'The key does not cover \\u0065xtras.';
+  const ANSWER = '{ "derived": null,\n "derivedNullReason" : "' + REASON +
+    '", "n": 12345678901234567890, "note": "e" }';
+  const READ_REASON = JSON.parse(`"${REASON}"`);
+  const answered = { 'header.user-agent': 'Mozilla/5.0 (test)' };
+
+  test('are left out of a null reason alone where the call sent the ' +
+    'transaction, and the answer is not stored', async () => {
+    const cloud = new Cloud({ answer: ANSWER });
+    const { engine, pipeline, logs } = build(
+      { cloud, cache: new LruCache({ size: 10 }) });
+    await engine.ready();
+    const first = await run(pipeline, { ...answered, 'header.challenge': 'e' });
+    expect(cloud.posts[0].content.challenge).toBe('e');
+    const hidden = READ_REASON.replace(/e/gi, '[hidden]');
+    expect(first.flowData.get('cloud').get('cloud')).toBe(
+      ANSWER.replace(REASON, hidden));
+    expect(logs).toContain('derived not populated. ' + hidden);
+
+    logs.length = 0;
+    const next = await run(pipeline, answered);
+    expect(cloud.posts).toHaveLength(2);
+    expect(next.flowData.get('cloud').get('cloud')).toBe(ANSWER);
+    expect(logs).toContain('derived not populated. ' + READ_REASON);
+  });
+
+  test('are left out of a null reason with the value of a License Key ' +
+    'parameter, where the call sent the transaction', async () => {
+    const reason = 'No license=VISITORKEY9876, there.';
+    const { engine, pipeline, logs } = build({
+      cloud: new Cloud({
+        answer: JSON.stringify({ derived: null, derivedNullReason: reason })
+      })
+    });
+    await engine.ready();
+    const { flowData } = await run(pipeline,
+      { ...answered, 'header.challenge': 'e' });
+    const answer = flowData.get('cloud').get('cloud');
+    expect(JSON.parse(answer).derivedNullReason)
+      .toBe('No lic[hidden]ns[hidden]=[hidden], th[hidden]r[hidden].');
+    expect(shown(logs) + answer).not.toMatch(/VISI|KEY|987/);
+  });
+
+  test.each(['query.transaction', 'query.challenge'])(
+    'are left out of a null reason alone where the request came with only %s',
+    async (name) => {
+      const cloud = new Cloud({ answer: ANSWER });
+      const { engine, pipeline, logs } = build(
+        { cloud, cache: new LruCache({ size: 10 }) });
+      await engine.ready();
+      const hidden = READ_REASON.replace(/e/gi, '[hidden]');
+      for (const [evidence, body, reason] of [
+        [{ [name]: 'e' }, ANSWER.replace(REASON, hidden), hidden],
+        [{}, ANSWER, READ_REASON]
+      ]) {
+        logs.length = 0;
+        const { flowData } = await run(pipeline, { ...answered, ...evidence });
+        expect(flowData.get('cloud').get('cloud')).toBe(body);
+        expect(logs).toContain('derived not populated. ' + reason);
+      }
+      expect(cloud.posts).toHaveLength(2);
+      for (const { content } of cloud.posts) {
+        expect(content).not.toHaveProperty('transaction');
+        expect(content).not.toHaveProperty('challenge');
+      }
+    });
+
+  test('leave an answer with nothing to hide as it is, and go around ' +
+    'the cache', async () => {
+    const cloud = new Cloud({ answer: ANSWER });
+    const { engine, pipeline } = build(
+      { cloud, cache: new LruCache({ size: 10 }) });
+    await engine.ready();
+    for (const [evidence, posts] of [
+      [{ 'query.transaction': 'another' }, 1], [{}, 2],
+      [{ 'query.transaction': 'other' }, 3], [{ 'cookie.challenge': 'other' }, 4],
+      [{}, 4]]) {
+      const { flowData } = await run(pipeline, { ...answered, ...evidence });
+      expect(flowData.get('cloud').get('cloud')).toBe(ANSWER);
+      expect(cloud.posts).toHaveLength(posts);
+    }
+  });
+
+  test.each([
+    ['a sealed result', () => ({
+      evidence: { 'query.humanconfidence': SEALED }, value: SEALED
+    })],
+    ['a sealed result under another key', () => ({
+      evidence: { 'header.humanconfidence': SEALED }, value: SEALED
+    })],
+    ['a transaction', () => ({
+      evidence: { 'query.transaction': 'theirOwn' }, value: 'theirOwn'
+    })],
+    ['a challenge', () => ({
+      evidence: { 'header.Challenge': 'theirOwn' }, value: 'theirOwn'
+    })],
+    ['a page with a transaction kept', (engine) => {
+      const { evidence, transaction } = sealedRequest(engine);
+      delete evidence['query.humanconfidence'];
+      return { evidence, value: transaction };
+    }]
+  ])('are left out of the null reason of a request with %s, which is not ' +
+    'cached',
+  async (_, make) => {
+    // Whether each request in turn carries the value.
+    for (const [turns, posts] of [
+      [[true, false, false, true], 3], [[false, true, false], 2]
+    ]) {
+      const reason = { text: '' };
+      const { engine, pipeline, cloud, logs } = build({
+        cloud: new Cloud({
+          answer: () => ({ derived: null, derivedNullReason: reason.text })
+        }),
+        cache: new LruCache({ size: 10 })
+      });
+      await engine.ready();
+      const { evidence, value } = make(engine);
+      reason.text = `Not ${value}.`;
+      for (const carries of turns) {
+        logs.length = 0;
+        const { flowData } = await run(pipeline,
+          { ...answered, ...(carries ? evidence : {}) });
+        const expected = carries ? 'Not [hidden].' : reason.text;
+        const body = JSON.parse(flowData.get('cloud').get('cloud'));
+        expect(body.derivedNullReason).toBe(expected);
+        // A sealed result's Values are set in the derived element.
+        expect(logs.includes('derived not populated. ' + expected))
+          .toBe(body.derived === null);
+      }
+      expect(cloud.posts).toHaveLength(posts);
+    }
+  });
+
+  test('are found whatever text is written in place of each', () => {
+    for (const marker of ['', '#'.repeat(40)]) {
+      expect(hiding.hideInText('one VALUE two', [], ['value'], marker))
+        .toBe(`one ${marker} two`);
+    }
+  });
+
+  test('are out of the entry about a null element as each element changes it',
+    async () => {
+      const cloud = new Cloud({
+        answer: { derived: null, derivedNullReason: 'No plain word.' }
+      });
+      const engine = engineWith({ requestClient: cloud });
+      const changes = new FlowElement({
+        dataKey: 'changes', processInternal: () => {}
+      });
+      changes.errorLogText = (text) => text.replace('plain', 'changed');
+      const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+        .add(engine).add(new DerivedCloudEngine()).add(changes).build();
+      const logs = [];
+      pipeline.on('error', (entry) => logs.push(entry));
+      await engine.ready();
+      await run(pipeline, answered);
+      expect(logs).toContain('derived not populated. No changed word.');
+    });
+
+  test('are in no log entry, the old and the new, where an element after the ' +
+    'engine replaces the transaction in the Evidence', async () => {
+    const engine = engineWith();
+    const replaces = new FlowElement({
+      dataKey: 'replaces',
+      processInternal: (flowData) => {
+        flowData.evidence.add('query.transaction', 'another');
+      }
+    });
+    const pipeline = new PipelineBuilder({ addJavaScriptBuilder: false })
+      .add(engine).add(replaces).build();
+    await engine.ready();
+    const { flowData, rejection } = await run(pipeline,
+      { ...answered, 'query.transaction': 'theirOwnTransaction' });
+    expect(rejection).toBeUndefined();
+    expect(flowData.evidence.getUnaccepted()['query.transaction'])
+      .toBe('another');
+    expect(flowData.textToLog('no theirOwnTransaction or another there'))
+      .toBe('no [hidden] or [hidden] there');
+  });
+
+  test('are left out of the source\'s message where the request came with a ' +
+    'challenge the call did not send', async () => {
+    const text = 'No value: the sealed result was replayed.';
+    const { engine, pipeline, cloud } = build({
+      cloud: new Cloud({
+        answer: {
+          derived: {
+            humanconfidence: 'Medium',
+            humanconfidencesource: null,
+            humanconfidencesourcenullreason: text
+          }
+        }
+      })
+    });
+    const { evidence } = sealedRequest(engine,
+      { 'query.challenge': 'replayed' });
+    const { flowData } = await run(pipeline, evidence);
+    expect(cloud.posts[0].content.challenge).toBeUndefined();
+    expect(read(flowData).HumanConfidenceSource)
+      .toEqual({ none: text.replace('replayed', '[hidden]') });
+  });
+
+  test('are left out of a log entry and of the request client\'s error ' +
+    'where each is one letter', async () => {
+    for (const key of ['query.humanconfidence', 'query.transaction']) {
+      const evidence = { ...answered, [key]: 'u' };
+      expect(await entryWith({
+        engines: [engineWith()], evidence, text: 'no route'
+      })).toBe('no ro[hidden]te');
+
+      const { engine, pipeline, cloud } = build();
+      await engine.ready();
+      const thrown = new TypeError('no route');
+      cloud.post = () => { throw thrown; };
+      const { flowData } = await run(pipeline, evidence);
+      expect(flowData.errors.cloud).toBe(thrown);
+      expect(thrown.message).toBe('no ro[hidden]te');
+    }
+  });
+
+  test('are in no log entry where the Evidence also holds values that can\'t ' +
+    'be made text', async () => {
+    const shownText = await entryWith({
+      engines: [engineWith()],
+      evidence: {
+        'query.transaction': Object.create(null),
+        'query.humanconfidencepage': Object.create(null),
+        'query.challenge': 'theirOwnTransaction'
+      },
+      text: `no ${LICENSE} theirOwnTransaction there`
+    });
+    expect(shownText).toBe('no [hidden] [hidden] there');
   });
 
   test('are in no log entry when the evidence holds the sealed result ' +
@@ -1025,17 +2146,17 @@ describe('the sealed result, the transaction and the License Key', () => {
     const { page, script } = engine.newHumanConfidencePage();
     const transaction = new URL(script).searchParams.get('transaction');
     // The page sends each value back under a name of its own, as a header
-    // and as a cookie, so each name conflicts with itself.
+    // and as a server value, so each name conflicts with itself.
     const { flowData } = await run(pipeline, {
       'header.user-agent': 'Mozilla/5.0 (test)',
       'query.humanconfidence': SEALED,
       'query.humanconfidencepage': page,
       'header.t': transaction,
-      'cookie.t': transaction,
+      'server.t': transaction,
       'header.copy': SEALED,
-      'cookie.copy': SEALED,
+      'server.copy': SEALED,
       'header.k': LICENSE,
-      'cookie.k': LICENSE
+      'server.k': LICENSE
     });
 
     expect(read(flowData).HumanConfidence).toBe('High');
@@ -1291,4 +2412,115 @@ describe('HumanConfidence the cloud engine copies from a response', () => {
         /^Property 'humanconfidence' not found in data for element 'derived'\./);
       expect(flowData.derived.humanconfidencesource.value).toBe('Passive');
     });
+});
+
+// The request carries the sealed result only where a Flow Element in the
+// Pipeline accepts query.humanconfidence, as with any other query value,
+// and the engine takes the page's transaction only for a call that carries
+// the sealed result.
+describe('a sealed result that no Flow Element accepts', () => {
+  test('is left out with the transaction, and the page keeps its ' +
+    'transaction', async () => {
+    const cloud = new Cloud({ keys: ['header.user-agent'] });
+    const engine = new CloudRequestEngine({
+      resourceKey: RESOURCE,
+      licenseKey: LICENSE,
+      requestClient: cloud
+    });
+    const accepting = new FlowElement({
+      dataKey: 'accepting',
+      evidenceKeyFilter: new BasicListEvidenceKeyFilter([]),
+      processInternal: () => {}
+    });
+    const pipeline = new PipelineBuilder({
+      addJavaScriptBuilder: false,
+      useSetHeaderProperties: false
+    }).add(accepting).add(engine).add(new DerivedCloudEngine()).build();
+    const { evidence, transaction } = sealedRequest(engine);
+
+    const first = await run(pipeline, evidence);
+    expect(cloud.posts).toHaveLength(1);
+    expect(cloud.posts[0].content.humanconfidence).toBeUndefined();
+    expect(cloud.posts[0].content.transaction).toBeUndefined();
+    expect(read(first.flowData)).toEqual(notRedeemed(REASONS.nothingRedeems));
+
+    // Once an element accepts the sealed result, the same page's
+    // transaction is still there to take.
+    accepting.evidenceKeyFilter.list.push('query.humanconfidence');
+    const second = await run(pipeline, evidence);
+    expect(cloud.posts[1].content).toMatchObject({
+      humanconfidence: SEALED,
+      transaction
+    });
+    expect(read(second.flowData)).toEqual({
+      HumanConfidence: REDEEMED.derived.humanconfidence,
+      HumanConfidenceSource: REDEEMED.derived.humanconfidencesource
+    });
+  });
+});
+
+describe('a sealed result beside the License Key', () => {
+  test.each([
+    ['letters', 'Ab1.'.repeat(250)],
+    ['characters an expression escapes', '+'.repeat(1000)]
+  ])('is left out of an error, as the License Key is: %s',
+    async (_, sealed) => {
+      const cloud = new Cloud({
+        postFailure: {
+          statusCode: 500,
+          headers: {},
+          content: `Refused ${LICENSE.toLowerCase()} and ${sealed}`
+        }
+      });
+      const { engine, pipeline, logs } = build({ cloud });
+      const { evidence } = sealedRequest(engine,
+        { 'query.humanconfidence': sealed });
+
+      const { flowData, rejection } = await run(pipeline, evidence);
+
+      expect(cloud.posts[0].content.humanconfidence).toBe(sealed);
+      const error = flowData.errors.cloud[0].errorMessage;
+      expect(error).toContain('Refused [hidden] and [hidden]');
+      const shown = util.inspect([logs, flowData.errors, rejection],
+        { depth: null, maxStringLength: null }).toLowerCase();
+      expect(shown.includes(LICENSE.toLowerCase())).toBe(false);
+      expect(shown.includes(sealed.slice(0, 100).toLowerCase())).toBe(false);
+    });
+});
+
+test('what is written in place of the License Key stays as it is with a ' +
+  'sealed result of the word hidden', async () => {
+  const cloud = new Cloud({
+    postFailure: {
+      statusCode: 400,
+      headers: {},
+      content: JSON.stringify({ errors: [`Refused ${LICENSE}.`] })
+    }
+  });
+  const { engine, pipeline, logs } = build({ cloud });
+  const { evidence } = sealedRequest(engine,
+    { 'query.humanconfidence': 'hidden' });
+
+  const { flowData } = await run(pipeline, evidence);
+
+  expect(cloud.posts[0].content.humanconfidence).toBe('hidden');
+  const error = flowData.errors.cloud[0].errorMessage;
+  expect(error).toContain('Refused [hidden].');
+  expect(util.inspect([logs, flowData.errors], { depth: null }))
+    .not.toContain('[[hidden]]');
+});
+
+test('an error keeps the Retry-After header as it came, whatever the sealed ' +
+  'result is', async () => {
+  const cloud = new Cloud({
+    postFailure: {
+      statusCode: 429, headers: { 'retry-after': '60' }, content: 'Busy'
+    }
+  });
+  const { engine, pipeline } = build({ cloud });
+  const { evidence } = sealedRequest(engine, { 'query.humanconfidence': '60' });
+  const { flowData } = await run(pipeline, evidence);
+  expect(cloud.posts[0].content.humanconfidence).toBe('60');
+  expect(flowData.errors.cloud[0].responseHeaders)
+    .toEqual({ 'retry-after': '60' });
 });

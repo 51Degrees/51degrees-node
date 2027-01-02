@@ -24,7 +24,6 @@ declare class AspectDataDictionary extends AspectData {
         missingPropertyService: MissingPropertyService;
         contents: object;
     }, ...args: any[]);
-    contents: object;
     /**
      * Returns the data to the state of a new instance, with no values and
      * open for writing, before a pool gives it to another request.

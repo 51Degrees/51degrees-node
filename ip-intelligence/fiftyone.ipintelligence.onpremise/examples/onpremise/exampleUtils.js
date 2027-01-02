@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -156,10 +156,18 @@ class ExampleUtils {
       return false;
     }
 
+    let decodedPath;
+    try {
+      decodedPath = decodeURIComponent(requestPath);
+    } catch (error) {
+      // A path that can't be decoded isn't one of the files.
+      return false;
+    }
+
     // Resolve the path within 'public' and guard against directory
     // traversal by rejecting anything that escapes the public directory.
     const normalised = path
-      .normalize(decodeURIComponent(requestPath))
+      .normalize(decodedPath)
       .replace(/^(\.\.[/\\])+/, '');
     const filePath = path.join(publicDir, normalised);
     if (!filePath.startsWith(path.resolve(publicDir))) {

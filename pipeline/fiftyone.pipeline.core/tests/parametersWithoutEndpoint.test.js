@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -40,9 +40,14 @@ const parametersLine =
  * @returns {Promise<string>} the rendered script
  */
 async function render (options, evidence) {
+  // The parameters carry only the query values that a Flow Element in the
+  // Pipeline accepts, so an element here accepts the one these tests use.
   const pipeline = new core.PipelineBuilder({
-    javascriptBuilderSettings: options
-  }).build();
+    javascriptBuilderSettings: { minify: false, ...options }
+  }).add(new core.FlowElement({
+    dataKey: 'colour',
+    evidenceKeyFilter: new core.BasicListEvidenceKeyFilter(['query.colour'])
+  })).build();
   const flowData = pipeline.createFlowData();
   for (const key in evidence) {
     flowData.evidence.add(key, evidence[key]);

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -40,5 +40,7 @@ module.exports = {
   usageSharingMoved: 'The usage sharing element was moved to run last in ' +
     'the Pipeline, outside any parallel group, so that it shares the ' +
     'Evidence every other Flow Element adds. Add it after every other Flow ' +
-    'Element to avoid this warning.'
+    'Element to avoid this warning.',
+  // what is logged for an error that can't be written as text
+  errorWithoutText: 'An error that has no text.'
 };

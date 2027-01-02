@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -61,7 +61,7 @@ const STAGING_NAMES = {
 // secrets and variables only CI uses.
 const PLATFORM_NAMES = new Set([
   // Node
-  'NODE_PATH', 'NODE_OPTIONS',
+  'NODE_PATH', 'NODE_OPTIONS', 'UV_THREADPOOL_SIZE',
   // jest and jest-junit
   'JEST_WORKER_ID', 'JEST_JUNIT_OUTPUT_DIR',
   // GitHub Actions

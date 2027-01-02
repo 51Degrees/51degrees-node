@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -53,6 +53,16 @@ const newDataFile = (prefix) => {
   return { folder, file };
 };
 
+// The services whose events the running test waits for. A watcher holds its
+// service weakly, as the Pipeline keeps it for as long as it's in use. Without
+// one, a service could be collected before the event came.
+const inUse = new Set();
+const hold = (updateService) => {
+  inUse.add(updateService);
+  return updateService;
+};
+afterEach(() => inUse.clear());
+
 // Stands in for an engine that keeps the data it has when a refresh fails.
 // The refresh fails if the file does not start with 'version'.
 const standInDataFile = (file) => ({
@@ -78,7 +88,7 @@ const standInDataFile = (file) => ({
 
 // Resolves at the first updateComplete event with the status given.
 const next = (updateService, status) => new Promise((resolve) => {
-  updateService.on('updateComplete', function (completed) {
+  hold(updateService).on('updateComplete', function (completed) {
     if (completed === status) {
       resolve();
     }
@@ -88,7 +98,7 @@ const next = (updateService, status) => new Promise((resolve) => {
 // Keeps each updateComplete status in the order it was emitted.
 const recordStatuses = (updateService) => {
   const statuses = [];
-  updateService.on('updateComplete', (status) => statuses.push(status));
+  hold(updateService).on('updateComplete', (status) => statuses.push(status));
   return statuses;
 };
 
@@ -120,16 +130,32 @@ const downloadFrom = (dataFile, server, folder) => Object.assign(dataFile, {
 });
 
 // Resolves once the update route has removed its download, which is the last
-// step of the route, and the callback of that removal has run.
-const downloadRemoved = async (folder) => {
-  for (let i = 0; i < 200; i++) {
-    if (!fs.readdirSync(folder).some((name) => name.startsWith('download'))) {
-      await sleep(50);
-      return;
-    }
-    await sleep(10);
-  }
-  throw new Error('The update route did not remove its download.');
+// step of the route, and the callback of that removal has run. To be called
+// before the update starts.
+const downloadRemoved = () => new Promise((resolve) => {
+  const unlink = fs.unlink;
+  const spy = jest.spyOn(fs, 'unlink').mockImplementation((name, callback) =>
+    unlink.call(fs, name, (err) => {
+      spy.mockRestore();
+      callback(err);
+      resolve();
+    }));
+});
+
+// Keeps the listener that fs.watch is given, so that a test raises the event
+// of a change itself. fs.watch can miss a change made straight after it
+// starts, on macOS in particular, and doesn't say when it's ready.
+const holdWatcher = () => {
+  const listeners = [];
+  const spy = jest.spyOn(fs, 'watch').mockImplementation(
+    (watchedPath, options, listener) => {
+      listeners.push(listener);
+      return { on: () => {}, close: () => {} };
+    });
+  return {
+    changed: () => listeners.forEach((listener) => listener('change')),
+    restore: () => spy.mockRestore()
+  };
 };
 
 /**
@@ -183,7 +209,8 @@ test('data file update connection failure emits updateComplete', done => {
  * file.
  */
 test('file watcher keeps watching after a failed refresh', async () => {
-  const { file } = newDataFile('watcher-');
+  const watcher = holdWatcher();
+  const { folder, file } = newDataFile('watcher-');
   const logs = [];
   const updateService = new DataFileUpdateService({
     log: function (level, message) {
@@ -195,13 +222,11 @@ test('file watcher keeps watching after a failed refresh', async () => {
 
   try {
     updateService.registerDataFile(dataFile);
-    // On macOS fs.watch can miss a change made straight after it starts,
-    // which leaves the test waiting for an event that never comes.
-    await sleep(500);
 
     const failed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
     fs.writeFileSync(file, 'unusable');
+    watcher.changed();
     await failed;
     expect(dataFile.data).toBe('version 1');
     const error = logs.find((log) => log.level === 'error');
@@ -209,20 +234,17 @@ test('file watcher keeps watching after a failed refresh', async () => {
       'An error occurred when applying a data ' +
       "update to engine 'testEngine' after 10 tries. Error detail: The data " +
       'file cannot be used.');
-    // The test resumes before the watcher has finished with the first
-    // change, and on macOS a change made then is never reported.
-    await sleep(500);
 
     const refreshed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
     fs.writeFileSync(file, 'version 2');
+    watcher.changed();
     await refreshed;
     expect(dataFile.data).toBe('version 2');
   } finally {
-    // The folder is left in place. On Windows, removing the folder of a
-    // watched file makes fs.watch raise an error that nothing handles.
+    watcher.restore();
     dataFile.finished = true;
-    fs.unlinkSync(file);
+    fs.rmSync(folder, { recursive: true, force: true });
   }
 }, FailedRefreshTestMilliseconds);
 
@@ -329,35 +351,34 @@ test('held watcher events follow the result for every listener when one ' +
 test('file watcher with no error listener writes a failed refresh to the ' +
   'console', async () => {
   const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
-  const { file } = newDataFile('watcher-');
+  const watcher = holdWatcher();
+  const { folder, file } = newDataFile('watcher-');
   const updateService = new DataFileUpdateService(new Pipeline([]));
   const dataFile = Object.assign(standInDataFile(file),
     { fileSystemWatcher: true });
 
   try {
     updateService.registerDataFile(dataFile);
-    // The watcher is given time to start, as in the test above.
-    await sleep(500);
 
     const failed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
     fs.writeFileSync(file, 'unusable');
+    watcher.changed();
     await failed;
     expect(dataFile.data).toBe('version 1');
     expect(consoleError).toHaveBeenCalledWith(
       expect.stringContaining('Error detail: The data file cannot be used.'));
-    // As in the test above.
-    await sleep(500);
 
     const refreshed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_SUCCESS);
     fs.writeFileSync(file, 'version 2');
+    watcher.changed();
     await refreshed;
     expect(dataFile.data).toBe('version 2');
   } finally {
-    // The folder is left in place, as in the test above.
+    watcher.restore();
     dataFile.finished = true;
-    fs.unlinkSync(file);
+    fs.rmSync(folder, { recursive: true, force: true });
     consoleError.mockRestore();
   }
 }, FailedRefreshTestMilliseconds);
@@ -370,7 +391,8 @@ test('file watcher with an error listener reports a failed refresh to it',
   async () => {
     const consoleError = jest.spyOn(console, 'error')
       .mockImplementation(() => {});
-    const { file } = newDataFile('watcher-');
+    const watcher = holdWatcher();
+    const { folder, file } = newDataFile('watcher-');
     const pipeline = new Pipeline([]);
     const heard = [];
     pipeline.on('error', (message) => heard.push(message));
@@ -380,20 +402,19 @@ test('file watcher with an error listener reports a failed refresh to it',
 
     try {
       updateService.registerDataFile(dataFile);
-      // The watcher is given time to start, as in the tests above.
-      await sleep(500);
 
       const failed = next(updateService,
         AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
       fs.writeFileSync(file, 'unusable');
+      watcher.changed();
       await failed;
       expect(heard[0]).toContain(
         'Error detail: The data file cannot be used.');
       expect(consoleError).not.toHaveBeenCalled();
     } finally {
-      // The folder is left in place, as in the tests above.
+      watcher.restore();
       dataFile.finished = true;
-      fs.unlinkSync(file);
+      fs.rmSync(folder, { recursive: true, force: true });
       consoleError.mockRestore();
     }
   }, FailedRefreshTestMilliseconds);
@@ -447,9 +468,10 @@ test('update route with no error listener writes a failed refresh to the ' +
   try {
     const failed = next(updateService,
       AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+    const removed = downloadRemoved();
     updateService.updateDataFile(dataFile);
     await failed;
-    await downloadRemoved(folder);
+    await removed;
     expect(statuses).toEqual([AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED]);
     expect(dataFile.data).toBe('version 1');
     expect(consoleError).toHaveBeenCalledWith(
@@ -481,9 +503,10 @@ test('update route reports a failed refresh with no success after it',
     try {
       const failed = next(updateService,
         AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED);
+      const removed = downloadRemoved();
       updateService.updateDataFile(dataFile);
       await failed;
-      await downloadRemoved(folder);
+      await removed;
       expect(statuses).toEqual([AutoUpdateStatus.AUTO_UPDATE_REFRESH_FAILED]);
       expect(heard[0]).toContain(
         'Error detail: The data file cannot be used.');
@@ -522,7 +545,7 @@ test('update route reports a good file as a success', async () => {
 // changes and one that waits about an hour for its next update, and keeps
 // none of them. The wait is on fake timers, so that it never runs and does not
 // keep the process alive.
-const registerAndDrop = (file, registry) => {
+const registerAndDrop = (file) => {
   const updateService = new DataFileUpdateService({ log: function () {} });
   const watched = Object.assign(standInDataFile(file),
     { fileSystemWatcher: true });
@@ -539,35 +562,33 @@ const registerAndDrop = (file, registry) => {
   } finally {
     jest.useRealTimers();
   }
-  registry.register(watched, 'watched');
-  registry.register(scheduled, 'scheduled');
+  return [new WeakRef(watched), new WeakRef(scheduled)];
 };
 
 /**
  * Neither the file watcher nor the timer for the next update keeps a data file
  * alive once the application has dropped it and its update service, because
  * a data file keeps its engine, and so the engine's native memory, alive.
- * Needs node --expose-gc, which the unit-test script passes.
+ * Needs node --expose-gc, which the unit-test script passes. A WeakRef tells,
+ * because in Node.js 22 and 24 a FinalizationRegistry of another suite can stop
+ * the callbacks of every one in the process.
  */
 test('watched and scheduled data files can be collected once dropped',
   async () => {
     const { file } = newDataFile('collected-');
-    let collected = 0;
-    const registry = new FinalizationRegistry(() => { collected++; });
+    const dropped = registerAndDrop(file);
+    const collected = () =>
+      dropped.filter((reference) => reference.deref() === undefined).length;
 
-    registerAndDrop(file, registry);
-    // The count changes in the registry's callback, not in the loop, so it
-    // is checked in the body rather than in the condition.
-    for (let i = 0; i < 20; i++) {
-      if (collected === 2) {
-        break;
-      }
+    for (let i = 0; i < 20 && collected() < 2; i++) {
+      // An object a WeakRef was asked for is kept until the task ends.
+      await sleep(1);
       global.gc();
       await sleep(50);
     }
 
     // The folder is left in place, as in the watcher tests above.
-    expect(collected).toBe(2);
+    expect(collected()).toBe(2);
   });
 
 // True where a watcher of the path sees a change to the file. fs.watch

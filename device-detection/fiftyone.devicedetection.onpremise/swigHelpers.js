@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -55,6 +55,24 @@ module.exports = {
       month > 0 ? month - 1 : 0,
       day > 0 ? day : 1);
 
+    return date;
+  },
+
+  /**
+   * Helper to convert the published date in the header of a data file to a
+   * JavaScript one, at midnight UTC
+   *
+   * @param {object} swigDate date
+   * @returns {Date} converted date object
+   * @throws {Error} where the date is not a day of the calendar
+   */
+  swigDateToPublished: function (swigDate) {
+    const date = module.exports.swigDateToDate(swigDate);
+    if (date.getUTCFullYear() !== swigDate.getYear() ||
+      date.getUTCMonth() + 1 !== swigDate.getMonth() ||
+      date.getUTCDate() !== swigDate.getDay()) {
+      throw new Error('The published date in the data file is not a date.');
+    }
     return date;
   }
 };

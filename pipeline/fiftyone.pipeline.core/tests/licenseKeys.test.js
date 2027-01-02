@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -67,6 +67,23 @@ describe('LicenseKeys.mask', () => {
   test('leaves a key another component hid whole as it is', () => {
     expect(mask('Refused license=[hidden] for a?licenseKeys=[hidden]'))
       .toBe('Refused license=[hidden] for a?licenseKeys=[hidden]');
+  });
+
+  test('leaves a value replaced with (hidden) as it is', () => {
+    expect(mask('Refused license=(hidden) (at a?licenseKeys=(hidden))'))
+      .toBe('Refused license=(hidden) (at a?licenseKeys=(hidden))');
+  });
+
+  test.each(['(hidden)', '[hidden]'])('leaves %s before the end of the value ' +
+    'and masks a value that goes on after it', (hidden) => {
+    for (const end of ['', '.', ', and', ')', '}', '"', '&a=b', ').']) {
+      expect(mask(`license=${hidden}${end}`)).toBe(`license=${hidden}${end}`);
+    }
+    for (const middle of [',', '.', '', ')', ']']) {
+      const text = mask(`license=${hidden}${middle}SECONDKEY, there`);
+      expect(text).toMatch(/^license=.*DKEY, there$/);
+      expect(text).not.toContain('SECON');
+    }
   });
 
   test('leaves text with no key alone', () => {

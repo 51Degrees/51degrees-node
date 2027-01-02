@@ -1,0 +1,722 @@
+/* *********************************************************************
+ * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
+ * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
+ *
+ * This Original Work is licensed under the European Union Public Licence
+ * (EUPL) v.1.2 and is subject to its terms as set out below.
+ *
+ * If a copy of the EUPL was not distributed with this file, You can obtain
+ * one at https://opensource.org/licenses/EUPL-1.2.
+ *
+ * The 'Compatible Licences' set out in the Appendix to the EUPL (as may be
+ * amended by the European Commission) shall be deemed incompatible for
+ * the purposes of the Work and the provisions of the compatibility
+ * clause in Article 5 of the EUPL shall not apply.
+ *
+ * If using the Work as, or as part of, a network application, by
+ * including the attribution notice(s) required under Article 5 of the EUPL
+ * in the end user terms of the application under an appropriate heading,
+ * such notice(s) shall fulfill the requirements of that article.
+ * ********************************************************************* */
+
+const { performance } = require('perf_hooks');
+
+const {
+  FlowElement,
+  ElementDataDictionary,
+  BasicListEvidenceKeyFilter,
+  AspectPropertyValue
+} = require('fiftyone.pipeline.core');
+
+const { evaluate, absentOutcome } = require('./outcome');
+const { Fetcher } = require('./fetcher');
+const { DirectoryCache, fetchWithLimit } = require('./directoryCache');
+const { createHttpsClient } = require('./httpsClient');
+const { isSafeUrl } = require('./addressSafety');
+const { RegistryCards } = require('./registries');
+const { AGENT_TYPE_DIRECTORY } = require('./signatureAgent');
+const { HEADER_SOURCE, QUERY_SOURCE } = require('./signatureBase');
+const { SCHEME_KEYS, GATEWAY_KEYS, requestScheme } = require('./scheme');
+const { HMAC_SHA256 } = require('./verify');
+const { asItIs, configuredAddress, format, loggable } = require('./format');
+const { trimWhitespace } = require('./text');
+const C = require('./constants');
+
+/**
+ * @typedef {import('fiftyone.pipeline.core').FlowData} FlowData
+ * @typedef {import('fiftyone.pipeline.core').Pipeline} Pipeline
+ */
+
+// The evidence keys of the signature headers under each source. The base's own
+// host, protocol and request-line keys come from the signatureBase source.
+const HEADER_KEYS = {
+  signature: 'header.signature',
+  input: 'header.signature-input',
+  agent: 'header.signature-agent'
+};
+const QUERY_KEYS = {
+  signature: 'query.signature',
+  input: 'query.signature-input',
+  agent: 'query.signature-agent'
+};
+
+// The evidence key of the web request view, which carries the request method,
+// path and query that Evidence.add does not surface on their own.
+const HTTP_REQUEST_VIEW = 'server.http-request';
+
+/**
+ * A property value holding `value`, or the message saying why there is none
+ * where `value` is null or empty.
+ *
+ * @param {*} value The value to wrap, or null or empty text for no value.
+ * @param {string} [noValueMessage] Why the property has no value.
+ * @returns {AspectPropertyValue} The wrapped property value.
+ */
+function property (value, noValueMessage) {
+  if (value === null || value === undefined || value === '') {
+    return new AspectPropertyValue(noValueMessage);
+  }
+  return new AspectPropertyValue(null, value);
+}
+
+/**
+ * The point in time a signature time names, which is a time a Date can hold
+ * because the element refuses a signature with any other.
+ *
+ * @param {number|null} seconds The time in Unix seconds, or null for none.
+ * @returns {Date|null} The point in time, or null.
+ */
+function dateOf (seconds) {
+  return seconds === null ? null : new Date(seconds * 1000);
+}
+
+/**
+ * The element's properties for one outcome, each with its value or the reason
+ * it has none.
+ *
+ * @param {object} outcome The outcome of checking the request's signature.
+ * @returns {object} The property values by property name.
+ */
+function propertiesOf (outcome) {
+  const detail = (value) => property(value, outcome.missingMessage);
+  const card = (value) => property(value, C.NO_VALUE_NO_CARD);
+  return {
+    [C.PROPERTY_STATUS]: property(outcome.status),
+    [C.PROPERTY_REASON]: property(outcome.reason),
+    [C.PROPERTY_AGENT]: detail(outcome.agent),
+    [C.PROPERTY_KEY_ID]: detail(outcome.keyId),
+    [C.PROPERTY_ALGORITHM]: detail(outcome.algorithm),
+    [C.PROPERTY_CREATED]: detail(dateOf(outcome.created)),
+    [C.PROPERTY_EXPIRES]: detail(dateOf(outcome.expires)),
+    [C.PROPERTY_NONCE]: detail(outcome.nonce),
+    [C.PROPERTY_PURPOSE]: property(outcome.purpose, outcome.directoryWasRead
+      ? C.NO_VALUE_PURPOSE_NOT_STATED
+      : C.NO_VALUE_PURPOSE_NOT_READ),
+    [C.PROPERTY_NAME]: card(outcome.name),
+    [C.PROPERTY_PRODUCT_TOKEN]: card(outcome.productToken),
+    [C.PROPERTY_CARD_URL]: card(outcome.cardUrl)
+  };
+}
+
+// The answer for a request with no signature, which nearly every request is.
+// It is made once and frozen, because every such request is given the same
+// values.
+const ABSENT_PROPERTIES = Object.freeze(propertiesOf(absentOutcome()));
+Object.values(ABSENT_PROPERTIES).forEach(Object.freeze);
+
+// The answer for a request with a signature another server passed on, where
+// forwarded evidence is not trusted. It is made once, as the one above is.
+const PASSED_ON_PROPERTIES = Object.freeze(propertiesOf({
+  ...absentOutcome(),
+  status: C.STATUS_UNVERIFIED,
+  reason: C.REASON_FORWARDED_NOT_TRUSTED,
+  missingMessage: C.NO_VALUE_DETAIL_PASSED_ON
+}));
+Object.values(PASSED_ON_PROPERTIES).forEach(Object.freeze);
+
+/**
+ * Reads the three HTTP headers an automated agent sends when it signs its
+ * request under the IETF Web Bot Auth protocol, checks the signature against
+ * the public key the agent publishes, and reports what the signature proves.
+ * It gives its own properties, and changes no other element's data.
+ */
+class AgentSignatureElement extends FlowElement {
+  /**
+   * Makes the element. readme.md describes each option.
+   *
+   * @param {object} [options] the options
+   * @throws {Error} when the options need a fiftyone.pipeline.core package newer
+   * than the one installed
+   * @throws {RangeError} when a period, a size, or the fixed scheme is out of
+   * range
+   */
+  constructor (options = {}) {
+    super(...arguments);
+    this.dataKey = C.ELEMENT_DATA_KEY;
+
+    this.clock = options.clock || (() => Date.now());
+    // A clock that setting the system clock does not move limits each fetch and
+    // each request's waits, and says how long what was warned of is remembered.
+    this.monotonicClock = options.monotonicClock || (() => performance.now());
+    // A configuration read from text may give a number or a flag as a string,
+    // so each is read for its type. A period or a size that cannot be used is
+    // refused here, so a mistake in the settings is found when the element is
+    // built rather than by the first request.
+    this.clockSkew = periodOf(options, 'clockSkew', C.DEFAULT_CLOCK_SKEW);
+    this.maxLifetime = periodOf(options, 'maxLifetime', C.DEFAULT_MAX_LIFETIME);
+    // The bare quoted string Signature-Agent form is read by default, as the
+    // .NET package reads it, so the rule is the same in every language.
+    this.allowLegacySignatureAgent =
+      boolOr(options.allowLegacySignatureAgent, true);
+    this.allowInlineDirectory = boolOr(options.allowInlineDirectory, false);
+    this.trustForwardedEvidence = boolOr(options.trustForwardedEvidence, false);
+    /** @type {string|null} */
+    this.fixedScheme = fixedSchemeOf(options);
+    // These two are timed by a Node timer, which fires at once where it is set
+    // for longer than it can run, so each is held to that.
+    this.waitBudget = Math.min(C.MAXIMUM_TIMER_MS,
+      periodOf(options, 'waitBudget', C.DEFAULT_WAIT_BUDGET));
+    this.fetchTimeout = Math.min(C.MAXIMUM_TIMER_MS,
+      periodOf(options, 'fetchTimeout', C.DEFAULT_FETCH_TIMEOUT));
+
+    // A host may supply its own client; otherwise the element uses one that
+    // fetches over HTTPS and connects only to a globally reachable address, so
+    // an element built from a configuration works.
+    const maxResponseBytes = sizeOf(
+      options, 'maxResponseBytes', C.DEFAULT_MAX_RESPONSE_BYTES);
+    const fetching = {
+      client: options.httpClient || createHttpsClient(),
+      clock: this.clock,
+      monotonicClock: this.monotonicClock,
+      maxResponseBytes
+    };
+    this.fetcher = new Fetcher({
+      ...fetching,
+      log: (level, message) => this._log(level, message)
+    });
+    // The reachability check logs its own result, so its fetch logs nothing and
+    // leaves the warning for its address to the requests.
+    this.reachabilityFetcher = new Fetcher(fetching);
+
+    // A directory cache may be given in for testing; otherwise one is built
+    // over the fetcher.
+    this.cache = options.cache || new DirectoryCache({
+      fetcher: this.fetcher,
+      clock: this.clock,
+      monotonicClock: this.monotonicClock,
+      size: sizeOf(options, 'cacheSize', C.DEFAULT_CACHE_SIZE),
+      maxFetchesRunning: sizeOf(options, 'maxFetches', C.DEFAULT_MAX_FETCHES),
+      maxFetchesPerSecond: sizeOf(options, 'maxFetchesPerSecond',
+        C.DEFAULT_MAX_FETCHES_PER_SECOND),
+      maxBytes: sizeOf(options, 'maxCacheBytes', C.DEFAULT_MAX_CACHE_BYTES,
+        C.MINIMUM_MAX_CACHE_BYTES),
+      fetchBytes: maxResponseBytes,
+      times: {
+        lifetime: periodOf(options, 'cacheLifetime', C.DEFAULT_CACHE_LIFETIME),
+        negativeLifetime: periodOf(options, 'negativeCacheLifetime',
+          C.DEFAULT_NEGATIVE_CACHE_LIFETIME),
+        waitBudget: this.waitBudget,
+        fetchTimeout: this.fetchTimeout
+      }
+    });
+
+    // Where an address to check has been configured, it is fetched once in the
+    // background when the element joins a pipeline, so the log says plainly
+    // whether this deployment can reach the keys agents publish. A pipeline is
+    // where the element has a log to write to.
+    this.reachabilityCheckUrl = options.reachabilityCheckUrl || null;
+    this.reachabilityCheckDone = Promise.resolve();
+
+    // A registry of agent cards may be configured, each read only from an
+    // address that may be fetched, so an address that is not is dropped with a
+    // warning.
+    const configured = Array.isArray(options.registries)
+      ? options.registries
+      : (typeof options.registries === 'string'
+          ? [options.registries]
+          : (options.registry ? [options.registry] : []));
+    this.registries = [];
+    this.ignoredRegistries = [];
+    for (const registry of configured) {
+      if (isSafeUrl(registry)) {
+        this.registries.push(registry);
+      } else {
+        this.ignoredRegistries.push(registry);
+      }
+    }
+    // A list can take long to read, so with the built-in client a process that
+    // has nothing else to do waits for no more than the fetch in hand.
+    this.registryCards = new RegistryCards({
+      registries: this.registries,
+      fetcher: new Fetcher({
+        ...fetching,
+        client: options.httpClient || createHttpsClient({ background: true }),
+        log: (level, message) => this._log(level, message)
+      }),
+      monotonicClock: this.monotonicClock,
+      fetchTimeout: this.fetchTimeout,
+      log: (level, message) => this._log(level, message)
+    });
+
+    // The key ids a shared secret warning has been written for, each cut as in a
+    // log line, and when the first of them was, by the monotonic clock.
+    this._sharedSecretKeys = new Set();
+    this._sharedSecretSince = 0;
+
+    this.registrationCallbacks.push((pipeline) => this.onRegistered(pipeline));
+
+    // Forwarded evidence is read only where the caller trusts it, because a
+    // web integration turns query string parameters into evidence under the
+    // query prefix, and a visitor could otherwise put a captured signature in
+    // the address bar and have it checked in place of the request that arrived.
+    const keys = sourceKeys(HEADER_SOURCE, HEADER_KEYS);
+    // The query keys are accepted and not published with the keys above, as a
+    // front server sends the header and never has to learn the query form.
+    const unlisted = this.trustForwardedEvidence
+      ? sourceKeys(QUERY_SOURCE, QUERY_KEYS)
+      : [];
+    // Where forwarded evidence is not trusted, two of them only say whether a
+    // signature was passed on.
+    const passedOn = this.trustForwardedEvidence
+      ? []
+      : [QUERY_KEYS.signature, QUERY_KEYS.input];
+    // What settles the scheme describes how the request reached this server, so
+    // it is not published either. Vary names the gateway's headers where they
+    // count. With a fixed scheme none is read.
+    const isSchemeRead = this.fixedScheme === null;
+    if (isSchemeRead) {
+      unlisted.push(...SCHEME_KEYS);
+    }
+    this.evidenceKeyFilter = new BasicListEvidenceKeyFilter(keys, {
+      unlisted: [...unlisted, ...passedOn],
+      unlistedVary: isSchemeRead && this.trustForwardedEvidence ? GATEWAY_KEYS : []
+    });
+    // A core from another release can ignore the unlisted keys, and what they
+    // hold would then not be read. A signature that was passed on is then
+    // reported as none, which needs no refusal.
+    if (unlisted.some((key) => !this.evidenceKeyFilter.filterEvidenceKey(key))) {
+      throw new Error(C.ERROR_CORE_VERSION);
+    }
+
+    this.properties = {
+      [C.PROPERTY_STATUS]: { type: 'string', description: 'Whether the request carried a verifiable Web Bot Auth signature.' },
+      [C.PROPERTY_REASON]: { type: 'string', description: 'Why the signature has the status it has.' },
+      [C.PROPERTY_AGENT]: { type: 'string', description: 'The agent the Signature-Agent header named.' },
+      [C.PROPERTY_KEY_ID]: { type: 'string', description: 'The key id the signature named.' },
+      [C.PROPERTY_ALGORITHM]: { type: 'string', description: 'The algorithm the signature was verified with.' },
+      [C.PROPERTY_CREATED]: { type: 'datetime', description: 'When the signature was created, as a Date.' },
+      [C.PROPERTY_EXPIRES]: { type: 'datetime', description: 'When the signature expires, as a Date.' },
+      [C.PROPERTY_NONCE]: { type: 'string', description: 'The nonce the signature named.' },
+      [C.PROPERTY_PURPOSE]: { type: 'string', description: 'What the agent says it uses fetched pages for.' },
+      [C.PROPERTY_NAME]: { type: 'string', description: 'The agent name from the agent card.' },
+      [C.PROPERTY_PRODUCT_TOKEN]: { type: 'string', description: 'The robots.txt product token from the agent card.' },
+      [C.PROPERTY_CARD_URL]: { type: 'string', description: 'The address of the agent card.' }
+    };
+  }
+
+  processInternal (flowData) {
+    // Nearly every request has no signature at all, which is never evidence
+    // against the request, so the headers are looked for before anything is
+    // parsed.
+    const evidence = flowData.evidence;
+    if (!hasSignatureHeader(evidence, HEADER_KEYS) &&
+        !(this.trustForwardedEvidence &&
+          hasSignatureHeader(evidence, QUERY_KEYS))) {
+      // Where forwarded evidence is trusted, one that was passed on has been
+      // found above and is checked below.
+      this.setProperties(flowData, wasPassedOn(evidence)
+        ? PASSED_ON_PROPERTIES
+        : ABSENT_PROPERTIES);
+      return undefined;
+    }
+    return this.checkSignature(flowData);
+  }
+
+  /**
+   * Give the flow data this element's properties.
+   *
+   * @param {FlowData} flowData The flow data being processed.
+   * @param {object} properties The property values by property name.
+   */
+  setProperties (flowData, properties) {
+    flowData.setElementData(new ElementDataDictionary({
+      flowElement: this,
+      contents: { ...properties }
+    }));
+  }
+
+  /**
+   * Check the signature of a request that carries either signature header, and
+   * report what it proves.
+   *
+   * @param {FlowData} flowData The flow data being processed.
+   */
+  async checkSignature (flowData) {
+    // Gives a text as the elements of the request's pipeline change it.
+    const textToLog = (text) => flowData.textToLog(text, undefined, this);
+
+    // A value that isn't in the evidence is looked for on the request view,
+    // under the same key.
+    const requestView = flowData.evidence.get(HTTP_REQUEST_VIEW);
+    const read = (key) => {
+      const value = flowData.evidence.get(key);
+      if (value !== undefined) {
+        return value;
+      }
+      if (requestView !== null && typeof requestView === 'object' &&
+          Object.prototype.hasOwnProperty.call(requestView, key)) {
+        return requestView[key];
+      }
+      return undefined;
+    };
+
+    // A signature header read as anything but a string, which a form parser or
+    // evidence added by hand could produce, is treated as absent, because the
+    // structured field parser reads a string, and the element never fails a
+    // request.
+    const readString = (key) => {
+      const value = read(key);
+      return typeof value === 'string' ? value : undefined;
+    };
+
+    // Forwarded evidence stands in for a header a trusted service moved into
+    // the query, used only where the caller trusts it.
+    const useQuery = this.trustForwardedEvidence &&
+      hasSignatureHeader(flowData.evidence, QUERY_KEYS);
+    const keys = useQuery ? QUERY_KEYS : HEADER_KEYS;
+    const source = useQuery ? QUERY_SOURCE : HEADER_SOURCE;
+
+    const outcome = await evaluate({
+      signatureText: readString(keys.signature),
+      inputText: readString(keys.input),
+      agentHeader: readString(keys.agent),
+      getEvidence: read,
+      source,
+      scheme: requestScheme(read, this, useQuery),
+      cache: this.cache,
+      clock: this.clock,
+      // One wait budget for the whole request, counted from here, shared
+      // across the directory, the card and every signature it carries.
+      monotonicClock: this.monotonicClock,
+      waitDeadline: this.monotonicClock() + this.waitBudget,
+      clockSkew: this.clockSkew,
+      maxLifetime: this.maxLifetime,
+      allowLegacySignatureAgent: this.allowLegacySignatureAgent,
+      allowInlineDirectory: this.allowInlineDirectory,
+      startRegistryReads: () => this.registryCards.startDue(),
+      findCardInRegistries: (keyUrl, budget) =>
+        this.findCardInRegistries(keyUrl, budget),
+      textToLog,
+      reportUnsupportedAlgorithm: (algorithm, keyId) =>
+        this.reportSharedSecret(algorithm, keyId, textToLog)
+    });
+    this.setProperties(flowData, propertiesOf(outcome));
+  }
+
+  /**
+   * Called when the element joins a pipeline. Starts the reachability check,
+   * once, now that the element has a log to write to.
+   *
+   * @param {Pipeline} pipeline The pipeline the element joins.
+   */
+  onRegistered (pipeline) {
+    if (this._registered) {
+      return;
+    }
+    this._registered = true;
+    this.startReachabilityCheck();
+    // The ignored registries are logged once the element has joined the
+    // pipeline and has a log to write to.
+    if (this.ignoredRegistries.length > 0) {
+      const ignored = this.ignoredRegistries;
+      queueMicrotask(() => {
+        for (const registry of ignored) {
+          this._log('warn', format(
+            C.MESSAGE_REGISTRY_IGNORED, loggable(configuredAddress(registry))));
+        }
+      });
+    }
+  }
+
+  /**
+   * A card describing the agent whose keys are at `keyUrl`, from a configured
+   * registry, or null where there is none. The registries are read in the
+   * background, and a request that arrives before its card was read waits at
+   * most the wait budget and then gets no card, because a card never changes
+   * whether a signature is valid.
+   *
+   * @param {string} keyUrl The address the agent's keys are at.
+   * @param {number} [budget] The time left to the request's shared wait budget,
+   * in milliseconds; without one the configured budget stands.
+   * @returns {Promise<object|null>} The card, or null where there is none.
+   */
+  async findCardInRegistries (keyUrl, budget) {
+    return keyUrl
+      ? this.registryCards.find(
+        keyUrl, budget === undefined ? this.waitBudget : budget)
+      : null;
+  }
+
+  /**
+   * Log a message to each pipeline the element is in. Most of what the element
+   * logs is written from a timer or while a fetch holds its place, so what a
+   * site's log listener throws is dropped, and the fetch finishes all the same.
+   * Each pipeline is written to on its own, so the others still get the message.
+   *
+   * @param {string} type The log level.
+   * @param {*} message The message.
+   */
+  _log (type, message) {
+    for (const pipeline of this.pipelines || []) {
+      quietly(() => pipeline.log(type, message));
+    }
+  }
+
+  /**
+   * Log a signature made with a shared secret, which the protocol forbids and
+   * which points at a misconfigured agent. The first time for each key id is a
+   * warning, for as many key ids as are remembered, and every other time is a
+   * debug message. The key ids are all forgotten an hour after the first of them
+   * was warned of.
+   *
+   * @param {string} algorithm The algorithm the signature was made with.
+   * @param {string} keyId The key id the signature named.
+   * @param {function(string): string} [textToLog] Gives the text of the key id
+   * to log, before it is cut. It is logged as it is without one.
+   */
+  reportSharedSecret (algorithm, keyId, textToLog = asItIs) {
+    if (algorithm !== HMAC_SHA256) {
+      return;
+    }
+    const known = loggable(keyId);
+    const now = this.monotonicClock();
+    if (now - this._sharedSecretSince >= C.WARNINGS_RESET_MINUTES * 60 * 1000) {
+      this._sharedSecretKeys.clear();
+    }
+    const warns = this._sharedSecretKeys.size < C.MAXIMUM_LOGGED_KEYS &&
+      !this._sharedSecretKeys.has(known);
+    if (warns) {
+      if (this._sharedSecretKeys.size === 0) {
+        this._sharedSecretSince = now;
+      }
+      this._sharedSecretKeys.add(known);
+    }
+    this._log(warns ? 'warn' : 'debug', format(
+      C.MESSAGE_SHARED_SECRET, algorithm, loggable(textToLog(keyId))));
+  }
+
+  /**
+   * Where an address to check has been configured, fetch it once in the
+   * background and say in the log whether this deployment can reach an agent's
+   * keys. Nothing is awaited and nothing is thrown, because an element that
+   * reached the network while joining a pipeline would hold up a site starting
+   * when the network was down. The check ends at the fetch timeout for a client
+   * that never answers as well. The outcome changes nothing a request sees.
+   */
+  startReachabilityCheck () {
+    const url = this.reachabilityCheckUrl;
+    if (!url) {
+      return;
+    }
+    this.reachabilityCheckDone = (async () => {
+      const deadline = this.monotonicClock() + this.fetchTimeout;
+      const attempt = {};
+      const entry = await fetchWithLimit(
+        this.reachabilityFetcher.fetch(
+          url, AGENT_TYPE_DIRECTORY, deadline, attempt),
+        this.fetchTimeout,
+        (reason) => this.reachabilityFetcher.abandoned(attempt, reason));
+      if (entry.isSuccess) {
+        this._log('info', format(C.MESSAGE_REACHABILITY_GOOD, url));
+      } else {
+        this._log('error', format(
+          C.MESSAGE_REACHABILITY_BAD, url,
+          loggable(entry.failureReason || 'no reason was given')));
+      }
+    })();
+  }
+}
+
+/**
+ * Write to a site's log, dropping what a listener of it throws.
+ *
+ * @param {Function} write Writes the message.
+ */
+function quietly (write) {
+  try {
+    write();
+  } catch (error) {
+    // The log that would carry this is the one that failed.
+  }
+}
+
+/**
+ * Whether the evidence holds either of the two signature headers as text.
+ *
+ * @param {object} evidence The request's evidence.
+ * @param {object} keys The evidence keys of the signature headers.
+ * @returns {boolean} Whether either is there.
+ */
+function hasSignatureHeader (evidence, keys) {
+  return isThere(evidence.get(keys.signature)) ||
+    isThere(evidence.get(keys.input));
+}
+
+/**
+ * Whether a value was sent. One that is empty, or only spaces and tabs, was
+ * not, as RFC 9651 section 3.2 has it.
+ *
+ * @param {*} value The evidence value.
+ * @returns {boolean} Whether it is text that is not blank.
+ */
+function isThere (value) {
+  return typeof value === 'string' && trimWhitespace(value) !== '';
+}
+
+/**
+ * Whether another server passed a signature on in the query evidence. This
+ * looks for the tag's text only. Neither value is parsed, and anyone can send
+ * both, so it says nothing about the sender.
+ *
+ * @param {object} evidence The request's evidence.
+ * @returns {boolean} Whether both parameters are there and the input has the
+ * text.
+ */
+function wasPassedOn (evidence) {
+  // An ordinary request does not have the input, so it is looked at first.
+  const input = evidence.get(QUERY_KEYS.input);
+  return isThere(input) && isThere(evidence.get(QUERY_KEYS.signature)) &&
+    input.includes(C.TAG_WEB_BOT_AUTH);
+}
+
+/**
+ * The eight evidence keys for one source: its three signature headers, and the
+ * host, protocol and request line the signature base is built from.
+ *
+ * @param {object} baseSource The source's host, protocol and request-line
+ *   evidence keys.
+ * @param {object} headerKeys The source's signature, input and agent header
+ *   keys.
+ * @returns {Array} The eight evidence keys for the source.
+ */
+function sourceKeys (baseSource, headerKeys) {
+  return [
+    headerKeys.signature,
+    headerKeys.input,
+    headerKeys.agent,
+    baseSource.host,
+    baseSource.protocol,
+    baseSource.method,
+    baseSource.path,
+    baseSource.query
+  ];
+}
+
+/**
+ * The number an option holds, reading the text of one as a configuration may
+ * give it.
+ *
+ * @param {*} value The option value.
+ * @returns {number} The number, or NaN where the value is not one.
+ */
+function toNumber (value) {
+  if (typeof value === 'string' && value.trim() !== '') {
+    return Number(value);
+  }
+  return typeof value === 'number' ? value : NaN;
+}
+
+/**
+ * A period read from the options, in milliseconds, or the default where the
+ * option is not set.
+ *
+ * @param {object} options The element's options.
+ * @param {string} name The option name.
+ * @param {number} fallback The default.
+ * @returns {number} The period.
+ * @throws {RangeError} where the option is not a number, is negative, or is
+ * longer than a year
+ */
+function periodOf (options, name, fallback) {
+  const value = options[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  const period = toNumber(value);
+  if (!(period >= 0 && period <= C.MAXIMUM_PERIOD_MS)) {
+    throw new RangeError(
+      format(C.ERROR_PERIOD, name, value, C.MAXIMUM_PERIOD_MS));
+  }
+  return period;
+}
+
+/**
+ * A size read from the options, or the default where the option is not set.
+ *
+ * @param {object} options The element's options.
+ * @param {string} name The option name.
+ * @param {number} fallback The default.
+ * @param {number} [least] The least the size may be, being one unless given.
+ * @returns {number} The size.
+ * @throws {RangeError} where the option is not a number of at least `least`
+ */
+function sizeOf (options, name, fallback, least = 1) {
+  const value = options[name];
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  const size = toNumber(value);
+  if (!(size >= least && Number.isFinite(size))) {
+    throw new RangeError(format(C.ERROR_SIZE, name, value, least));
+  }
+  return size;
+}
+
+/**
+ * The scheme every request to the site is taken to have, or null where the
+ * option is not set.
+ *
+ * @param {object} options The element's options.
+ * @returns {string|null} 'http', 'https', or null.
+ * @throws {RangeError} where the option is anything else
+ */
+function fixedSchemeOf (options) {
+  const value = options.fixedScheme;
+  if (value === undefined || value === null) {
+    return null;
+  }
+  if (value !== 'http' && value !== 'https') {
+    throw new RangeError(format(C.ERROR_SCHEME, 'fixedScheme', value));
+  }
+  return value;
+}
+
+/**
+ * A boolean read from the option, reading the strings 'true' and 'false' a
+ * configuration from text may give, or the fallback where the value is neither
+ * a boolean nor one of those strings.
+ *
+ * @param {*} value The option value.
+ * @param {boolean} fallback The default where the value cannot be read.
+ * @returns {boolean} The boolean, or the fallback.
+ */
+function boolOr (value, fallback) {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  if (typeof value === 'string') {
+    const lower = value.trim().toLowerCase();
+    if (lower === 'true') {
+      return true;
+    }
+    if (lower === 'false') {
+      return false;
+    }
+  }
+  return fallback;
+}
+
+// Exported as the class itself, so a configuration can name the element by its
+// module path and the pipeline builds it with new, as the other elements are.
+module.exports = AgentSignatureElement;

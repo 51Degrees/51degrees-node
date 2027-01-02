@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -20,6 +20,7 @@
  * such notice(s) shall fulfill the requirements of that article.
  * ********************************************************************* */
 
+const { performance } = require('perf_hooks');
 const ShareUsageTracker = require('../shareUsageTracker');
 
 const INTERVAL_MILLISECONDS = 60000;
@@ -29,7 +30,7 @@ let now = START;
 
 beforeEach(() => {
   now = START;
-  jest.spyOn(Date, 'now').mockImplementation(() => now);
+  jest.spyOn(performance, 'now').mockImplementation(() => now);
 });
 
 afterEach(() => {
@@ -92,4 +93,26 @@ test('share usage tracker - a repeat shared after the interval starts a new ' +
   expect(shareAt(tracker, 'a', INTERVAL_MILLISECONDS)).toBe(true);
   expect(shareAt(tracker, 'a', 2 * INTERVAL_MILLISECONDS - 1)).toBe(false);
   expect(shareAt(tracker, 'a', 2 * INTERVAL_MILLISECONDS)).toBe(true);
+});
+
+test.each([
+  ['forward', 24 * 60 * 60 * 1000],
+  ['back', -24 * 60 * 60 * 1000]
+])('share usage tracker - moving the system time %s changes nothing',
+  (name, moved) => {
+    const tracker = new ShareUsageTracker({ interval: INTERVAL_MILLISECONDS });
+    expect(shareAt(tracker, 'a', 0)).toBe(true);
+    const moment = Date.now() + moved;
+    jest.spyOn(Date, 'now').mockImplementation(() => moment);
+
+    expect(shareAt(tracker, 'a', INTERVAL_MILLISECONDS - 1)).toBe(false);
+    expect(shareAt(tracker, 'a', INTERVAL_MILLISECONDS)).toBe(true);
+  });
+
+test('share usage tracker - evidence is matched on its keys and values', () => {
+  const tracker = new ShareUsageTracker({ interval: INTERVAL_MILLISECONDS });
+  expect(shareAt(tracker, { a: '1', b: '2' }, 0)).toBe(true);
+  expect(shareAt(tracker, { a: '1', b: '2' }, 1)).toBe(false);
+  expect(shareAt(tracker, { a: '1', b: '3' }, 1)).toBe(true);
+  expect(shareAt(tracker, { a: '1' }, 1)).toBe(true);
 });

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -22,8 +22,8 @@
 
 // The Human Confidence web example's read on the server, run against the
 // staging cloud service with a resource key outside the Bespoke product and
-// no License Key, as the page sends it when the client script gives no
-// sealed result. The key gets no HumanConfidenceSource. The example reads a property the
+// no License Key, and text that is no sealed result. The key gets no
+// HumanConfidenceSource. The example reads a property the
 // answer leaves out as null, the same as one the answer gives as null, so
 // the test also reads the cloud's own answer. That answer has to carry
 // HumanConfidenceSource as null with a reason, which a cloud that does not
@@ -37,6 +37,7 @@ const {
 } = require('../examples/human-confidence-web/server');
 const keys = require('./liveCloudKeys');
 const live = require('./humanConfidenceLive');
+const { limitLiveRequests } = require('./liveCloud');
 
 const BASIC_KEY_NAME = '_51DEGREES_RESOURCE_KEY_BASIC';
 
@@ -44,7 +45,7 @@ const resource = keys.findKey(BASIC_KEY_NAME);
 
 describe('Human Confidence example on the staging cloud service with a ' +
   'key outside Bespoke', () => {
-  jest.setTimeout(30000);
+  limitLiveRequests(__dirname, 2);
 
   test('the cloud answers the source as null, with a reason', async () => {
     const api = live.stagingApi();
@@ -62,7 +63,8 @@ describe('Human Confidence example on the staging cloud service with a ' +
       api,
       requestClient: cloud.requestClient,
       log: (line) => logged.push(line)
-    }).humanConfidence(live.visitor, '', '', response);
+    }).humanConfidence(live.visitor, 'notASealedResult', 'notAPage',
+      response);
 
     // The page gets no body, and what the server read is in its log.
     expect(response.status).toBe(204);

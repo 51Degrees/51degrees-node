@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -24,6 +24,8 @@ const path = require('path');
 
 const HardwareProfileCloudEngine =
   require(path.join(__dirname, '/../hardwareProfileCloudEngine.js'));
+
+const { CloudRequestEngine } = require('fiftyone.pipeline.cloudrequestengine');
 
 const DataExtension =
   require(path.join(__dirname, '../../fiftyone.devicedetection.shared')).dataExtension;
@@ -135,5 +137,33 @@ describe('hardwareProfileCloudEngine', () => {
 
     expect(message).toContain('screenpixelswidth');
     expect(message.startsWith('Unknown (')).toBe(true);
+  });
+
+  test('leaves the license key out of a reason and of an error', () => {
+    const key = 'TESTKEYNOTREALABCDEFGH1234';
+    const engine = new HardwareProfileCloudEngine();
+    engine._cloudRequestEngine = new CloudRequestEngine({
+      licenseKey: key,
+      requestedProperties: ['hardware.hardwarevendor'],
+      requestClient: { get: async () => '[]', post: async () => '{"Products":{}}' }
+    });
+    let data;
+    const read = (response) => engine.processInternal({
+      get: () => ({ get: () => response }),
+      setElementData: (elementData) => { data = elementData; }
+    });
+
+    read(JSON.stringify({
+      hardware: {
+        hardwarevendor: null,
+        hardwarevendornullreason: `Not with the key ${key}.`,
+        profiles: [{ hardwarename: [`Name ${key.toLowerCase()}`] }]
+      }
+    }));
+    expect(data.contents.hardwarevendor.noValueMessage)
+      .toBe('Not with the key [hidden].');
+    expect(data.contents.profiles[0].hardwarename.value)
+      .toEqual(['Name [hidden]']);
+    expect(() => read(key)).toThrow('is not JSON');
   });
 });

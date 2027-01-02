@@ -42,7 +42,8 @@ declare class IpIntelligenceOnPremise extends IpIntelligenceOnPremise_base {
      * @param {string} options.performanceProfile options are:
      * LowMemory, MaxPerformance, Balanced, BalancedTemp, HighPerformance
      * @param {boolean} options.fileSystemWatcher whether to monitor the datafile
-     * path for changes
+     * path for changes. A changed file is loaded where it was published on a
+     * later day, in UTC, than the data in use
      * @param {number} options.concurrency defaults to the number of cpus
      * in the machine
      * @param {boolean} options.reuseTempFile Indicates that an existing temp
@@ -52,12 +53,21 @@ declare class IpIntelligenceOnPremise extends IpIntelligenceOnPremise_base {
      * create a copy of the data file in a temporary location
      * rather than using the file provided directly. If not
      * loading all data into memory, this is required for
-     * automatic data updates to occur.
+     * automatic data updates to occur. It is also needed, if not
+     * loading all data into memory, where a file is copied over
+     * the one in use, as the engine would otherwise be reading
+     * from it.
      * @param {string} options.tempDataDir The directory to use for the
      * temporary data copy if 'createTempDataCopy' is set to true.
      * @param {boolean} options.updateOnStart whether to download / update
      * the datafile on initialisation. If there is no file at dataFilePath it
      * is downloaded, and processing fails if the download does not work.
+     * @throws {Error} when a cache is given, because the engine has none, or no
+     * data file path is given
+     * @throws {Error} when the data file isn't there and won't be downloaded, or
+     * its name has the wrong ending
+     * @throws {Error} when there is no native module for this platform and version
+     * of Node.js, or the engine has no such performance profile
      */
     constructor({ dataFilePath, autoUpdate, cache, dataUpdateUrl, dataUpdateVerifyMd5, dataUpdateUseUrlFormatter, dataUpdateProduct, restrictedProperties, licenceKeys, download, performanceProfile, reuseTempFile, concurrency, fileSystemWatcher, pollingInterval, updateTimeMaximumRandomisation, createTempDataCopy, tempDataDir, updateOnStart }: {
         dataFilePath: string;
@@ -88,6 +98,12 @@ declare class IpIntelligenceOnPremise extends IpIntelligenceOnPremise_base {
      * @returns {void}
      */
     initEngine: () => void;
+    /**
+     * The profiles of the data file, one at a time.
+     *
+     * @yields {Profile} the next profile
+     * @throws {Error} when a profile can't be read
+     */
     profiles(): Generator<Profile, void, unknown>;
     /**
      * Internal process method for IP Intelligence On Premise engine

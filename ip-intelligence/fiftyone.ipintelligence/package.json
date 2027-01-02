@@ -47,7 +47,7 @@
     "fiftyone.pipeline.core": "file:../../pipeline/fiftyone.pipeline.core",
     "fiftyone.pipeline.engines": "file:../../pipeline/fiftyone.pipeline.engines",
     "fiftyone.pipeline.engines.fiftyone": "file:../../pipeline/fiftyone.pipeline.engines.fiftyone",
-    "js-yaml": "^4.3.3",
+    "js-yaml": "^4.4.1",
     "n-readlines": "^1.0.3",
     "pug": "^3.0.4",
     "supertest": "^6.3.4"

@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -25,6 +25,7 @@
 // HumanConfidence arrives sealed" and "Redeeming through the JSON call".
 
 const crypto = require('crypto');
+const hiding = require('./hiding');
 
 /**
  * @typedef {import('fiftyone.pipeline.core').Evidence} Evidence
@@ -101,6 +102,116 @@ const hidden = '[hidden]';
 const defaultLifetimeMs = 10 * 60 * 1000;
 const defaultLimit = 10000;
 
+// The names a sealed result, a transaction, and the transaction's older name
+// come under in Evidence.
+const secretNames = ['humanconfidence', 'transaction', 'challenge'];
+
+// The names a License Key comes under in Evidence.
+const licenseKeyNames = ['license-key', 'licence-key', 'license', 'licence'];
+
+// The prefixes of the Evidence that comes with a request.
+const requestPrefix = /^(?:query|header|cookie)\./i;
+
+// How many License Keys that came with a request are hidden.
+const maxRequestLicenseKeys = 20;
+
+/**
+ * The Evidence a Flow Data holds, what an element in the Pipeline accepts
+ * first and what none accepts after it.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {object[]} the values by key
+ */
+function storesOf (evidence) {
+  // An older fiftyone.pipeline.core throws unaccepted evidence away.
+  return typeof evidence.getUnaccepted === 'function'
+    ? [evidence.getAll(), evidence.getUnaccepted()]
+    : [evidence.getAll()];
+}
+
+/**
+ * The name an evidence key sends, being the text after its first dot, or
+ * the whole key where there is no dot, in lower case.
+ *
+ * @param {string} key the evidence key
+ * @returns {string} the name
+ */
+function fieldName (key) {
+  const separatorIndex = key.indexOf('.');
+  return (separatorIndex >= 0 ? key.substring(separatorIndex + 1) : key)
+    .toLowerCase();
+}
+
+/**
+ * A value as text.
+ *
+ * @param {*} value the value
+ * @returns {string|undefined} the text, or undefined for no value or one that
+ * can't be made text
+ */
+function textOf (value) {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  try {
+    return String(value);
+  } catch (failure) {
+    return undefined;
+  }
+}
+
+/**
+ * Every sealed result, transaction, and challenge Evidence holds that isn't
+ * blank, under any prefix and in any letter case.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {string[]} the values
+ */
+function secretsIn (evidence) {
+  return storesOf(evidence).flatMap((store) => Object.entries(store))
+    .filter(([key]) => secretNames.includes(fieldName(key)))
+    .map(([, value]) => textOf(value))
+    .filter((text) => text !== undefined && !blank.test(text));
+}
+
+/**
+ * What to hide for each License Key in Evidence.
+ *
+ * @param {Evidence} evidence the Flow Data's evidence
+ * @returns {{given: string[], sent: string[]}} the values for the keys your
+ * code gave, and for those that came with the request, which are for errors,
+ * warnings, and the log
+ */
+function licenseKeysIn (evidence) {
+  const keys = { given: [], sent: [] };
+  for (const store of storesOf(evidence)) {
+    for (const [key, value] of Object.entries(store)) {
+      const text = licenseKeyNames.includes(fieldName(key))
+        ? textOf(value)
+        : undefined;
+      if (text !== undefined && !blank.test(text)) {
+        const kind = requestPrefix.test(key) ? 'sent' : 'given';
+        keys[kind] = keys[kind].concat(hiding.licenseKeysOf(text));
+      }
+    }
+  }
+  keys.sent = keys.sent.slice(0, maxRequestLicenseKeys);
+  return keys;
+}
+
+/**
+ * Every sealed result, transaction, and challenge in the fields a call sends.
+ *
+ * @param {object} fields the values by field name
+ * @returns {string[]} the values
+ */
+function secretsAmong (fields) {
+  return Object.entries(fields)
+    .filter(([name]) => secretNames.includes(name.toLowerCase()))
+    .map(([, value]) => textOf(value))
+    .filter((text) => text !== undefined);
+}
+
 /**
  * The value of an Evidence key, looked for in any letter case, whether an
  * element in the Pipeline accepts the key or not.
@@ -110,11 +221,7 @@ const defaultLimit = 10000;
  * @returns {*} the value, or undefined
  */
 function evidenceValue (evidence, key) {
-  // An older fiftyone.pipeline.core throws unaccepted evidence away.
-  const unaccepted = typeof evidence.getUnaccepted === 'function'
-    ? evidence.getUnaccepted()
-    : {};
-  for (const store of [evidence.getAll(), unaccepted]) {
+  for (const store of storesOf(evidence)) {
     for (const name of Object.keys(store)) {
       if (name.toLowerCase() === key) {
         return store[name];
@@ -153,10 +260,7 @@ function sealedResult (evidence) {
  * @returns {string|undefined} the page, or undefined for none
  */
 function pageOf (evidence) {
-  const value = evidenceValue(evidence, pageEvidence);
-  return value === undefined || value === null || value === ''
-    ? undefined
-    : String(value);
+  return textOf(evidenceValue(evidence, pageEvidence)) || undefined;
 }
 
 /**
@@ -206,11 +310,21 @@ class Transactions {
    * @returns {boolean} true where a transaction is kept for the page
    */
   holds (page) {
-    if (page === undefined) {
-      return false;
-    }
+    return this.peek(page) !== undefined;
+  }
+
+  /**
+   * The transaction kept for a page, leaving it kept.
+   *
+   * @param {string|undefined} page the page
+   * @returns {string|undefined} the transaction, or undefined where none is
+   * kept for the page or it has expired
+   */
+  peek (page) {
     const entry = this.kept.get(page);
-    return entry !== undefined && entry.expires >= Date.now();
+    return entry === undefined || entry.expires < Date.now()
+      ? undefined
+      : entry.transaction;
   }
 
   /**
@@ -221,15 +335,9 @@ class Transactions {
    * kept for the page
    */
   take (page) {
-    if (page === undefined) {
-      return undefined;
-    }
-    const entry = this.kept.get(page);
-    if (entry === undefined) {
-      return undefined;
-    }
+    const transaction = this.peek(page);
     this.kept.delete(page);
-    return entry.expires < Date.now() ? undefined : entry.transaction;
+    return transaction;
   }
 
   /**
@@ -246,32 +354,6 @@ class Transactions {
       this.kept.delete(page);
     }
   }
-}
-
-/**
- * Replaces each secret in a text, as written and URL encoded with upper or
- * lower case escapes, so a log entry or an error message holds none of it.
- *
- * @param {string} text the text
- * @param {Array<string|undefined>} withheld the values to leave out
- * @returns {string} the text without them
- */
-function hide (text, withheld) {
-  let result = String(text);
-  const forms = [];
-  for (const secret of withheld) {
-    if (typeof secret === 'string' && secret !== '') {
-      const encoded = encodeURIComponent(secret);
-      forms.push(secret, encoded, encoded.replace(
-        /%[0-9A-F]{2}/g, (escape) => escape.toLowerCase()));
-    }
-  }
-  // Longer forms first, so a secret inside another is not left in part.
-  forms.sort((a, b) => b.length - a.length);
-  for (const form of forms) {
-    result = result.split(form).join(hidden);
-  }
-  return result;
 }
 
 /**
@@ -464,10 +546,13 @@ module.exports = {
   notRedeemedValue,
   notRedeemedReasons,
   hidden,
+  fieldName,
+  secretsIn,
+  licenseKeysIn,
+  secretsAmong,
   sealedResult,
   pageOf,
   Transactions,
-  hide,
   noteNotRedeemed,
   notRedeemedReason,
   errorsNameValue,

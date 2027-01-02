@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -194,8 +194,8 @@ test('HTTP data set in error', async () => {
  */
 each([
   ['query+header (no conflict)', false, 'query.User-Agent=iPhone', 'header.User-Agent=iPhone'],
-  ['query+cookie (no conflict)', false, 'query.User-Agent=iPhone', 'cookie.User-Agent=iPhone'],
-  ['header+cookie (conflict)', true, 'header.User-Agent=iPhone', 'cookie.User-Agent=iPhone'],
+  ['query+cookie (no conflict)', false, 'query.51D_User-Agent=iPhone', 'cookie.51D_User-Agent=iPhone'],
+  ['header+cookie (conflict)', true, 'header.51D_User-Agent=iPhone', 'cookie.51D_User-Agent=iPhone'],
   ['query+a (no conflict)', false, 'query.value=1', 'a.value=1'],
   ['a+b (conflict)', true, 'a.value=1', 'b.value=1'],
   ['e+f (conflict)', true, 'e.value=1', 'f.value=1']
@@ -230,11 +230,9 @@ each([
       if (shouldWarn === true) {
       // Verify warning is thrown.
         expect(warnings.length).toBe(1);
-        expect(warnings[0]).toContain(
+        expect(warnings[0]).toBe(
           util.format(errorMessages.evidenceConflict,
-            evidence1Parts[0],
-            evidence1Parts[1],
-            util.format('%s:%s', evidence2Parts[0], evidence2Parts[1])));
+            evidence1Parts[0], evidence2Parts[0]));
       } else {
         expect(warnings.length).toBe(0);
       }
@@ -337,7 +335,10 @@ test('get content keeps dotted names apart', () => {
     requestClient: client
   });
 
+  // An element that accepts every key keeps both, as no list has arrived
+  // from the stand-in service.
   const pipeline = new PipelineBuilder()
+    .add(new AcceptEveryKeyElement())
     .add(engine)
     .build();
 
@@ -415,9 +416,9 @@ test('evidence never supplies resource, license or values', async () => {
   data.evidence.add('query.Values', 'evidence_values');
   data.evidence.add('header.resource', 'header_resource');
   data.evidence.add('cookie.License', 'cookie_license');
-  data.evidence.add('query.other', 'query_other');
-  data.evidence.add('header.other', 'header_other');
-  data.evidence.add('cookie.cookie-only', 'cookie_only');
+  data.evidence.add('query.51D_other', 'query_other');
+  data.evidence.add('header.51D_other', 'header_other');
+  data.evidence.add('cookie.51D_cookie-only', 'cookie_only');
   // A key with no prefix is its own name.
   data.evidence.add('Licence', 'evidence_bare_licence');
 
@@ -438,6 +439,6 @@ test('evidence never supplies resource, license or values', async () => {
   expect(JSON.stringify(content)).not.toContain('evidence_');
   expect(JSON.stringify(content)).not.toContain('header_resource');
   expect(JSON.stringify(content)).not.toContain('cookie_license');
-  expect(content.other).toBe('query_other');
-  expect(content['cookie-only']).toBe('cookie_only');
+  expect(content['51D_other']).toBe('query_other');
+  expect(content['51D_cookie-only']).toBe('cookie_only');
 });

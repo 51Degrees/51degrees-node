@@ -33,6 +33,13 @@ declare class CloudEngine extends CloudEngine_base {
      */
     _missingElementReported: boolean;
     /**
+     * Whether to log an answer that lacks this engine's element. Set it
+     * false in an engine whose element only comes with some requests.
+     *
+     * @type {boolean}
+     */
+    warnsOnMissingElement: boolean;
+    /**
      * Handles the registration of the Cloud Engine in a pipeline.
      * This method is called when a pipeline is registered,
      * and it ensures that the CloudRequestEngine is present in the pipeline.
@@ -58,6 +65,16 @@ declare class CloudEngine extends CloudEngine_base {
     updateEngineWhenCloudRequestEngineReady(resolve: Function, reject: Function): void;
     errors: any;
     /**
+     * The Properties this engine populates. They come from the Cloud Request
+     * Engine's discovery, which is made when that engine is built, so they are
+     * here as soon as the cloud service has answered and no request has to be
+     * processed first. Until then there are none. A list the engine was given,
+     * such as by a class that extends this one, is kept.
+     *
+     * @returns {object} the metadata of each Property, by name
+     */
+    getProperties(): object;
+    /**
      * Drops a cache given to the engine, logging the warning once for the
      * engine. The engine uses no evidence, so a cache would have no key to
      * tell one request from another.
@@ -67,6 +84,15 @@ declare class CloudEngine extends CloudEngine_base {
      */
     ignoreCache(warn: Function): void;
     /**
+     * A cloud response parsed from JSON, with the License Key left out of its
+     * values, its reasons and any error, because the cloud's text can name the
+     * key it was sent.
+     *
+     * @param {string} text the response
+     * @returns {*} the response parsed
+     */
+    parseAnswer(text: string): any;
+    /**
      * Processes every request without a cache. A cache set on the engine
      * since it was made is dropped, with the warning logged to the Pipeline,
      * and never read from or stored in.
@@ -75,6 +101,14 @@ declare class CloudEngine extends CloudEngine_base {
      * @returns {Promise<void>} Completion promise
      */
     process(flowData: FlowData): Promise<void>;
+    /**
+     * Why there is no Element Data where the cloud request failed.
+     *
+     * @param {FlowData} flowData the Flow Data that was read
+     * @returns {string | undefined} the reason, or undefined where the request
+     * did not fail
+     */
+    missingDataReason(flowData: FlowData): string | undefined;
     /**
      * Waits for the Cloud Request Engine's raw JSON response. A failed
      * request is recorded once, as the Cloud Request Engine's error, and

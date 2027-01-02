@@ -1,6 +1,6 @@
 /* *********************************************************************
  * This Original Work is copyright of 51 Degrees Mobile Experts Limited.
- * Copyright 2026 51 Degrees Mobile Experts Limited, Davidson House,
+ * Copyright 2027 51 Degrees Mobile Experts Limited, Davidson House,
  * Forbury Square, Reading, Berkshire, United Kingdom RG1 3EU.
  *
  * This Original Work is licensed under the European Union Public Licence
@@ -33,6 +33,12 @@
 // .staging.integration.test.js.
 
 const RequestClient = require('../requestClient');
+
+// These tests check what the service answers, not how fast, so each request
+// gets longer than the engine's 2 second default, which stays as it is for
+// customers. On 26 December 2026 the slowest of 60 answers from the staging
+// cloud took 0.64 seconds, on the runner the workflow uses.
+require('./liveCloud').raiseDefault(__dirname);
 
 // The CI-only name of the staging cloud's API base, ending /api/v4/.
 const ENDPOINT_NAME = 'CLOUD_STAGING_ENDPOINT';
