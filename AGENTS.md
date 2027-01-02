@@ -395,8 +395,7 @@ secrets on its own list, so the staging names never reach the shared flow.
 The Cloud Human Confidence workflow
 (`.github/workflows/cloud-human-confidence.yml`) runs them nightly and on a
 pull request that changes the example or those tests, and fails when a name
-is empty or no test ran. The tests can move back to
-`_51DEGREES_CLOUD_ENDPOINT` and the integration tests.
+is empty or no test ran.
 
 ## Releases
 
